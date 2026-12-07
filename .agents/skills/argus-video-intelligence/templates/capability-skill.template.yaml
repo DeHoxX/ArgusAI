@@ -30,3 +30,4 @@ alert_rules:
   - name: verified_example
     condition: verify.confirmed == true
     severity: medium
+    cooldown_sec: 30

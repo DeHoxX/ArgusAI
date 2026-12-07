@@ -559,3 +559,16 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Copied schemas under `schemas/` must stay synced if root `catalog/schemas/` evolves (validated by contributor CLI / CI).
 - **Revisit trigger**: Packaging as an Antigravity Marketplace Plugin bundle (`plugin.json`) once community marketplace distribution opens.
 - **Source**: Phase 3 Stage B1
+
+## D-038 — Contributor Scaffolding CLI, Contribution Validator & Security Fuzzing (Stage B2)
+- **Date**: 2026-12-07
+- **Phase**: Phase 3 (Stage B2)
+- **Status**: accepted
+- **Context**: Strangers contributing YAML agents, capability skills, industries, prompts, or eval references require deterministic scaffolding and strict pre-parse security/guardrail gates.
+- **Decision**: Added `platform/libs/argus_common/contrib_cli.py` + `scripts/argus_cli.py` implementing `new-agent`, `new-industry`, `new-capability-skill`, `new-prompt`, and `validate-contribution <path>` (pre-parse <=128 KB byte cap, UTF-8 check, YAML anchor/alias bomb & custom-tag blocking, secret/RTSP leak scan, JSON Schema validation, protected-trait/emotion rejection, SPDX license check, `maturity` vs `enabled_by_default` check, `clips_manifest.yaml` privacy check, and graph `basis_type`/`identity` rule enforcement) plus security fuzz suite `tests/unit/test_contribution_security_fuzz.py`.
+- **Alternatives considered**: Validating only after full `yaml.safe_load` parsing without raw pre-checks (vulnerable to huge-payload DoS or alias expansion).
+- **Reasoning**: Enforces untrusted-input isolation cleanly before YAML parsing with clear JSON pass/fail diagnostics usable both locally and in PR CI.
+- **Code/files affected**: `platform/libs/argus_common/contrib_cli.py`, `scripts/argus_cli.py`, `tests/unit/test_contribution_security_fuzz.py`, `docs/decisions.md`.
+- **Consequences and risks**: Contributors proposing a brand-new eval clip ID must add its `synthetic_no_pii`/`cc0_blurred` entry to `evals/fixtures/clips_manifest.yaml` in the same PR.
+- **Revisit trigger**: Expanding `contrib_cli` into an installable PyPI wheel if Argus publishes separate Python CLI packages.
+- **Source**: Phase 3 Stage B2
