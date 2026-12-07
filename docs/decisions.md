@@ -694,3 +694,19 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Live `epsteinexposed.com` `<canvas>` edge popover & hover tooltip styling could not be DOM-captured during inspection (`D-042`); Argus's implementations align with the obsidian dark theme and prompt specification.
 - **Revisit trigger**: Adding WebGL/Canvas rendering if graph sizes exceed ~2,500 visible nodes cleanly in browser SVG.
 - **Source**: Items 1 & 2 implementation and Playwright browser verification
+
+
+## D-046 — v0.3.1 Release Bump, Updated CycloneDX SBOM & Signed Manifest
+- **Date**: 2026-12-07
+- **Phase**: Post-Release Redesign (Release 0.3.1)
+- **Status**: accepted
+- **Context**: Replacing `cytoscape` with `d3` and `@types/d3` plus shipping the Item 1–3 fixes changed npm lockfile dependencies, UI bundle, documentation, and verified behavior, requiring an updated `0.3.1` version bump, regenerated CycloneDX SBOM, and signed release manifest.
+- **Decision**:
+  - Bumped project version `0.3.0` -> `0.3.1` across `pyproject.toml`, `scripts/audit_licenses_and_sbom.py`, `scripts/release_manifest.py`, `.agents/skills/argus-video-intelligence/SKILL.md`, `README.md`, `NOTICE`, `CHANGELOG.md`, and `tests/unit/test_release_and_hygiene.py`.
+  - Regenerated `docs/sbom-0.3.1.cdx.json` and `docs/license-audit.md` (removing superseded `docs/sbom-0.3.0.cdx.json`), rebuilt UI bundle, validated skill package, passed full test suite + `ruff`, and signed `releases/v0.3.1-manifest.json`.
+- **Alternatives considered**: Re-signing `0.3.0` in place; rejected to preserve immutable SemVer release history (`0.3.0` -> `0.3.1`).
+- **Reasoning**: Keeps SBOM, NOTICE attributions, CHANGELOG, skill version, and release signature 100% consistent with shipped code.
+- **Code/files affected**: `pyproject.toml`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `.agents/skills/argus-video-intelligence/SKILL.md`, `README.md`, `NOTICE`, `CHANGELOG.md`, `tests/unit/test_release_and_hygiene.py`, `docs/sbom-0.3.1.cdx.json`, `docs/license-audit.md`, `releases/v0.3.1-manifest.json`, `docs/decisions.md`.
+- **Consequences and risks**: None.
+- **Revisit trigger**: Next minor/patch release.
+- **Source**: Final v0.3.1 release checklist

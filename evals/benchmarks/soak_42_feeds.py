@@ -66,6 +66,8 @@ def run_soak_benchmark(
         settings = ArgusSettings(
             ARGUS_DEVICE="cpu",
             ARGUS_VLM_PROVIDER="mock",
+            ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
+            ARGUS_DISABLE_ONNX_FOR_TESTS=True,
         )
         rt = build_runtime(repo_root=REPO_ROOT, data_dir=base_dir / "data", settings=settings)
         rt.scheduler = ComputeScheduler(device="cpu", ram_budget_mb=1536, max_batch_size=8)

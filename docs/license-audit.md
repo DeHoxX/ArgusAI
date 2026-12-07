@@ -1,9 +1,9 @@
-# Dependency & Model License Audit Report (v0.3.0)
+# Dependency & Model License Audit Report (v0.3.1)
 
 Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 
 - **Python dependencies audited**: 56 (0 GPL/AGPL Python libraries)
-- **Node UI lockfile packages audited**: 116
+- **Node UI lockfile packages audited**: 185
 - **Model registry entries audited**: 15 (all AGPL/non-commercial models disabled by default)
 - **External subprocess note**: `imageio-ffmpeg` (BSD-2-Clause) invokes a bundled `ffmpeg` executable cleanly out-of-process over subprocess pipes (`H.264` encoding).
 

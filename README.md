@@ -72,16 +72,17 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 
 ---
 
-## Honest Status & Known Limits (`v0.3.0`)
+## Honest Status & Known Limits (`v0.3.1`)
 
 | Area | Current Status | Details & Evidence |
 | :--- | :--- | :--- |
 | **Agent Catalog (`60` YAMLs)** | **`5 real_detector`** / **`14 vlm_dependent`** / **`41 experimental`** | Only `real_detector` (`person-tracker-core`, `vehicle-tracker-core`, `intrusion-zone-breach`, `forklift-person-near-miss`, `abandoned-object-detector`) and `vlm_dependent` run by default; all `41 experimental` scaffolds set `enabled_by_default: false`. |
-| **CPU Vision Runtime** | **Real (`Apache-2.0`)** | OpenCV Zoo YOLOX-S ONNX (~6.3 FPS single-thread CPU) + MediaPipe person/pose or zero-weight CV heuristic fallback; async `AsyncClipEncoderPool` encodes browser-playable H.264 MP4 evidence clips (`imageio-ffmpeg`). |
-| **Local VLM (`Tier 2` & NL Query)** | **Configurable Real (`Ollama`/`llama.cpp`) with Auto-Fallback** | OpenAI-compatible `HttpVLMProvider` + `ResilientVLMProvider` auto-falls back to deterministic `MockVLMProvider` when endpoint is unreachable or free RAM `< 2.6 GB` headroom (e.g., tested `7.84 GB` host with `~1.05–1.20 GB` free RAM). |
+| **CPU Vision Runtime** | **Real ONNX (`Apache-2.0`)** | When `yolox_s.onnx` is present, detection runs **exclusively** on OpenCV Zoo YOLOX-S ONNX (~6.3 FPS single-thread CPU) mapped honestly (`person`, `car`, `motorcycle`, `bus`, `truck`, `object`) with zero synthetic heuristic fallback unless explicitly opted in (`ARGUS_ALLOW_HEURISTIC_FALLBACK=true`); async `AsyncClipEncoderPool` draws bounding boxes/IDs and encodes browser-playable H.264 MP4s (`imageio-ffmpeg`). |
+| **UI & D3 Network Graph** | **3-Step Flow + D3 Graph Clone** | Beginner 3-step workflow (`1. Upload or Choose Video` -> `2. Analysis Progress` -> `3. Results`) with annotated MP4 playback, timestamp-synced alerts, clickable edge evidence video clips, Louvain community detection, and D3 force-directed graph (`G-01`–`G-21` in [`docs/graph-clone-spec.md`](docs/graph-clone-spec.md)). |
+| **Local VLM (`Tier 2` & NL Query)** | **Configurable Real (`Ollama`/`llama.cpp`) with Honest Mock Flag** | OpenAI-compatible `HttpVLMProvider` + `ResilientVLMProvider` auto-falls back to `MockVLMProvider` when endpoint is offline or free RAM `< 2.6 GB`. Mock alerts are strictly marked **`unverified (mock VLM)`**, never confirmed, and never escalated to `critical`. |
 | **Authentication & RBAC** | **Real Local Accounts** | Argon2id password hashing, first-run interactive setup (`init_admin.py` / UI bootstrap), `429` brute-force lockouts, rotating refresh tokens, and AES-256-GCM feed secret encryption. |
 | **42-Feed Local CPU Soak** | **Real Measured Benchmark** | Verified 42 concurrent feeds (`0` dropped clips, `0` unacked bus backlog, `301.96 MB` RSS) at **`5.56` aggregate FPS** (`0.132` effective FPS/feed, alert p95 `1930.85 ms`, query p95 `7.49 ms`). YOLOX-S CPU throughput is the primary scaling limit on single-process CPU hosts. |
-| **Evaluation Accuracy** | **Synthetic Verified / Real Unverified** | `run_eval.py` synthetic pipeline passes; **no public real-CCTV accuracy benchmark is bundled** (real accuracy must be measured locally via `evals/real_clips/`). |
+| **Real-Footage Behavior & Limits** | **Empirically Observed (Unscored Ground Truth)** | Tested locally on three Apache-2.0 OpenCV videos (`tree.avi` swaying foliage -> `0` detections; `VID00003-20100701-2204.avi` night fireworks -> `0` detections; `vtest.avi` pedestrian CCTV -> real `person`/`car`/`truck` boxes and `0` false forklifts/fires/PPE alarms, with `IoUTracker` ID fragmentation across 0.5s sample steps). Real-world precision/recall requires user-marked `review_sheet.csv` ground truth. |
 | **Cross-Camera Re-ID** | **Disabled by Default (`reid_opt_in=false`)** | Scaffold/opt-in contract only; anonymous per-camera track IDs are enforced by default. |
 
 ---
@@ -95,8 +96,8 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 - **Contribution CLI & Guardrails**: Scaffold new agents, capability skills, industries, and prompts via `scripts/argus_cli.py`, and read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/clip-privacy-rules.md`](docs/clip-privacy-rules.md).
 - **Governance, Security & Release Verification**:
   - [`GOVERNANCE.md`](GOVERNANCE.md) | [`SECURITY.md`](SECURITY.md) | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | [`NOTICE`](NOTICE) | [`CHANGELOG.md`](CHANGELOG.md)
-  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.3.0.cdx.json`](docs/sbom-0.3.0.cdx.json)
-  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.3.0-manifest.json`
+  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.3.1.cdx.json`](docs/sbom-0.3.1.cdx.json)
+  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.3.1-manifest.json`
 
 > **Trademark & Naming Note**: Before launching commercial offerings, hosted services, or public brand domains under the name **"Argus"** / **"Project Argus"**, maintainers or adopters should independently verify trademark registrations and domain availability in their target jurisdictions.
 

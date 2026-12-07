@@ -6,7 +6,7 @@ license: Apache-2.0
 compatibility: Local Python 3.11+ (uv), Node.js 20+, CPU-only (optional local Ollama OpenAI endpoint)
 metadata:
   author: Project Argus Maintainers
-  version: "0.3.0"
+  version: "0.3.1"
 ---
 
 # Project Argus Control-Plane Skill

@@ -2,6 +2,14 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.3.1] - 2026-12-07 (D3 Network Graph Clone, 3-Step Beginner UI & Real-Footage Hardening)
+
+### Changed & Fixed
+- **D3 Force-Directed Network Graph (`D-042`, `D-045`)**: Replaced Cytoscape with custom React + D3 (`d3-force`, `d3-zoom`, `d3-drag`) replicating the obsidian dark UI, collapsible `FILTERS`, category/Louvain community/relationship/confidence coloring, Louvain cluster convex hulls, connection density presets (`Core | Standard | Full`), min-connections and time-window sliders, camera selector, ego-network depth (`1-hop | 2-hop | 3-hop`), `Find Path` BFS, annotations, `PNG` export, `+`/`-`/`Fit` controls, hover tooltips, and clickable edge evidence drawer with playable H.264 `<video>`.
+- **Beginner 3-Step Video Analysis Flow (`D-045`)**: Redesigned the main landing flow into `1. Upload or Choose Video -> 2. Analysis Progress -> 3. Results (Video + Alerts + Graph)` with annotated H.264 playback, click-to-jump alert synchronization, plain-English `Ask Questions`, honest `VLM: mock` banner, and technical screens moved under `Advanced`.
+- **Strict ONNX-Only Detection & Honest Mock Alerts (`D-043`)**: Disabled automatic HSV/contour heuristic mixing whenever `yolox_s.onnx` is present (`allow_heuristic_fallback=False` default), stamped `detector.active_model_id` into `EventProvenance`, mapped COCO vehicle classes (`car`, `motorcycle`, `bus`, `truck`), gated PPE detection on `ppe_vest` emission, and marked all mock-VLM alerts `unverified (mock VLM)` (never confirmed or `critical`).
+- **Real-Footage Intake & Verification (`D-044`)**: Added per-clip `evals/real_clips/output/<clip>/` (`annotated.mp4`, `alerts.json`, `graph.json`, `report.md`, `frames/*.jpg`) and verified on Apache-2.0 OpenCV `vtest.avi`, `tree.avi`, and `VID00003-20100701-2204.avi`.
+
 ## [0.3.0] - 2026-12-07 (Phase 2.5 + Phase 3 Public Release Baseline)
 
 ### Added

@@ -110,7 +110,7 @@ def run_audit(write_outputs: bool = True, check_only: bool = False) -> dict[str,
             "version": 1,
             "metadata": {
                 "timestamp": datetime.now(UTC).isoformat(),
-                "component": {"type": "application", "name": "argus-platform", "version": "0.3.0", "licenses": [{"license": {"id": "Apache-2.0"}}]},
+                "component": {"type": "application", "name": "argus-platform", "version": "0.3.1", "licenses": [{"license": {"id": "Apache-2.0"}}]},
             },
             "components": (
                 [
@@ -127,10 +127,10 @@ def run_audit(write_outputs: bool = True, check_only: bool = False) -> dict[str,
                 ]
             ),
         }
-        (REPO_ROOT / "docs" / "sbom-0.3.0.cdx.json").write_text(json.dumps(sbom, indent=2), encoding="utf-8")
+        (REPO_ROOT / "docs" / "sbom-0.3.1.cdx.json").write_text(json.dumps(sbom, indent=2), encoding="utf-8")
 
         md_lines = [
-            "# Dependency & Model License Audit Report (v0.3.0)",
+            "# Dependency & Model License Audit Report (v0.3.1)",
             "",
             "Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.",
             "",

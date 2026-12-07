@@ -21,7 +21,12 @@ from evals.fixtures.sample_video import generate_synthetic_warehouse_mp4
 
 def run_demo(data_dir: Path | None = None, serve: bool = False) -> dict[str, object]:
     """Generate 5 synthetic warehouse feeds and run the full Phase 1 pipeline."""
-    settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock")
+    settings = ArgusSettings(
+        ARGUS_DEVICE="cpu",
+        ARGUS_VLM_PROVIDER="mock",
+        ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
+        ARGUS_DISABLE_ONNX_FOR_TESTS=True,
+    )
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=data_dir, settings=settings)
 
     site = SiteConfig(site_id="site-wh-demo", name="Demo Distribution Center")
