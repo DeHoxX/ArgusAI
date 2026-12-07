@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / UI
+platform/ui/node_modules/
+platform/ui/dist/
+
+# Secrets & local runtime data
+.env
+.argus_data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+evals/fixtures/*.mp4
+models_cache/
+
+# OS
+.DS_Store
+Thumbs.db

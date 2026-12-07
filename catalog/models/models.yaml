@@ -1,0 +1,84 @@
+models:
+  - model_id: cpu-hog-motion
+    model_type: detector
+    runtime: cpu_rule
+    vram_mb: 0
+    ram_mb: 96
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    version: "1.0.0"
+    notes: "Phase 1 CPU-friendly OpenCV motion/contour + color/aspect classifier placeholder."
+
+  - model_id: rule-zone-polygon
+    model_type: rule
+    runtime: cpu_rule
+    vram_mb: 0
+    ram_mb: 32
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    version: "1.0.0"
+
+  - model_id: rule-ttc-proximity
+    model_type: rule
+    runtime: cpu_rule
+    vram_mb: 0
+    ram_mb: 32
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    version: "1.0.0"
+
+  - model_id: yolo11n
+    model_type: detector
+    runtime: onnx
+    vram_mb: 512
+    ram_mb: 384
+    license_spdx: AGPL-3.0
+    commercial_use_allowed: false
+    version: "11.0.2"
+    notes: "AGPL-3.0 upstream weights; CPU fallback uses cpu-hog-motion (Apache-2.0)."
+
+  - model_id: yolo11s-ppe
+    model_type: detector
+    runtime: onnx
+    vram_mb: 640
+    ram_mb: 448
+    license_spdx: AGPL-3.0
+    commercial_use_allowed: false
+    version: "1.0.0"
+
+  - model_id: yolo11n-fire-smoke
+    model_type: detector
+    runtime: onnx
+    vram_mb: 512
+    ram_mb: 384
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    version: "1.0.0"
+
+  - model_id: yolo11n-pose
+    model_type: pose
+    runtime: onnx
+    vram_mb: 576
+    ram_mb: 416
+    license_spdx: AGPL-3.0
+    commercial_use_allowed: false
+    version: "11.0.2"
+
+  - model_id: paddleocr
+    model_type: ocr
+    runtime: onnx
+    vram_mb: 768
+    ram_mb: 512
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    version: "2.8.1"
+
+  - model_id: qwen2.5-vl-7b
+    model_type: vlm
+    runtime: vllm
+    vram_mb: 16384
+    ram_mb: 2048
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    version: "2.5.0"
+    notes: "In Phase 1 CPU mode, runs via configurable MockVLMProvider or local HTTP endpoint."

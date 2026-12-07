@@ -1,0 +1,413 @@
+import React, { useEffect, useRef, useState } from "react";
+import cytoscape from "cytoscape";
+
+type Tab = "graph" | "alerts" | "feeds";
+
+interface GraphNode {
+  node_id: string;
+  node_kind: "Entity" | "Zone" | "Event";
+  entity_type?: string;
+  label: string;
+  feed_id: string;
+  confidence: number;
+  source_agent: string;
+}
+
+interface GraphEdge {
+  edge_id: string;
+  src_id: string;
+  dst_id: string;
+  rel_type: string;
+  relation: string;
+  t_start: string;
+  t_end: string;
+  confidence: number;
+  observed_or_inferred: "observed" | "inferred";
+  basis_type: string;
+  basis: string;
+  source_system: string;
+  clip_uri: string;
+  frame_offset_ms: number;
+}
+
+interface AlertRecord {
+  alert_id: string;
+  feed_id: string;
+  agent_id: string;
+  event_type: string;
+  severity: string;
+  claim_kind: string;
+  event_count: number;
+  peak_confidence: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  clip_uri: string;
+  status: string;
+  summary: string;
+}
+
+interface FeedConfig {
+  feed_id: string;
+  site_id: string;
+  name: string;
+  source_type: string;
+  source_uri: string;
+  feed_type: string;
+  feed_type_confidence: number;
+  target_fps: number;
+  status: string;
+}
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>("graph");
+  const [feeds, setFeeds] = useState<FeedConfig[]>([]);
+  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
+  const [nodes, setNodes] = useState<GraphNode[]>([]);
+  const [edges, setEdges] = useState<GraphEdge[]>([]);
+  const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+
+  // Filters
+  const [feedFilter, setFeedFilter] = useState<string>("");
+  const [minConf, setMinConf] = useState<number>(0.5);
+  const [windowMinutes, setWindowMinutes] = useState<number>(1440);
+
+  // New feed form
+  const [newFeedId, setNewFeedId] = useState("feed-dock-demo");
+  const [newFeedName, setNewFeedName] = useState("Loading Dock Demo Cam");
+  const [newSourceUri, setNewSourceUri] = useState("evals/fixtures/warehouse_demo.mp4");
+
+  const cyContainerRef = useRef<HTMLDivElement | null>(null);
+  const cyRef = useRef<cytoscape.Core | null>(null);
+
+  async function loadAll() {
+    const since = new Date(Date.now() - windowMinutes * 60_000).toISOString();
+    const params = new URLSearchParams({ min_confidence: String(minConf), window_start: since });
+    if (feedFilter) params.set("feed_id", feedFilter);
+
+    const [fRes, aRes, gRes] = await Promise.all([
+      fetch("/api/v1/feeds"),
+      fetch("/api/v1/alerts"),
+      fetch(`/api/v1/graph/subgraph?${params.toString()}`)
+    ]);
+    if (fRes.ok) setFeeds(await fRes.json());
+    if (aRes.ok) setAlerts(await aRes.json());
+    if (gRes.ok) {
+      const data = await gRes.json();
+      setNodes(data.nodes || []);
+      setEdges(data.edges || []);
+    }
+  }
+
+  useEffect(() => {
+    void loadAll();
+  }, [feedFilter, minConf, windowMinutes]);
+
+  useEffect(() => {
+    if (tab !== "graph" || !cyContainerRef.current) return;
+
+    const elements: cytoscape.ElementDefinition[] = [
+      ...nodes.map((n) => ({
+        data: {
+          id: n.node_id,
+          label: n.label,
+          kind: n.node_kind,
+          entityType: n.entity_type || n.node_kind
+        }
+      })),
+      ...edges.map((e) => ({
+        data: {
+          id: e.edge_id,
+          source: e.src_id,
+          target: e.dst_id,
+          label: e.rel_type,
+          observedOrInferred: e.observed_or_inferred,
+          raw: e
+        }
+      }))
+    ];
+
+    if (cyRef.current) {
+      cyRef.current.destroy();
+    }
+
+    const cy = cytoscape({
+      container: cyContainerRef.current,
+      elements,
+      style: [
+        {
+          selector: "node",
+          style: {
+            label: "data(label)",
+            "font-size": "10px",
+            color: "#e6edf7",
+            "text-valign": "bottom",
+            "background-color": "#38bdf8",
+            width: 28,
+            height: 28
+          }
+        },
+        {
+          selector: 'node[kind="Event"]',
+          style: { "background-color": "#ef4444", shape: "diamond", width: 32, height: 32 }
+        },
+        {
+          selector: 'node[kind="Zone"]',
+          style: { "background-color": "#64748b", shape: "round-rectangle" }
+        },
+        {
+          selector: 'node[entityType="forklift"]',
+          style: { "background-color": "#f59e0b" }
+        },
+        {
+          selector: "edge",
+          style: {
+            label: "data(label)",
+            "font-size": "9px",
+            color: "#93a4bd",
+            width: 2,
+            "line-color": "#38bdf8",
+            "target-arrow-color": "#38bdf8",
+            "target-arrow-shape": "triangle",
+            "curve-style": "bezier"
+          }
+        },
+        {
+          selector: 'edge[observedOrInferred="inferred"]',
+          style: { "line-style": "dashed", "line-color": "#f59e0b", "target-arrow-color": "#f59e0b" }
+        }
+      ],
+      layout: { name: "cose", animate: false }
+    });
+
+    cy.on("tap", "edge", (evt) => {
+      const raw = evt.target.data("raw") as GraphEdge;
+      setSelectedEdge(raw);
+    });
+
+    cyRef.current = cy;
+    return () => {
+      cy.destroy();
+      cyRef.current = null;
+    };
+  }, [tab, nodes, edges]);
+
+  async function submitFeed(e: React.FormEvent) {
+    e.preventDefault();
+    await fetch("/api/v1/feeds", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        feed_id: newFeedId,
+        name: newFeedName,
+        source_type: "file",
+        source_uri: newSourceUri,
+        process_now: true
+      })
+    });
+    await loadAll();
+  }
+
+  async function sendAlertFeedback(alertId: string, status: "acknowledged" | "false_positive") {
+    await fetch(`/api/v1/alerts/${alertId}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status })
+    });
+    await loadAll();
+  }
+
+  return (
+    <div>
+      <header className="topbar">
+        <div className="brand">ARGUS · Video Intelligence (Phase 1)</div>
+        <div className="tabs">
+          <button className={`tab ${tab === "graph" ? "active" : ""}`} onClick={() => setTab("graph")}>
+            Graph Explorer ({edges.length})
+          </button>
+          <button className={`tab ${tab === "alerts" ? "active" : ""}`} onClick={() => setTab("alerts")}>
+            Live Alerts ({alerts.length})
+          </button>
+          <button className={`tab ${tab === "feeds" ? "active" : ""}`} onClick={() => setTab("feeds")}>
+            Feeds ({feeds.length})
+          </button>
+        </div>
+      </header>
+
+      <main className="container">
+        {tab === "graph" && (
+          <>
+            <div className="filters">
+              <label>
+                Camera Feed
+                <select value={feedFilter} onChange={(e) => setFeedFilter(e.target.value)}>
+                  <option value="">All Feeds</option>
+                  {feeds.map((f) => (
+                    <option key={f.feed_id} value={f.feed_id}>
+                      {f.name} ({f.feed_id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Time Window
+                <select value={windowMinutes} onChange={(e) => setWindowMinutes(Number(e.target.value))}>
+                  <option value={15}>Last 15 min</option>
+                  <option value={60}>Last 1 hour</option>
+                  <option value={1440}>Last 24 hours</option>
+                  <option value={10080}>Last 7 days</option>
+                </select>
+              </label>
+              <label>
+                Min Confidence: {minConf.toFixed(2)}
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={minConf}
+                  onChange={(e) => setMinConf(Number(e.target.value))}
+                />
+              </label>
+              <button onClick={() => void loadAll()}>Refresh</button>
+            </div>
+
+            <div className="graph-layout">
+              <div ref={cyContainerRef} className="graph-canvas" />
+              <aside className="inspector">
+                <h3>Edge Evidence Inspector</h3>
+                {!selectedEdge ? (
+                  <p style={{ color: "var(--muted)", fontSize: 13 }}>
+                    Click any edge in the graph to inspect its system-generated basis, timestamps, and evidence clip.
+                  </p>
+                ) : (
+                  <div style={{ fontSize: 13, display: "grid", gap: 8 }}>
+                    <div>
+                      <span className={`badge ${selectedEdge.observed_or_inferred}`}>
+                        {selectedEdge.observed_or_inferred}
+                      </span>{" "}
+                      <code>{selectedEdge.basis_type}</code>
+                    </div>
+                    <div>
+                      <strong>Relation:</strong> {selectedEdge.src_id} → <strong>{selectedEdge.rel_type}</strong> →{" "}
+                      {selectedEdge.dst_id}
+                    </div>
+                    <div>
+                      <strong>Basis:</strong> <code>{selectedEdge.basis}</code>
+                    </div>
+                    <div>
+                      <strong>Source System:</strong> {selectedEdge.source_system}
+                    </div>
+                    <div>
+                      <strong>Window:</strong> {selectedEdge.t_start} — {selectedEdge.t_end}
+                    </div>
+                    <div>
+                      <strong>Confidence:</strong> {selectedEdge.confidence}
+                    </div>
+                    <div>
+                      <strong>Evidence Clip:</strong>
+                      <video
+                        key={selectedEdge.clip_uri}
+                        controls
+                        src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}`}
+                      />
+                    </div>
+                  </div>
+                )}
+              </aside>
+            </div>
+          </>
+        )}
+
+        {tab === "alerts" && (
+          <table>
+            <thead>
+              <tr>
+                <th>Severity</th>
+                <th>Claim</th>
+                <th>Feed</th>
+                <th>Agent / Event</th>
+                <th>Summary</th>
+                <th>Count</th>
+                <th>Clip</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {alerts.map((a) => (
+                <tr key={a.alert_id}>
+                  <td>
+                    <span className={`badge ${a.severity}`}>{a.severity}</span>
+                  </td>
+                  <td>{a.claim_kind}</td>
+                  <td>{a.feed_id}</td>
+                  <td>
+                    {a.agent_id}
+                    <br />
+                    <code>{a.event_type}</code>
+                  </td>
+                  <td>{a.summary}</td>
+                  <td>{a.event_count}</td>
+                  <td>
+                    <a
+                      href={`/api/v1/evidence/clips?uri=${encodeURIComponent(a.clip_uri)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Play MP4
+                    </a>
+                  </td>
+                  <td>
+                    <button onClick={() => void sendAlertFeedback(a.alert_id, "acknowledged")}>Ack</button>{" "}
+                    <button onClick={() => void sendAlertFeedback(a.alert_id, "false_positive")}>False Pos</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {tab === "feeds" && (
+          <div style={{ display: "grid", gap: 16 }}>
+            <form className="filters" onSubmit={(e) => void submitFeed(e)}>
+              <input value={newFeedId} onChange={(e) => setNewFeedId(e.target.value)} placeholder="Feed ID" />
+              <input value={newFeedName} onChange={(e) => setNewFeedName(e.target.value)} placeholder="Feed Name" />
+              <input
+                value={newSourceUri}
+                onChange={(e) => setNewSourceUri(e.target.value)}
+                placeholder="Video path"
+                style={{ minWidth: 260 }}
+              />
+              <button className="primary" type="submit">
+                Add &amp; Process Feed
+              </button>
+            </form>
+            <table>
+              <thead>
+                <tr>
+                  <th>Feed ID</th>
+                  <th>Name</th>
+                  <th>Source</th>
+                  <th>Feed Type</th>
+                  <th>Target FPS</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {feeds.map((f) => (
+                  <tr key={f.feed_id}>
+                    <td><code>{f.feed_id}</code></td>
+                    <td>{f.name}</td>
+                    <td>{f.source_uri}</td>
+                    <td>{f.feed_type} ({f.feed_type_confidence})</td>
+                    <td>{f.target_fps}</td>
+                    <td>{f.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

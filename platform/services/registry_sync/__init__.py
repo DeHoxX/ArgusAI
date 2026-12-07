@@ -1,0 +1,1 @@
+"""Registry sync service package."""

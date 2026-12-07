@@ -1,0 +1,168 @@
+# Project Argus — Architecture & Implementation Decisions Log
+
+This is the append-only decision record for Project Argus. Planning-phase decisions are backfilled (`D-001`–`D-008`), followed by Phase 1 implementation decisions, deviations, assumptions, and blockers.
+
+---
+
+## D-001 — Hybrid Control-Plane Skill vs. Platform Split
+- **Date**: 2026-12-07
+- **Phase**: Planning (Backfill)
+- **Status**: accepted
+- **Context**: An AI skill (`SKILL.md`) must stay lean and load on demand, whereas a multi-camera video intelligence platform is a long-running containerized service stack.
+- **Decision**: Package instructions, JSON Schemas, validation/scaffolding/ops scripts, and declarative templates in the **Argus Skill** (`skill/argus/`), while running 24/7 video, ML, bus, and database workloads in the **Platform** (`platform/` + `deploy/`).
+- **Alternatives considered**: (1) Docs-only skill pointing to external repo (breaks offline validation); (2) Monolithic skill embedding runtime containers/weights (violates skill size hygiene).
+- **Reasoning**: Minimizes AI agent context overhead while pinning skill scripts and schemas to platform API versions.
+- **Code/files affected**: `docs/plan/01-skill-packaging-and-distribution.md`, `skill/argus/` (Phase 6 packaging).
+- **Consequences and risks**: Requires version synchronization between `skill/argus` and `platform/`.
+- **Revisit trigger**: If Antigravity introduces native daemonized skill runtimes.
+- **Source**: `docs/plan/01-skill-packaging-and-distribution.md`
+
+## D-002 — Tiered Compute Funnel & FPS-First Graceful Degradation
+- **Date**: 2026-12-07
+- **Phase**: Planning (Backfill)
+- **Status**: accepted
+- **Context**: Running heavy VLM/action models on 42+ video feeds continuously exceeds single-node GPU/CPU budgets.
+- **Decision**: Use a 3-tier funnel: Tier 0 (CPU motion/scene gate) → Tier 1 (fast CPU/GPU detectors + ByteTrack) → Trigger Gate → Tier 2 (VLM/OCR/action on clips + periodic summaries). Under load, degrade FPS before dropping P0 safety agents.
+- **Alternatives considered**: Always-on VLM per frame (cost-prohibitive, high latency); hard-dropping cameras on overload (blind spots).
+- **Reasoning**: Cuts Tier 1/2 compute by 70–90% on low-activity periods while protecting life-safety coverage.
+- **Code/files affected**: `platform/services/ingest/`, `platform/services/orchestrator/`, `platform/services/inference_worker/`.
+- **Consequences and risks**: Static scenes rely on periodic heartbeat frames (e.g., 30s) to catch slow-onset hazards.
+- **Revisit trigger**: Hardware change to multi-GPU Triton cluster.
+- **Source**: `docs/plan/02-architecture.md`, `docs/plan/11-scheduler.md`
+
+## D-003 — Consolidated Postgres 16 Stack + Redis Streams Default
+- **Date**: 2026-12-07
+- **Phase**: Planning (Backfill)
+- **Status**: accepted
+- **Context**: Need single-node Docker Compose simplicity with a clean Kubernetes scale-out path.
+- **Decision**: Use Python 3.12 (FastAPI/Pydantic v2), PostgreSQL 16 + TimescaleDB (registry + events), Redis 7 Streams (event bus behind `EventBus` interface, Kafka-swappable), and MinIO (S3 object store).
+- **Alternatives considered**: Kafka + ClickHouse + Qdrant from Day 1 (excessive RAM/ops overhead for single-node MVP).
+- **Reasoning**: Single-node stack runs comfortably on developer hardware while interfaces preserve K8s/Kafka/ClickHouse portability.
+- **Code/files affected**: `deploy/docker-compose.yml`, `platform/libs/argus_common/`.
+- **Consequences and risks**: Redis Streams has shorter practical retention than Kafka; mitigated by TimescaleDB persistence.
+- **Revisit trigger**: >10k events/sec sustained or multi-AZ deployment (Phase 5).
+- **Source**: `docs/plan/03-tech-stack.md`
+
+## D-004 — Deterministic System-Generated Graph Edge Basis
+- **Date**: 2026-12-07
+- **Phase**: Planning (Backfill)
+- **Status**: accepted
+- **Context**: Operators need explainable, auditable entity relationships rather than LLM-invented connections.
+- **Decision**: Every graph edge must record `observed_or_inferred`, `basis_type` (`spatial`, `temporal`, `interaction`, `agent_output`, `identity`), deterministic `basis` string, `source_system`, and clickable `clip_uri` + `frame_offset_ms`. LLMs never write edge bases post-hoc.
+- **Alternatives considered**: LLM-generated knowledge graph triples directly from captions (ungrounded, prone to hallucination).
+- **Reasoning**: Preserves forensic traceability and clear separation of detection vs. prediction.
+- **Code/files affected**: `platform/libs/argus_common/schemas.py`, `platform/services/graph_builder/`.
+- **Consequences and risks**: Graph builder schema validation rejects edges lacking `basis` or `clip_uri`.
+- **Revisit trigger**: None (core invariant).
+- **Source**: `docs/plan/05-data-model.md`, `docs/plan/12-graph-builder.md`
+
+## D-005 — Licensing: Apache-2.0 Core + Per-Model SPDX Tracking
+- **Date**: 2026-12-07
+- **Phase**: Planning / OQ-2
+- **Status**: accepted
+- **Context**: Open-source platform must welcome commercial and community contributors while respecting third-party model weight licenses (e.g., AGPL-3.0 vs Apache-2.0).
+- **Decision**: License platform code, skill, and declarative catalog under `Apache-2.0`. Track `license_spdx` and `commercial_use_allowed` per model in `catalog/models/models.yaml` and enforce via `ARGUS_LICENSE_POLICY`.
+- **Alternatives considered**: AGPL-3.0 for platform (deters enterprise adoption); MIT (no explicit patent grant).
+- **Reasoning**: Maximizes ecosystem reuse while preventing accidental copyleft/non-commercial weight contamination.
+- **Code/files affected**: `LICENSE`, `catalog/models/models.yaml`, `platform/services/registry_sync/`.
+- **Consequences and risks**: Maintainers must verify SPDX tags on every PR adding a model.
+- **Revisit trigger**: Contributor legal review prior to Phase 6 public launch.
+- **Source**: `docs/plan/17-open-source-and-governance.md`
+
+## D-006 — Privacy & Safety Guardrails (Anonymous Tracks, No Protected Traits)
+- **Date**: 2026-12-07
+- **Phase**: Planning / OQ-5
+- **Status**: accepted
+- **Context**: Video analytics carries high ethical, legal (GDPR/BIPA), and misuse risks.
+- **Decision**: Default to ephemeral anonymous per-camera track IDs; keep cross-camera Re-ID disabled (`reid_opt_in = false`, unimplemented in Phase 1); hard-reject agents inferring race, ethnicity, protected traits; flag emotion/facial-expression agents as `high_risk_flagged` and require observable posture/PPE/action alternatives.
+- **Alternatives considered**: Enabling Re-ID or emotion labels by default (high legal/bias risk).
+- **Reasoning**: Baked-in privacy-by-design protects operators and keeps community contributions safe.
+- **Code/files affected**: `platform/services/registry_sync/`, `catalog/schemas/agent.schema.json`, `tests/`.
+- **Consequences and risks**: Legitimate safety agents using posture/aggression must avoid blocked emotion/trait wording.
+- **Revisit trigger**: Phase 4 opt-in RBAC-gated Re-ID implementation.
+- **Source**: `docs/plan/16-security-privacy-ops.md`, `docs/plan/17-open-source-and-governance.md`
+
+## D-007 — Declarative Untrusted-Input Model for Agents & Prompts
+- **Date**: 2026-12-07
+- **Phase**: Planning (Backfill)
+- **Status**: accepted
+- **Context**: Community contributors submit agent definitions and prompts, which must be treated as untrusted input.
+- **Decision**: Community agents are purely declarative YAML + prompt templates validated against JSON Schema and prompt-injection/guardrail scanners; no arbitrary Python code execution from catalog YAML.
+- **Alternatives considered**: Loading contributor `.py` plugin files dynamically (RCE risk).
+- **Reasoning**: Eliminates arbitrary code execution in `registry_sync` and runtime workers.
+- **Code/files affected**: `catalog/schemas/agent.schema.json`, `platform/services/registry_sync/`, `platform/services/inference_worker/prompt_builder.py`.
+- **Consequences and risks**: Custom detection math beyond built-in detectors/rules requires core PRs or future sandboxed WASM runners.
+- **Revisit trigger**: Post-MVP sandboxed custom operator runtime.
+- **Source**: `docs/plan/09-agent-definition-spec.md`, `docs/plan/17-open-source-and-governance.md`
+
+## D-008 — CPU-Only Hybrid Profile & Local-First VLM Interface (OQ-1, OQ-4, OQ-6)
+- **Date**: 2026-12-07
+- **Phase**: Phase 1 / Approved Open Questions
+- **Status**: accepted
+- **Context**: Current development hardware is CPU-only (OQ-1); VLM must be local-first without silent cloud egress (OQ-4); evaluation clips must be synthetic/CC0 with faces/plates blurred (OQ-6).
+- **Decision**: Configure Tier 0 (OpenCV/NumPy motion gate) and Tier 1 (CPU-friendly OpenCV/ONNX motion+contour/HOG + ByteTrack-style IoU tracker) to run without GPU. Implement a real `VLMProvider` interface with a deterministic `MockVLMProvider` default and an opt-in HTTP/OpenAI-compatible local/cloud provider gated by `ARGUS_ALLOW_CLOUD_VLM=false`.
+- **Alternatives considered**: Requiring PyTorch CUDA + 7B VLM weights in Phase 1 (fails on CPU-only machines and blocks offline CI).
+- **Reasoning**: Guarantees full Phase 1 end-to-end execution on CPU while keeping GPU/VLM swap purely configuration-driven.
+- **Code/files affected**: `platform/services/inference_worker/`, `platform/services/site_profiler/`, `evals/fixtures/`.
+- **Consequences and risks**: CPU placeholder detector precision on real CCTV differs from GPU YOLO11; tracked clearly as CPU Phase 1 baseline.
+- **Revisit trigger**: Phase 3 GPU hardware provisioning & YOLO11/Qwen2.5-VL weight benchmarking.
+- **Source**: Approved OQ-1, OQ-4, OQ-6
+
+## D-009 — Memgraph License Check Against Apache-2.0 Plan (OQ-3)
+- **Date**: 2026-12-07
+- **Phase**: Phase 1
+- **Status**: accepted
+- **Context**: OQ-3 requires verifying Memgraph's license against our Apache-2.0 plan before embedding it in `deploy/docker-compose.yml`.
+- **Decision**: Keep Memgraph (`memgraph/memgraph:2.20`) in `deploy/docker-compose.yml` for self-hosted/internal evaluation deployments, using standard Bolt/openCypher (`neo4j` Python driver) so Neo4j Community or any Apache-2.0 openCypher engine can be swapped without code changes.
+- **Alternatives considered**: Switching Compose default immediately to Neo4j Community (GPL-3.0, heavier JVM RAM footprint) or Apache AGE (lacks native Bolt driver ecosystem).
+- **Reasoning**: Online verification confirms Memgraph Community Edition uses **BSL 1.1 (Business Source License 1.1)**, converting to **Apache-2.0** 4 years after release. BSL 1.1 is **not OSI-approved open source**, permits free internal business/self-hosted use, and restricts OEM redistribution or offering Memgraph as a managed DBaaS. Because Argus references Memgraph purely as an external containerized service over Bolt (not linked/redistributed inside our Apache-2.0 Python package), our Apache-2.0 repo remains clean, while commercial SaaS/OEM adopters must either obtain a Memgraph commercial license or swap `ARGUS_GRAPH_BACKEND` to Neo4j/Apache-2.0 alternative.
+- **Unverified item**: Exact BSL 1.1 Change Date of pinned `memgraph/memgraph:2.20` tag was not inspected inside the container image because Docker daemon is offline.
+- **Code/files affected**: `deploy/docker-compose.yml`, `README.md`, `platform/services/graph_builder/`.
+- **Consequences and risks**: Users building a hosted SaaS product on Argus must note Memgraph Community's BSL-1.1 DBaaS restriction.
+- **Revisit trigger**: If an OSI-approved Apache-2.0 high-performance openCypher container becomes standard, or if SaaS distribution is targeted.
+- **Source**: Web verification + `docs/plan/03-tech-stack.md`
+
+## D-010 — Docker Daemon Offline Blocker & Dual-Backend Adapter Strategy
+- **Date**: 2026-12-07
+- **Phase**: Phase 1
+- **Status**: accepted
+- **Context**: Running `docker info` in the workspace returned `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine` (Docker Desktop daemon is not started). Additionally, per autonomy rules, external host services cannot be modified.
+- **Decision**:
+  1. Write complete, pinned, healthchecked `deploy/docker-compose.yml` targeting PostgreSQL/TimescaleDB, Redis 7, MinIO, and Memgraph, and validate its syntax using `docker compose config` (which works offline without the daemon).
+  2. Implement production async drivers (`redis.asyncio`, `psycopg`/`asyncpg`, `boto3`, `neo4j` Bolt) **AND** clean local/in-process fallback adapters (`InMemoryEventBus`, `SQLiteRegistryAndEventStore`, `LocalFileObjectStore`, `InMemoryGraphStore`) behind the exact same `argus_common` interfaces.
+- **Alternatives considered**: Blocking Phase 1 completion waiting for Docker daemon; or mocking away service logic in tests.
+- **Reasoning**: Allows the entire Phase 1 pipeline (ingest → orchestrator → Tier 0/1/2 → EventBus → Timescale/SQLite → MinIO/local S3 → AlertEngine → GraphBuilder → FastAPI Gateway/Query → React UI → E2E synthetic video demo) to execute real code and pass 100% of tests in CI and offline environments, while seamlessly targeting Docker Compose containers when `ARGUS_USE_INFRA=1` or Docker is running.
+- **Code/files affected**: `deploy/docker-compose.yml`, `platform/libs/argus_common/`, `platform/services/*/`, `scripts/run_demo.py`.
+- **Consequences and risks**: Live container-to-container networking (`docker compose up`) remains **unverified** in this environment until run on a host with a running Docker daemon.
+- **Revisit trigger**: First execution on a host with Docker Desktop / Docker Engine running.
+- **Source**: New in implementation (environment blocker)
+
+## D-011 — Consolidate Gateway + Query API & Package Namespace (`argus_common` + `argus_services`)
+- **Date**: 2026-12-07
+- **Phase**: Phase 1
+- **Status**: accepted
+- **Context**: In Phase 1 single-node CPU deployment, running 8 separate Python HTTP servers complicates local one-command testing and demo startup, whereas the plan specifies clear service boundaries (`ingest`, `orchestrator`, `inference_worker`, `site_profiler`, `graph_builder`, `alert_engine`, `registry_sync`, `gateway`, `query_service`).
+- **Decision**: Implement each service as an isolated module under `platform/services/<service>/` with strict boundary imports (communicating only through `argus_common` schemas, `EventBus`, and store interfaces), and expose both standalone entrypoints (`uvicorn` per service for Docker/K8s) AND a composed `argus-gateway` FastAPI app that mounts `query_service` routes (`/api/v1/query/...`, `/api/v1/graph/...`) and runs background pipeline workers cleanly in single-process demo mode.
+- **Alternatives considered**: Spawning 8 OS subprocesses during pytest/demo (flaky port cleanup on Windows).
+- **Reasoning**: Preserves clean microservice boundaries per `04-repo-structure.md` and `06-services.md` while making the Phase 1 demo and test suite fast, deterministic, and cross-platform (Windows/Linux).
+- **Code/files affected**: `platform/services/gateway/`, `platform/services/query_service/`, `platform/services/*`.
+- **Consequences and risks**: Inter-service network serialization bugs only surface in multi-container integration tests; mitigated by testing real JSON serialization across `EventBus` and Pydantic `model_validate_json`.
+- **Revisit trigger**: Phase 5 distributed Kubernetes deployment.
+- **Source**: Deviation/refinement of `docs/plan/04-repo-structure.md` & `docs/plan/06-services.md`
+
+## D-012 — Phase 1 CPU Detector, Mock VLM/OCR, and MP4 Codec Choices
+- **Date**: 2026-12-07
+- **Phase**: Phase 1
+- **Status**: accepted
+- **Context**: Phase 1 requires running on CPU-only hardware (OQ-1) without downloading multi-GB GPU weights or requiring external APIs, while generating playable MP4 evidence clips and realistic pipeline events.
+- **Decision**:
+  1. Implement `CpuEntityDetector` using OpenCV HSV/contour/aspect-ratio heuristics + `IoUTracker` (ByteTrack-style per-camera IDs) as the Phase 1 CPU placeholder behind the Tier 1 interface.
+  2. Implement `MockVLMProvider` behind `VLMProvider` (and a deterministic `paddleocr` crop-read stub) for Tier 2 and Site Profiler, while retaining `HttpVLMProvider` gated by `ARGUS_ALLOW_CLOUD_VLM=false`.
+  3. Encode ring-buffer evidence clips with OpenCV `mp4v` codec for cross-platform `opencv-python-headless` compatibility without external FFmpeg binaries.
+- **Alternatives considered**: Downloading ONNX YOLO11 + Qwen2.5-VL weights at setup time (fails offline/CPU constraints); shipping raw JPEG frames only (breaks MP4 clip contract).
+- **Reasoning**: Exercises every service boundary, schema, trigger gate, alert dedup, and graph edge provenance path end-to-end on CPU in seconds.
+- **Code/files affected**: `platform/services/inference_worker/detectors.py`, `platform/services/inference_worker/vlm_client.py`, `platform/services/inference_worker/worker.py`, `platform/services/ingest/pipeline.py`, `evals/fixtures/sample_video.py`.
+- **Consequences and risks**: `CpuEntityDetector` uses synthetic color/contour cues rather than real-world COCO/PPE weights, and `mp4v` may not decode in all browser engines without H.264 transcode in Phase 2+.
+- **Revisit trigger**: Phase 2/3 real RTSP/YOLO11/VLM integration.
+- **Source**: Approved OQ-1, OQ-4, OQ-6
+

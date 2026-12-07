@@ -1,0 +1,33 @@
+industries:
+  - industry_id: generic-fallback
+    display_name: "Generic Fallback (Safe Baseline)"
+    description: "Universal safety baseline used when profiling confidence is low or pending."
+    origin: curated
+  - industry_id: warehousing-logistics
+    display_name: "Warehousing & Logistics"
+    description: "Distribution centers, loading docks, forklift aisles, pallet racking, and yards."
+    origin: curated
+  - industry_id: manufacturing
+    display_name: "Manufacturing & Industrial"
+    description: "Production lines, machine cells, assembly stations, and PPE zones."
+    origin: curated
+  - industry_id: retail
+    display_name: "Retail & Commercial"
+    description: "Checkout queues, aisles, stockrooms, and customer entrances."
+    origin: curated
+  - industry_id: healthcare
+    display_name: "Healthcare & Patient Care"
+    description: "Hospital corridors, patient rooms, waiting zones, and ambulance bays."
+    origin: curated
+  - industry_id: construction
+    display_name: "Construction & Civil Sites"
+    description: "Active build zones, scaffolding, cranes, and heavy equipment perimeters."
+    origin: curated
+  - industry_id: transportation
+    display_name: "Transportation & Transit"
+    description: "Gates, vehicle terminals, rail/bus platforms, and container yards."
+    origin: curated
+  - industry_id: banking-finance
+    display_name: "Banking & Financial Facilities"
+    description: "ATM vestibules, teller counters, cash handling zones, and vaults."
+    origin: curated
