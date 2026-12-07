@@ -8,7 +8,7 @@ Thank you for helping improve Project Argus! Every contribution—new agents, ca
 
 1. **Scaffold cleanly** instead of copying files by hand:
    ```powershell
-   uv run python scripts/argus_cli.py new-agent <agent-id> --industry <industry>
+   uv run python scripts/argus_cli.py new-agent <agent-id> --category <category>
    uv run python scripts/argus_cli.py new-capability-skill <skill-id>
    uv run python scripts/argus_cli.py new-industry <industry-id>
    uv run python scripts/argus_cli.py new-prompt <prompt-id>

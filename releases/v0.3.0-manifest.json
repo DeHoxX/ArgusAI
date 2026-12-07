@@ -2,7 +2,7 @@
   "manifest": {
     "schema_version": "1.0",
     "release_version": "0.3.0",
-    "generated_at": "2026-12-07T07:40:32.751462+00:00",
+    "generated_at": "2026-12-07T08:03:42.751037+00:00",
     "algorithm": "SHA-256 + Ed25519",
     "file_count": 176,
     "files": {
@@ -21,7 +21,7 @@
       ".agents/skills/argus-video-intelligence/templates/prompt.template.md": "dab2d9de602569f0c272d7652bbae0a5a9a3c4eb7e2892bdc62f971ef0248ce1",
       "CHANGELOG.md": "e739741a5554d137fbf946bd399cdd686ef3a17c0b369f359b2592cbd9736d3a",
       "CODE_OF_CONDUCT.md": "449c799a26941f0ceff71abb7df69daa54f58541ea07c7ecac48d905aa9aa977",
-      "CONTRIBUTING.md": "d6967e85210a646cef67f202aa2712afa8c5993fe5d06d41af165f7839ab53d3",
+      "CONTRIBUTING.md": "c7554d0818a9a6348eaed9230ae9c57ad2d089d4a8f6a60a7ec1e14459636e86",
       "GOVERNANCE.md": "efb482d789bc4136298db19628d76aeec380232f3173f834e3a3224e7742b815",
       "LICENSE": "799897072b387f2bbad76d0ff3f09037ef0453fbcb26e5400150207a66bcfaec",
       "Makefile": "b18a88ed8888c4b1dcc96f7d1a93a6528cb877483aeb06c8d6eb40079a73952e",
@@ -184,6 +184,6 @@
       "scripts/test.ps1": "a7aed60ffc1092f33d1236d364d2eacc7130f0c7ee75453b046a066dd9c84902"
     }
   },
-  "signature_b64": "jhv/P7q/mIfskam9Dz42WjTLwXAKi4JezdsQywqCaUQYWoi/dMseyn9aDXSLr1LBOB/q4VKTUiEV69RPqtD5AA==",
-  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAlLJ7sWvrXicWSU7XFRbFRJ7lkJ6DZ6XGwaTAq4DshJc=\n-----END PUBLIC KEY-----\n"
+  "signature_b64": "x2T7LeDcjXr+IbAfZXjJH4y7NPuLWBS/phAFGi2v4PjGR2O42098LGJwi9tl8n5BoXDTAqyOV4wqIxmk/s5PCQ==",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAgtigzNOIW+w6DcpUkwAq7fP6WN48yGOAEDkMheqQzrw=\n-----END PUBLIC KEY-----\n"
 }
