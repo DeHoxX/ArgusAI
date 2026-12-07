@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArgusAgentDefinition",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "maturity",
+    "metadata",
+    "execution",
+    "model_binding",
+    "prompt",
+    "io",
+    "triggers",
+    "compatibility",
+    "guardrails",
+    "evaluation"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "enum": ["1.0"] },
+    "maturity": { "type": "string", "enum": ["real_detector", "vlm_dependent", "experimental"] },
+    "metadata": {
+      "type": "object",
+      "required": ["agent_id", "version", "display_name", "category_id", "description", "author"],
+      "properties": {
+        "agent_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "display_name": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "category_id": {
+          "type": "string",
+          "enum": [
+            "fire-hazard-emergency",
+            "perimeter-access-security",
+            "worker-safety-ppe",
+            "vehicle-fleet-traffic",
+            "crowd-behavior-public",
+            "operations-process-quality",
+            "asset-inventory-logistics",
+            "gauges-meters-ocr",
+            "healthcare-patient-care",
+            "retail-banking-environment"
+          ]
+        },
+        "description": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "author": { "type": "string", "minLength": 2 }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "required": ["tier", "priority"],
+      "properties": {
+        "tier": { "type": "integer", "enum": [0, 1, 2] },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "target_fps": { "type": "number", "minimum": 0.05, "maximum": 30.0 },
+        "min_degraded_fps": { "type": "number", "minimum": 0.05, "maximum": 30.0 },
+        "max_clip_frames": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "timeout_ms": { "type": "integer", "minimum": 50, "maximum": 60000 },
+        "enabled_by_default": { "type": "boolean" }
+      }
+    },
+    "model_binding": {
+      "type": "object",
+      "required": ["primary_model_id", "fallback_cpu_model_id", "license_spdx", "commercial_use_allowed"],
+      "properties": {
+        "primary_model_id": { "type": "string", "minLength": 2 },
+        "fallback_cpu_model_id": { "type": "string", "minLength": 2 },
+        "depends_on_agents": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "license_spdx": { "type": "string", "minLength": 2 },
+        "commercial_use_allowed": { "type": "boolean" }
+      }
+    },
+    "prompt": {
+      "type": "object",
+      "required": ["prompt_id", "prompt_version", "required_context_vars"],
+      "properties": {
+        "prompt_id": { "type": ["string", "null"] },
+        "prompt_version": { "type": ["string", "null"] },
+        "required_context_vars": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "io": {
+      "type": "object",
+      "required": ["inputs", "claim_kind", "emitted_event_types"],
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "object" }
+        },
+        "claim_kind": { "type": "string", "enum": ["detection", "prediction"] },
+        "emitted_event_types": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "graph_edge_rule": { "type": "object" }
+      }
+    },
+    "triggers": {
+      "type": "object",
+      "required": ["mode", "cooldown_sec", "min_confidence"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["always_on", "motion_gated", "upstream_event", "periodic"] },
+        "cooldown_sec": { "type": "number", "minimum": 0 },
+        "min_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "upstream_labels": { "type": "array", "items": { "type": "string" } },
+        "upstream_severities": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "required": ["supported_industries", "feed_types", "default_thresholds"],
+      "properties": {
+        "supported_industries": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "feed_types": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "default_thresholds": { "type": "object" }
+      }
+    },
+    "guardrails": {
+      "type": "object",
+      "required": ["privacy_mode", "prohibited_trait_attestation", "risk_level"],
+      "properties": {
+        "privacy_mode": { "type": "string", "enum": ["anonymous_track", "aggregate_only", "opt_in_reid"] },
+        "prohibited_trait_attestation": { "type": "boolean", "const": true },
+        "risk_level": { "type": "string", "enum": ["standard", "high_risk_flagged"] }
+      }
+    },
+    "evaluation": {
+      "type": "object",
+      "required": ["eval_clips"],
+      "properties": {
+        "eval_clips": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["clip_id", "expected_event_type"],
+            "properties": {
+              "clip_id": { "type": "string" },
+              "expected_event_type": { "type": "string" },
+              "min_precision": { "type": "number" },
+              "min_recall": { "type": "number" },
+              "max_false_positives": { "type": "integer" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

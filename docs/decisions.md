@@ -542,3 +542,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Re-validated clean clone works end-to-end zero-Docker on Windows CPU.
 - **Revisit trigger**: Stage B final clean-clone verification (B5).
 - **Source**: Phase 2.5 Stage A6 Gate
+
+## D-037 — Antigravity & Agent Skills Packaging (Stage B1)
+- **Date**: 2026-12-07
+- **Phase**: Phase 3 (Stage B1)
+- **Status**: accepted
+- **Context**: Needed to package Argus as an open-source, progressively disclosed `SKILL.md` bundle portable across Antigravity workspace discovery and Claude Agent Skills, while keeping the long-running Python/React video platform decoupled from agent context (`D-001`).
+- **Format Verification & Unverified Limits**:
+  - Verified Antigravity workspace discovery (`.agents/skills/<name>/SKILL.md`, `SKILL.md` frontmatter `name`+`description`, `references/`, `scripts/`, `examples/`) from installed `agy-customizations/SKILL.md` and `docs/skills.md`.
+  - Verified Claude/Anthropic Agent Skills conventions (`name` <= 64 lowercase hyphenated matching folder name, `description` <= 1024 without XML tags, `<= 500` lines / `<= 5000` tokens progressive disclosure) via documentation lookup.
+  - **Unverified item**: Live Antigravity host IDE re-indexing of `.agents/skills/argus-video-intelligence/` cannot be triggered directly from inside this sandboxed agent turn; workspace structure and standalone skill directory copying are verified locally by `validate_skill.py` and unit tests.
+- **Decision**: Packaged the skill at `.agents/skills/argus-video-intelligence/` with concise `SKILL.md`, honest capability/throughput tables, `references/`, `scripts/validate_skill.py`, `scripts/argus_skill_cli.py`, `templates/`, bundled `schemas/`, and `examples/sample-safe-forklift-agent.yaml`; added automated validation tests in `tests/unit/test_skill_package.py`.
+- **Alternatives considered**: Putting all documentation and catalog schemas inline inside root `SKILL.md` (violates progressive disclosure and bloats context tokens).
+- **Reasoning**: Workspace path `.agents/skills/` is auto-discovered by Antigravity on clone, and bundled relative schemas/templates allow copying directly into `~/.gemini/config/` or `~/.claude/skills/`.
+- **Code/files affected**: `.agents/skills/argus-video-intelligence/**`, `tests/unit/test_skill_package.py`, `docs/decisions.md`.
+- **Consequences and risks**: Copied schemas under `schemas/` must stay synced if root `catalog/schemas/` evolves (validated by contributor CLI / CI).
+- **Revisit trigger**: Packaging as an Antigravity Marketplace Plugin bundle (`plugin.json`) once community marketplace distribution opens.
+- **Source**: Phase 3 Stage B1

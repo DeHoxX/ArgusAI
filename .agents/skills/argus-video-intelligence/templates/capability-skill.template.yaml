@@ -1,0 +1,32 @@
+schema_version: "1.0"
+skill_id: example-capability-skill
+version: 1.0.0
+display_name: Example Capability Skill
+description: Combines Tier 1 detectors with optional VLM verification for an operational safety check.
+supported_industries:
+  - warehousing-logistics
+default_feed_types:
+  - loading-dock
+agents:
+  - agent_id: person-tracker-core
+    required: true
+    role: primary_detector
+  - agent_id: vlm-scene-incident-verifier
+    required: true
+    role: verifier
+workflow:
+  mode: dag
+  steps:
+    - id: detect
+      run_parallel:
+        - person-tracker-core
+    - id: verify
+      depends_on:
+        - detect
+      trigger_condition: any.confidence >= 0.65
+      agent_id: vlm-scene-incident-verifier
+      merge_strategy: corroborate_or_downgrade
+alert_rules:
+  - name: verified_example
+    condition: verify.confirmed == true
+    severity: medium

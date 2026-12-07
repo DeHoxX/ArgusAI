@@ -1,0 +1,240 @@
+{
+  "$defs": {
+    "EntityDetection": {
+      "description": "Single tracked entity inside an Event v1 payload.",
+      "properties": {
+        "entity_key": {
+          "title": "Entity Key",
+          "type": "string"
+        },
+        "track_id": {
+          "title": "Track Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "bbox_norm": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Bbox Norm",
+          "type": "array"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity_key",
+        "track_id",
+        "label",
+        "bbox_norm",
+        "confidence"
+      ],
+      "title": "EntityDetection",
+      "type": "object"
+    },
+    "EventProvenance": {
+      "description": "Exact model, prompt, and rule lineage that produced the event.",
+      "properties": {
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
+        },
+        "model_version": {
+          "title": "Model Version",
+          "type": "string"
+        },
+        "prompt_id": {
+          "default": "none",
+          "title": "Prompt Id",
+          "type": "string"
+        },
+        "prompt_version": {
+          "default": "0",
+          "title": "Prompt Version",
+          "type": "string"
+        },
+        "rule_id": {
+          "default": "none",
+          "title": "Rule Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_id",
+        "model_version"
+      ],
+      "title": "EventProvenance",
+      "type": "object"
+    },
+    "EvidenceRef": {
+      "description": "Immutable references to video clip and keyframe evidence.",
+      "properties": {
+        "clip_id": {
+          "title": "Clip Id",
+          "type": "string"
+        },
+        "clip_uri": {
+          "title": "Clip Uri",
+          "type": "string"
+        },
+        "keyframe_uris": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Keyframe Uris",
+          "type": "array"
+        },
+        "frame_indices": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Frame Indices",
+          "type": "array"
+        },
+        "frame_offset_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Frame Offset Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "clip_id",
+        "clip_uri"
+      ],
+      "title": "EvidenceRef",
+      "type": "object"
+    }
+  },
+  "description": "Common normalized event emitted by every Tier 1 and Tier 2 agent.",
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "event_id": {
+      "title": "Event Id",
+      "type": "string"
+    },
+    "site_id": {
+      "title": "Site Id",
+      "type": "string"
+    },
+    "feed_id": {
+      "title": "Feed Id",
+      "type": "string"
+    },
+    "agent_id": {
+      "title": "Agent Id",
+      "type": "string"
+    },
+    "capability_skill_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Capability Skill Id"
+    },
+    "event_type": {
+      "title": "Event Type",
+      "type": "string"
+    },
+    "claim_kind": {
+      "default": "detection",
+      "enum": [
+        "detection",
+        "prediction"
+      ],
+      "title": "Claim Kind",
+      "type": "string"
+    },
+    "severity": {
+      "default": "info",
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "timestamp_start": {
+      "format": "date-time",
+      "title": "Timestamp Start",
+      "type": "string"
+    },
+    "timestamp_end": {
+      "format": "date-time",
+      "title": "Timestamp End",
+      "type": "string"
+    },
+    "confidence": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "entities": {
+      "items": {
+        "$ref": "#/$defs/EntityDetection"
+      },
+      "title": "Entities",
+      "type": "array"
+    },
+    "zone_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Zone Ids",
+      "type": "array"
+    },
+    "evidence": {
+      "$ref": "#/$defs/EvidenceRef"
+    },
+    "provenance": {
+      "$ref": "#/$defs/EventProvenance"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "required": [
+    "site_id",
+    "feed_id",
+    "agent_id",
+    "event_type",
+    "timestamp_start",
+    "timestamp_end",
+    "confidence",
+    "evidence",
+    "provenance"
+  ],
+  "title": "ArgusEventV1",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
