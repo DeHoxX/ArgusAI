@@ -1,17 +1,21 @@
-# Argus Phase 1 One-Command Helpers
-.PHONY: test lint demo compose-check ui-build
+# Argus Phase 2 Local-Only Commands
+.PHONY: install test lint run ui-build eval
+
+install:
+	uv sync --extra dev
+	cd platform/ui && npm install && npm run build
 
 test:
-	uv run pytest
+	uv run pytest -v
 
 lint:
 	uv run ruff check platform tests scripts
 
-demo:
-	uv run python scripts/run_demo.py
+run:
+	uv run python scripts/run_demo.py --serve
 
-compose-check:
-	docker compose --env-file .env.example -f deploy/docker-compose.yml config -q
+eval:
+	uv run python scripts/run_eval.py
 
 ui-build:
-	cd platform/ui && npm ci && npm run build
+	cd platform/ui && npm run build

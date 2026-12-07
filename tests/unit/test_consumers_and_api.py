@@ -117,7 +117,7 @@ def test_gateway_api_end_to_end(tmp_path: Path) -> None:
     mp4 = tmp_path / "dock_cam.mp4"
     generate_synthetic_warehouse_mp4(mp4)
 
-    settings = ArgusSettings(ARGUS_BACKEND_MODE="local", ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock")
+    settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock")
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "data", settings=settings)
     app = create_app(rt)
     client = TestClient(app)

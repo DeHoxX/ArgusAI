@@ -9,16 +9,17 @@ from pathlib import Path
 
 import pytest
 import yaml
-from argus_common.bus import InMemoryEventBus
+from argus_common.bus import BusBackpressureError, InMemoryEventBus, SQLiteEventBus
 from argus_common.schemas import (
     EntityDetection,
     EventProvenance,
     EventV1,
     EvidenceRef,
     GraphEdge,
+    GraphNode,
     export_event_schema,
 )
-from argus_common.storage import LocalObjectStore, StateStore
+from argus_common.storage import EmbeddedGraphStore, LocalObjectStore, LocalVectorStore, StateStore
 from services.registry_sync.sync import sync_catalog, validate_agent_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -143,3 +144,85 @@ def test_registry_sync_rejects_protected_traits_and_flags_emotion(tmp_path: Path
     bad_schema["execution"]["tier"] = 99
     res_schema = validate_agent_dict(bad_schema, schema, models_by_id, CATALOG_DIR / "prompts")
     assert not res_schema.valid
+
+
+def test_sqlite_event_bus_durability_replay_and_backpressure(tmp_path: Path) -> None:
+    db_path = tmp_path / "bus.db"
+    bus1 = SQLiteEventBus(db_path, max_pending=2)
+    bus1.publish("argus.events.raw", "f1", {"event_id": "m1"})
+    bus1.publish("argus.events.raw", "f1", {"event_id": "m2"})
+    with pytest.raises(BusBackpressureError):
+        bus1.publish("argus.events.raw", "f1", {"event_id": "m3"})
+    bus1.close()
+
+    # Reopen from disk -> messages survive restart
+    bus2 = SQLiteEventBus(db_path, max_pending=5)
+    batch = bus2.consume("argus.events.raw", "cg-1", "w1", count=10)
+    assert [m.payload["event_id"] for m in batch] == ["m1", "m2"]
+    for m in batch:
+        bus2.ack("argus.events.raw", "cg-1", m.msg_id)
+    assert bus2.pending_count("argus.events.raw", "cg-1") == 0
+
+    # Replay from offset 0
+    bus2.seek_group("argus.events.raw", "cg-1", 0)
+    replay = bus2.consume("argus.events.raw", "cg-1", "w1", count=10)
+    assert [m.payload["event_id"] for m in replay] == ["m1", "m2"]
+    bus2.close()
+
+
+def test_embedded_graph_store_persistence_and_khop(tmp_path: Path) -> None:
+    gdb = tmp_path / "graph.db"
+    now = datetime.now(UTC)
+    g1 = EmbeddedGraphStore(gdb)
+    g1.upsert_node(
+        GraphNode(
+            node_id="n1", node_kind="Entity", entity_type="person", label="person:1",
+            feed_id="f1", site_id="s1", first_seen=now, last_seen=now, confidence=0.9, source_agent="a1"
+        )
+    )
+    g1.upsert_node(
+        GraphNode(
+            node_id="n2", node_kind="Zone", label="dock",
+            feed_id="f1", site_id="s1", first_seen=now, last_seen=now, confidence=1.0, source_agent="a1"
+        )
+    )
+    g1.upsert_edge(
+        GraphEdge(
+            edge_id="e1", src_id="n1", dst_id="n2", rel_type="ENTERED", relation="entered",
+            t_start=now, t_end=now, confidence=0.9, observed_or_inferred="observed",
+            basis_type="spatial", basis="spatial:zone_containment", source_system="rule",
+            clip_uri="s3://argus-evidence/c1.mp4",
+        )
+    )
+    g1.close()
+
+    # Reopen from disk -> graph survives restart and k-hop works via NetworkX
+    g2 = EmbeddedGraphStore(gdb)
+    ego = g2.k_hop_neighbors("n1", hops=1)
+    assert len(ego["nodes"]) == 2
+    assert len(ego["edges"]) == 1
+    g2.close()
+
+
+def test_local_vector_store_and_duckdb_analytics(tmp_path: Path) -> None:
+    vec_store = LocalVectorStore(tmp_path / "vec.db", dim=4)
+    vec_store.upsert("item-1", "test", [1.0, 0.0, 0.0, 0.0], {"label": "forklift"})
+    vec_store.upsert("item-2", "test", [0.0, 1.0, 0.0, 0.0], {"label": "person"})
+    hits = vec_store.search("test", [0.9, 0.1, 0.0, 0.0], top_k=1)
+    assert hits[0]["item_id"] == "item-1"
+    vec_store.close()
+
+    store = StateStore(tmp_path / "state.db")
+    now = datetime.now(UTC)
+    store.insert_event(
+        EventV1(
+            site_id="s1", feed_id="f1", agent_id="person-tracker-core",
+            event_type="person_detected", severity="info",
+            timestamp_start=now, timestamp_end=now, confidence=0.88,
+            evidence=EvidenceRef(clip_id="c1", clip_uri="s3://argus-evidence/c1.mp4"),
+            provenance=EventProvenance(model_id="cpu-hog-motion", model_version="1.0.0"),
+        )
+    )
+    summary = store.analytical_event_summary("s1")
+    assert summary[0]["event_count"] == 1
+    store.close()

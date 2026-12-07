@@ -1,4 +1,4 @@
-"""Centralized settings for Project Argus Phase 1."""
+"""Centralized local-only settings for Project Argus Phase 2."""
 
 from __future__ import annotations
 
@@ -11,27 +11,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class ArgusSettings(BaseSettings):
-    """Configuration loaded from environment variables or defaults."""
+    """Configuration loaded from environment variables or defaults (zero Docker/external infra)."""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    backend_mode: Literal["local", "infra"] = Field(default="local", alias="ARGUS_BACKEND_MODE")
     local_data_dir: Path = Field(default=Path(".argus_data"), alias="ARGUS_LOCAL_DATA_DIR")
-
-    postgres_dsn: str = Field(
-        default="postgresql://argus:changeme_local_dev_only@localhost:5432/argus",
-        alias="ARGUS_POSTGRES_DSN",
-    )
-    redis_url: str = Field(default="redis://localhost:6379/0", alias="ARGUS_REDIS_URL")
-    s3_endpoint: str = Field(default="http://localhost:9000", alias="ARGUS_S3_ENDPOINT")
     s3_bucket: str = Field(default="argus-evidence", alias="ARGUS_S3_BUCKET")
-    s3_access_key: str = Field(default="argusminio", alias="ARGUS_S3_ACCESS_KEY")
-    s3_secret_key: str = Field(default="changeme_minio_dev_only", alias="ARGUS_S3_SECRET_KEY")
-    graph_uri: str = Field(default="bolt://localhost:7687", alias="ARGUS_GRAPH_URI")
-    graph_user: str = Field(default="", alias="ARGUS_GRAPH_USER")
-    graph_password: str = Field(default="", alias="ARGUS_GRAPH_PASSWORD")
+    bus_max_pending: int = Field(default=50000, alias="ARGUS_BUS_MAX_PENDING")
 
     device: str = Field(default="cpu", alias="ARGUS_DEVICE")
+    cpu_ram_budget_mb: int = Field(default=2048, alias="ARGUS_CPU_RAM_BUDGET_MB")
     vlm_provider: Literal["mock", "local_http", "cloud_http"] = Field(
         default="mock", alias="ARGUS_VLM_PROVIDER"
     )
@@ -42,8 +31,11 @@ class ArgusSettings(BaseSettings):
         default="permissive_or_copyleft", alias="ARGUS_LICENSE_POLICY"
     )
 
-    gateway_host: str = Field(default="0.0.0.0", alias="ARGUS_GATEWAY_HOST")
+    gateway_host: str = Field(default="127.0.0.1", alias="ARGUS_GATEWAY_HOST")
     gateway_port: int = Field(default=8000, alias="ARGUS_GATEWAY_PORT")
+    auth_enabled: bool = Field(default=False, alias="ARGUS_AUTH_ENABLED")
+    jwt_secret: str = Field(default="", alias="ARGUS_JWT_SECRET")
+    encryption_key: str = Field(default="", alias="ARGUS_ENCRYPTION_KEY")
 
 
 @lru_cache(maxsize=1)

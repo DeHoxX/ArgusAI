@@ -8,16 +8,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from argus_common.bus import EventBus, InMemoryEventBus, RedisStreamsEventBus
+from argus_common.bus import EventBus, SQLiteEventBus
 from argus_common.config import ArgusSettings, get_settings
 from argus_common.observability import get_logger, render_prometheus_metrics
 from argus_common.schemas import AuditLogRecord, FeedConfig, SiteConfig, ZonePolygon
 from argus_common.storage import (
-    CypherGraphStore,
+    EmbeddedGraphStore,
     GraphStore,
-    InMemoryGraphStore,
     LocalObjectStore,
-    MinIOObjectStore,
+    LocalVectorStore,
     ObjectStore,
     StateStore,
 )
@@ -68,6 +67,7 @@ class ArgusRuntime:
     bus: EventBus
     object_store: ObjectStore
     graph_store: GraphStore
+    vector_store: LocalVectorStore
     vlm: VLMProvider
     profiler: SiteProfilerService
     resolver: AgentResolver
@@ -90,17 +90,10 @@ def build_runtime(
     runtime_dir.mkdir(parents=True, exist_ok=True)
 
     store = StateStore(runtime_dir / "argus.db")
-
-    if cfg.backend_mode == "infra":
-        bus: EventBus = RedisStreamsEventBus(cfg.redis_url)
-        obj_store: ObjectStore = MinIOObjectStore(
-            cfg.s3_endpoint, cfg.s3_bucket, cfg.s3_access_key, cfg.s3_secret_key
-        )
-        graph_store: GraphStore = CypherGraphStore(cfg.graph_uri, cfg.graph_user, cfg.graph_password)
-    else:
-        bus = InMemoryEventBus()
-        obj_store = LocalObjectStore(runtime_dir, cfg.s3_bucket)
-        graph_store = InMemoryGraphStore()
+    bus: EventBus = SQLiteEventBus(runtime_dir / "bus.db", max_pending=cfg.bus_max_pending)
+    obj_store: ObjectStore = LocalObjectStore(runtime_dir, cfg.s3_bucket)
+    graph_store: GraphStore = EmbeddedGraphStore(runtime_dir / "graph.db")
+    vector_store = LocalVectorStore(runtime_dir / "vectors.db")
 
     if cfg.vlm_provider == "mock":
         vlm: VLMProvider = MockVLMProvider()
@@ -135,6 +128,7 @@ def build_runtime(
         bus=bus,
         object_store=obj_store,
         graph_store=graph_store,
+        vector_store=vector_store,
         vlm=vlm,
         profiler=profiler,
         resolver=resolver,
@@ -210,8 +204,24 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     def readyz() -> dict[str, Any]:
         return {
             "status": "ready",
-            "backend_mode": rt.settings.backend_mode,
+            "mode": "local-embedded",
             "approved_agents": len(rt.store.list_agents()),
+        }
+
+    @app.get("/status")
+    def status_dashboard() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "mode": "local-embedded",
+            "sites": len(rt.store.list_sites()),
+            "feeds": len(rt.store.list_feeds()),
+            "approved_agents": len(rt.store.list_agents()),
+            "events_total": len(rt.store.list_events(limit=10000)),
+            "alerts_total": len(rt.store.list_alerts(limit=1000)),
+            "bus_raw_length": rt.bus.stream_length("argus.events.raw"),
+            "bus_enriched_length": rt.bus.stream_length("argus.events.enriched"),
+            "scheduler_degrade_level": rt.scheduler.state.degrade_level,
+            "duckdb_summary": rt.store.analytical_event_summary(),
         }
 
     @app.get("/metrics")

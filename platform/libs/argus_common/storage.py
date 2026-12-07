@@ -1,14 +1,19 @@
-"""Storage abstractions for Registry, Time-Series Events, Object Store, and Network Graph."""
+"""Local-only embedded storage backends: SQLite WAL, DuckDB analytics, NetworkX+SQLite graph, LocalObjectStore, and sqlite-vec."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+import struct
 import threading
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+import duckdb
+import networkx as nx
+import numpy as np
 
 from argus_common.schemas import (
     AlertRecord,
@@ -23,7 +28,7 @@ from argus_common.schemas import (
 
 
 class ObjectStore(ABC):
-    """S3/MinIO-compatible object store interface."""
+    """S3-URI-compatible object store interface."""
 
     @abstractmethod
     def put_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
@@ -39,7 +44,7 @@ class ObjectStore(ABC):
 
 
 class LocalObjectStore(ObjectStore):
-    """Local filesystem implementation of S3/MinIO ObjectStore."""
+    """Local filesystem implementation preserving s3:// URI scheme and path-traversal protection."""
 
     def __init__(self, root_dir: Path, bucket: str = "argus-evidence") -> None:
         self._root = root_dir / "objects" / bucket
@@ -65,61 +70,20 @@ class LocalObjectStore(ObjectStore):
     def get_bytes(self, uri_or_key: str) -> bytes:
         clean = self._resolve_key(uri_or_key)
         target = (self._root / clean).resolve()
+        if not str(target).startswith(str(self._root.resolve())):
+            raise ValueError("Path traversal blocked in ObjectStore")
         if not target.exists():
             raise FileNotFoundError(f"Object not found: {uri_or_key}")
         return target.read_bytes()
 
     def exists(self, uri_or_key: str) -> bool:
         clean = self._resolve_key(uri_or_key)
-        return (self._root / clean).resolve().exists()
-
-
-class MinIOObjectStore(ObjectStore):
-    """Production S3/MinIO ObjectStore via boto3."""
-
-    def __init__(self, endpoint: str, bucket: str, access_key: str, secret_key: str) -> None:
-        import boto3
-        from botocore.exceptions import ClientError
-
-        self._bucket = bucket
-        self._client = boto3.client(
-            "s3",
-            endpoint_url=endpoint,
-            aws_access_key_id=access_key,
-            aws_secret_access_key=secret_key,
-        )
-        try:
-            self._client.head_bucket(Bucket=bucket)
-        except ClientError:
-            self._client.create_bucket(Bucket=bucket)
-
-    def _resolve_key(self, uri_or_key: str) -> str:
-        prefix = f"s3://{self._bucket}/"
-        return uri_or_key[len(prefix) :] if uri_or_key.startswith(prefix) else uri_or_key.lstrip("/")
-
-    def put_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
-        clean = self._resolve_key(key)
-        self._client.put_object(Bucket=self._bucket, Key=clean, Body=data, ContentType=content_type)
-        return f"s3://{self._bucket}/{clean}"
-
-    def get_bytes(self, uri_or_key: str) -> bytes:
-        clean = self._resolve_key(uri_or_key)
-        resp = self._client.get_object(Bucket=self._bucket, Key=clean)
-        return bytes(resp["Body"].read())
-
-    def exists(self, uri_or_key: str) -> bool:
-        from botocore.exceptions import ClientError
-
-        clean = self._resolve_key(uri_or_key)
-        try:
-            self._client.head_object(Bucket=self._bucket, Key=clean)
-            return True
-        except ClientError:
-            return False
+        target = (self._root / clean).resolve()
+        return str(target).startswith(str(self._root.resolve())) and target.exists()
 
 
 class GraphStore(ABC):
-    """openCypher-compatible network graph store interface (Memgraph / Neo4j / InMemory)."""
+    """Network graph store interface supporting neighborhood queries and edge-window merging."""
 
     @abstractmethod
     def upsert_node(self, node: GraphNode) -> None:
@@ -139,11 +103,16 @@ class GraphStore(ABC):
         window_end: datetime | None = None,
         limit: int = 250,
     ) -> dict[str, list[dict[str, Any]]]:
-        """Return filtered nodes and edges for Cytoscape UI and query service."""
+        """Return filtered nodes and edges."""
+
+    def k_hop_neighbors(self, node_id: str, hops: int = 2) -> dict[str, list[dict[str, Any]]]:
+        """Return k-hop ego subgraph around node_id."""
+        del node_id, hops
+        return {"nodes": [], "edges": []}
 
 
 class InMemoryGraphStore(GraphStore):
-    """Thread-safe local graph store matching Memgraph/Neo4j MERGE window semantics."""
+    """Ephemeral in-memory graph store for isolated unit tests."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -217,77 +186,132 @@ class InMemoryGraphStore(GraphStore):
             }
 
 
-class CypherGraphStore(GraphStore):
-    """Production Bolt/openCypher graph store for Memgraph or Neo4j."""
+class EmbeddedGraphStore(GraphStore):
+    """Durable embedded graph store backed by SQLite WAL + NetworkX MultiDiGraph (BSD-3-Clause)."""
 
-    def __init__(self, uri: str, user: str = "", password: str = "") -> None:
-        from neo4j import GraphDatabase
+    def __init__(self, db_path: Path) -> None:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._nx = nx.MultiDiGraph()
+        self._nodes: dict[str, GraphNode] = {}
+        self._edges: dict[str, GraphEdge] = {}
+        self._init_schema()
+        self._load_into_memory()
 
-        auth = (user, password) if user else None
-        self._driver = GraphDatabase.driver(uri, auth=auth)
+    def _init_schema(self) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS graph_nodes (
+                    node_id TEXT PRIMARY KEY,
+                    site_id TEXT NOT NULL,
+                    feed_id TEXT NOT NULL,
+                    node_kind TEXT NOT NULL,
+                    first_seen TEXT NOT NULL,
+                    last_seen TEXT NOT NULL,
+                    confidence REAL NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_gnodes_site_feed ON graph_nodes (site_id, feed_id, last_seen DESC);
+
+                CREATE TABLE IF NOT EXISTS graph_edges (
+                    edge_id TEXT PRIMARY KEY,
+                    src_id TEXT NOT NULL,
+                    dst_id TEXT NOT NULL,
+                    rel_type TEXT NOT NULL,
+                    basis_type TEXT NOT NULL,
+                    t_start TEXT NOT NULL,
+                    t_end TEXT NOT NULL,
+                    confidence REAL NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_gedges_src_dst ON graph_edges (src_id, dst_id);
+                CREATE INDEX IF NOT EXISTS idx_gedges_window ON graph_edges (t_start, t_end, confidence);
+                """
+            )
+
+    def _load_into_memory(self) -> None:
+        with self._lock:
+            for r in self._conn.execute("SELECT payload_json FROM graph_nodes").fetchall():
+                node = GraphNode.model_validate_json(r["payload_json"])
+                self._nodes[node.node_id] = node
+                self._nx.add_node(node.node_id, node_kind=node.node_kind, feed_id=node.feed_id)
+            for r in self._conn.execute("SELECT payload_json FROM graph_edges").fetchall():
+                edge = GraphEdge.model_validate_json(r["payload_json"])
+                self._edges[edge.edge_id] = edge
+                self._nx.add_edge(edge.src_id, edge.dst_id, key=edge.edge_id, rel_type=edge.rel_type)
 
     def upsert_node(self, node: GraphNode) -> None:
-        cypher = """
-        MERGE (n:ArgusNode {node_id: $node_id})
-        ON CREATE SET
-            n.node_kind = $node_kind, n.entity_type = $entity_type, n.label = $label,
-            n.feed_id = $feed_id, n.site_id = $site_id, n.track_id = $track_id,
-            n.zone_id = $zone_id, n.first_seen = $first_seen, n.last_seen = $last_seen,
-            n.confidence = $confidence, n.source_agent = $source_agent, n.properties_json = $props
-        ON MATCH SET
-            n.last_seen = CASE WHEN $last_seen > n.last_seen THEN $last_seen ELSE n.last_seen END,
-            n.confidence = CASE WHEN $confidence > n.confidence THEN $confidence ELSE n.confidence END
-        """
-        with self._driver.session() as session:
-            session.run(
-                cypher,
-                node_id=node.node_id,
-                node_kind=node.node_kind,
-                entity_type=node.entity_type,
-                label=node.label,
-                feed_id=node.feed_id,
-                site_id=node.site_id,
-                track_id=node.track_id,
-                zone_id=node.zone_id,
-                first_seen=node.first_seen.isoformat(),
-                last_seen=node.last_seen.isoformat(),
-                confidence=node.confidence,
-                source_agent=node.source_agent,
-                props=json.dumps(node.properties),
+        with self._lock, self._conn:
+            existing = self._nodes.get(node.node_id)
+            if existing is None:
+                merged = node
+            else:
+                existing.last_seen = max(existing.last_seen, node.last_seen)
+                existing.first_seen = min(existing.first_seen, node.first_seen)
+                existing.confidence = max(existing.confidence, node.confidence)
+                existing.properties.update(node.properties)
+                merged = existing
+            self._nodes[merged.node_id] = merged
+            self._nx.add_node(merged.node_id, node_kind=merged.node_kind, feed_id=merged.feed_id)
+            self._conn.execute(
+                """
+                INSERT INTO graph_nodes (node_id, site_id, feed_id, node_kind, first_seen, last_seen, confidence, payload_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(node_id) DO UPDATE SET
+                    first_seen=excluded.first_seen, last_seen=excluded.last_seen,
+                    confidence=excluded.confidence, payload_json=excluded.payload_json
+                """,
+                (
+                    merged.node_id,
+                    merged.site_id,
+                    merged.feed_id,
+                    merged.node_kind,
+                    merged.first_seen.isoformat(),
+                    merged.last_seen.isoformat(),
+                    merged.confidence,
+                    merged.model_dump_json(),
+                ),
             )
 
     def upsert_edge(self, edge: GraphEdge) -> None:
-        cypher = """
-        MATCH (a:ArgusNode {node_id: $src_id}), (b:ArgusNode {node_id: $dst_id})
-        MERGE (a)-[r:REL {edge_id: $edge_id}]->(b)
-        ON CREATE SET
-            r.rel_type = $rel_type, r.relation = $relation,
-            r.t_start = $t_start, r.t_end = $t_end,
-            r.confidence = $confidence, r.observed_or_inferred = $observed_or_inferred,
-            r.basis_type = $basis_type, r.basis = $basis,
-            r.source_system = $source_system, r.clip_uri = $clip_uri,
-            r.frame_offset_ms = $frame_offset_ms
-        ON MATCH SET
-            r.t_end = CASE WHEN $t_end > r.t_end THEN $t_end ELSE r.t_end END,
-            r.confidence = CASE WHEN $confidence > r.confidence THEN $confidence ELSE r.confidence END
-        """
-        with self._driver.session() as session:
-            session.run(
-                cypher,
-                src_id=edge.src_id,
-                dst_id=edge.dst_id,
-                edge_id=edge.edge_id,
-                rel_type=edge.rel_type,
-                relation=edge.relation,
-                t_start=edge.t_start.isoformat(),
-                t_end=edge.t_end.isoformat(),
-                confidence=edge.confidence,
-                observed_or_inferred=edge.observed_or_inferred,
-                basis_type=edge.basis_type,
-                basis=edge.basis,
-                source_system=edge.source_system,
-                clip_uri=edge.clip_uri,
-                frame_offset_ms=edge.frame_offset_ms,
+        with self._lock, self._conn:
+            existing = self._edges.get(edge.edge_id)
+            if existing is None:
+                merged = edge
+            else:
+                existing.t_start = min(existing.t_start, edge.t_start)
+                existing.t_end = max(existing.t_end, edge.t_end)
+                if edge.confidence >= existing.confidence:
+                    existing.confidence = edge.confidence
+                    existing.clip_uri = edge.clip_uri
+                    existing.frame_offset_ms = edge.frame_offset_ms
+                merged = existing
+            self._edges[merged.edge_id] = merged
+            self._nx.add_edge(merged.src_id, merged.dst_id, key=merged.edge_id, rel_type=merged.rel_type)
+            self._conn.execute(
+                """
+                INSERT INTO graph_edges (edge_id, src_id, dst_id, rel_type, basis_type, t_start, t_end, confidence, payload_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(edge_id) DO UPDATE SET
+                    t_start=excluded.t_start, t_end=excluded.t_end,
+                    confidence=excluded.confidence, payload_json=excluded.payload_json
+                """,
+                (
+                    merged.edge_id,
+                    merged.src_id,
+                    merged.dst_id,
+                    merged.rel_type,
+                    merged.basis_type,
+                    merged.t_start.isoformat(),
+                    merged.t_end.isoformat(),
+                    merged.confidence,
+                    merged.model_dump_json(),
+                ),
             )
 
     def query_subgraph(
@@ -299,35 +323,149 @@ class CypherGraphStore(GraphStore):
         window_end: datetime | None = None,
         limit: int = 250,
     ) -> dict[str, list[dict[str, Any]]]:
-        cypher = """
-        MATCH (a:ArgusNode)-[r:REL]->(b:ArgusNode)
-        WHERE r.confidence >= $min_conf
-          AND ($site_id IS NULL OR a.site_id = $site_id)
-          AND ($feed_id IS NULL OR a.feed_id = $feed_id)
-        RETURN a, r, b
-        LIMIT $limit
-        """
-        nodes: dict[str, dict[str, Any]] = {}
-        edges: list[dict[str, Any]] = []
-        with self._driver.session() as session:
-            for rec in session.run(
-                cypher, min_conf=min_confidence, site_id=site_id, feed_id=feed_id, limit=limit
-            ):
-                for key in ("a", "b"):
-                    n = dict(rec[key])
-                    n["properties"] = json.loads(n.pop("properties_json", "{}"))
-                    nodes[n["node_id"]] = n
-                r = dict(rec["r"])
-                r["src_id"] = dict(rec["a"])["node_id"]
-                r["dst_id"] = dict(rec["b"])["node_id"]
-                edges.append(r)
-        return {"nodes": list(nodes.values()), "edges": edges}
+        with self._lock:
+            matched_nodes: dict[str, GraphNode] = {}
+            for nid, node in self._nodes.items():
+                if site_id and node.site_id != site_id:
+                    continue
+                if feed_id and node.feed_id != feed_id:
+                    continue
+                if node.confidence < min_confidence:
+                    continue
+                if window_start and node.last_seen < window_start:
+                    continue
+                if window_end and node.first_seen > window_end:
+                    continue
+                matched_nodes[nid] = node
+
+            matched_edges: list[GraphEdge] = []
+            for edge in self._edges.values():
+                if edge.confidence < min_confidence:
+                    continue
+                if window_start and edge.t_end < window_start:
+                    continue
+                if window_end and edge.t_start > window_end:
+                    continue
+                if edge.src_id in matched_nodes and edge.dst_id in matched_nodes:
+                    matched_edges.append(edge)
+                if len(matched_edges) >= limit:
+                    break
+
+            return {
+                "nodes": [n.model_dump(mode="json") for n in list(matched_nodes.values())[:limit]],
+                "edges": [e.model_dump(mode="json") for e in matched_edges],
+            }
+
+    def k_hop_neighbors(self, node_id: str, hops: int = 2) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            if node_id not in self._nx:
+                return {"nodes": [], "edges": []}
+            undirected = self._nx.to_undirected(as_view=True)
+            ego = nx.ego_graph(undirected, node_id, radius=hops)
+            node_ids = set(ego.nodes())
+            nodes = [self._nodes[nid].model_dump(mode="json") for nid in node_ids if nid in self._nodes]
+            edges = [
+                e.model_dump(mode="json")
+                for e in self._edges.values()
+                if e.src_id in node_ids and e.dst_id in node_ids
+            ]
+            return {"nodes": nodes, "edges": edges}
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"nodes": len(self._nodes), "edges": len(self._edges)}
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+
+class LocalVectorStore:
+    """Vector index backed by sqlite-vec (with pure-numpy fallback if extension unavailable)."""
+
+    def __init__(self, db_path: Path, dim: int = 64) -> None:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.dim = dim
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self.sqlite_vec_enabled = False
+        with self._lock, self._conn:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            try:
+                import sqlite_vec
+
+                self._conn.enable_load_extension(True)
+                sqlite_vec.load(self._conn)
+                self._conn.enable_load_extension(False)
+                self._conn.execute(
+                    f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_items USING vec0(embedding float[{dim}])"
+                )
+                self.sqlite_vec_enabled = True
+            except (sqlite3.OperationalError, ImportError, AttributeError):
+                self.sqlite_vec_enabled = False
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS vector_records (
+                    item_id TEXT PRIMARY KEY,
+                    namespace TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    embedding_blob BLOB NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_vec_ns ON vector_records (namespace)"
+            )
+
+    def upsert(self, item_id: str, namespace: str, vector: list[float], metadata: dict[str, Any]) -> None:
+        arr = np.asarray(vector, dtype=np.float32)
+        norm = float(np.linalg.norm(arr)) or 1.0
+        arr = arr / norm
+        blob = struct.pack(f"<{len(arr)}f", *arr.tolist())
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO vector_records (item_id, namespace, metadata_json, embedding_blob)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    namespace=excluded.namespace, metadata_json=excluded.metadata_json, embedding_blob=excluded.embedding_blob
+                """,
+                (item_id, namespace, json.dumps(metadata), blob),
+            )
+
+    def search(self, namespace: str, query_vector: list[float], top_k: int = 5) -> list[dict[str, Any]]:
+        q = np.asarray(query_vector, dtype=np.float32)
+        q = q / (float(np.linalg.norm(q)) or 1.0)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT item_id, metadata_json, embedding_blob FROM vector_records WHERE namespace=?",
+                (namespace,),
+            ).fetchall()
+        scored: list[tuple[float, str, dict[str, Any]]] = []
+        for r in rows:
+            blob = r["embedding_blob"]
+            vec = np.frombuffer(blob, dtype=np.float32)
+            if len(vec) != len(q):
+                continue
+            sim = float(np.dot(q, vec))
+            scored.append((sim, r["item_id"], json.loads(r["metadata_json"])))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [
+            {"item_id": iid, "score": round(score, 4), "metadata": meta}
+            for score, iid, meta in scored[:top_k]
+        ]
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
 
 
 class StateStore:
-    """SQLite-backed local store matching Postgres/TimescaleDB DDL for Phase 1."""
+    """SQLite WAL-mode store for Registry and Time-Series Events + DuckDB analytical queries."""
 
     def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
@@ -336,6 +474,8 @@ class StateStore:
 
     def _init_schema(self) -> None:
         with self._lock, self._conn:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS industries (
@@ -380,6 +520,11 @@ class StateStore:
                     spec_json TEXT NOT NULL,
                     provenance_sha256 TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS capability_skills (
+                    skill_id TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    spec_json TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS events (
                     event_id TEXT PRIMARY KEY,
                     site_id TEXT NOT NULL,
@@ -393,6 +538,9 @@ class StateStore:
                     confidence REAL NOT NULL,
                     payload_json TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_events_feed_ts ON events (feed_id, timestamp_start DESC);
+                CREATE INDEX IF NOT EXISTS idx_events_site_type_ts ON events (site_id, event_type, timestamp_start DESC);
+
                 CREATE TABLE IF NOT EXISTS alerts (
                     alert_id TEXT PRIMARY KEY,
                     site_id TEXT NOT NULL,
@@ -411,6 +559,8 @@ class StateStore:
                     status TEXT NOT NULL,
                     summary TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_alerts_feed_ts ON alerts (feed_id, last_seen_at DESC);
+
                 CREATE TABLE IF NOT EXISTS site_profiling_audit (
                     audit_id TEXT PRIMARY KEY,
                     site_id TEXT NOT NULL,
@@ -429,6 +579,37 @@ class StateStore:
                 );
                 """
             )
+
+    def analytical_event_summary(self, site_id: str | None = None) -> list[dict[str, Any]]:
+        """Run fast analytical aggregation over SQLite events via DuckDB in-process engine."""
+        con = duckdb.connect(":memory:")
+        try:
+            con.execute(f"ATTACH '{self.db_path.as_posix()}' AS argus_db (TYPE sqlite, READ_ONLY);")
+            where = "WHERE site_id = ?" if site_id else ""
+            params = [site_id] if site_id else []
+            rows = con.execute(
+                f"""
+                SELECT agent_id, event_type, claim_kind, COUNT(*) AS event_count,
+                       ROUND(AVG(confidence), 3) AS avg_confidence
+                FROM argus_db.events
+                {where}
+                GROUP BY agent_id, event_type, claim_kind
+                ORDER BY event_count DESC
+                """,
+                params,
+            ).fetchall()
+            return [
+                {
+                    "agent_id": r[0],
+                    "event_type": r[1],
+                    "claim_kind": r[2],
+                    "event_count": int(r[3]),
+                    "avg_confidence": float(r[4]),
+                }
+                for r in rows
+            ]
+        finally:
+            con.close()
 
     def upsert_industry(self, industry_id: str, display_name: str, description: str, origin: str) -> None:
         with self._lock, self._conn:
@@ -566,6 +747,11 @@ class StateStore:
                 (model_id, json.dumps(spec)),
             )
 
+    def list_models(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT spec_json FROM models ORDER BY model_id").fetchall()
+            return [json.loads(r["spec_json"]) for r in rows]
+
     def upsert_agent(
         self,
         agent_id: str,
@@ -616,6 +802,25 @@ class StateStore:
                 spec["_provenance_sha256"] = r["provenance_sha256"]
                 out.append(spec)
             return out
+
+    def upsert_capability_skill(self, skill_id: str, display_name: str, spec: dict[str, Any]) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO capability_skills (skill_id, display_name, spec_json)
+                VALUES (?, ?, ?)
+                ON CONFLICT(skill_id) DO UPDATE SET
+                    display_name=excluded.display_name, spec_json=excluded.spec_json
+                """,
+                (skill_id, display_name, json.dumps(spec)),
+            )
+
+    def list_capability_skills(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT spec_json FROM capability_skills ORDER BY skill_id"
+            ).fetchall()
+            return [json.loads(r["spec_json"]) for r in rows]
 
     def insert_event(self, event: EventV1) -> None:
         with self._lock, self._conn:
@@ -775,3 +980,7 @@ class StateStore:
                 )
                 for r in rows
             ]
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()

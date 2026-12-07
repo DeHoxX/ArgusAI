@@ -1,77 +1,56 @@
-# Project Argus — Multi-Agent Video Intelligence Platform (Phase 1)
+# Project Argus — Multi-Agent Video Intelligence Platform
 
-Argus is an industry-agnostic, multi-agent video intelligence platform built to infer site context, schedule tiered compute-aware AI agents, emit deduplicated alerts, and construct an explainable network graph where every edge states its system-generated **basis** and links to the exact evidence clip.
+Argus is an industry-agnostic, multi-agent video intelligence platform that runs **100% locally on Windows/Linux CPU** with **no Docker and no external services**. It infers site context, schedules tiered AI agents, emits deduplicated alerts, answers natural-language queries with cited clips, and constructs an explainable network graph where every edge states its system-generated **basis** and links to a browser-playable evidence clip.
 
-> **Status**: Phase 1 MVP (CPU-only hybrid profile, 10 declarative agents, 5 synthetic feeds, local-first VLM stub, and React + Cytoscape.js Graph Explorer). See [`docs/plan/`](docs/plan/00-summary.md) for the full architecture and [`docs/decisions.md`](docs/decisions.md) for implementation decisions.
+> **Architecture & Decisions**: See [`docs/plan/`](docs/plan/00-summary.md) and [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
 ## Prerequisites
 
 - Python 3.11+ and [`uv`](https://docs.astral.sh/uv/)
-- Node.js 20+ and `npm` (for building the React UI)
-- Optional: Docker & Docker Compose v2+ (for Postgres/TimescaleDB, Redis 7, MinIO, and Memgraph)
+- Node.js 20+ and `npm`
+
+No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 
 ---
 
-## Quick Start from a Clean Clone (Local CPU Mode)
+## Quick Start from a Clean Clone
 
-```bash
-# 1. Install Python dependencies (includes OpenCV headless, FastAPI, pytest, ruff)
-uv sync --extra dev
-
-# 2. Build the React + Cytoscape.js UI
-cd platform/ui
-npm install
-npm run build
-cd ../..
-
-# 3. Run the full unit + E2E test suite (one command)
-uv run pytest
-
-# 4. Run the Phase 1 5-feed synthetic warehouse demo (and print summary JSON)
-uv run python scripts/run_demo.py
-
-# 5. (Optional) Start Gateway + UI on http://localhost:8000 with demo data loaded
-uv run python scripts/run_demo.py --serve
-```
-
-On Windows PowerShell, you can also run both tests and UI build in one command:
-```powershell
-./scripts/test.ps1 -IncludeUI
-```
-
----
-
-## Infrastructure Stack (Docker Compose)
-
-1. Copy `.env.example` to `.env` and change local dev passwords:
-   ```bash
-   cp .env.example .env
+1. **Install dependencies & build UI (one command):**
+   ```powershell
+   make install
+   # or on Windows without make:
+   uv sync --extra dev; cd platform/ui; npm install; npm run build; cd ../..
    ```
-2. Validate or start PostgreSQL/TimescaleDB, Redis Streams, MinIO, and Memgraph:
-   ```bash
-   docker compose --env-file .env -f deploy/docker-compose.yml up -d
+
+2. **Run the full test suite (one command):**
+   ```powershell
+   uv run pytest -v
    ```
-3. Set `ARGUS_BACKEND_MODE=infra` in `.env` when targeting the containerized stores.
-   *(Note on Memgraph: Memgraph Community uses BSL 1.1; see `docs/decisions.md` D-009. Neo4j is drop-in compatible via `ARGUS_GRAPH_URI` Bolt/openCypher.)*
+
+3. **Run the demo & open the UI (one command):**
+   ```powershell
+   uv run python scripts/run_demo.py --serve
+   ```
+   Open `http://127.0.0.1:8000` in your browser (status summary at `http://127.0.0.1:8000/status`, Prometheus metrics at `http://127.0.0.1:8000/metrics`).
 
 ---
 
-## Key Endpoints (Gateway at `http://localhost:8000`)
+## Embedded Local Architecture
 
-- `GET /` — React + Cytoscape.js UI (Graph Explorer, Live Alerts, Feeds)
-- `GET /healthz`, `GET /readyz`, `GET /metrics` (Prometheus)
-- `GET/POST /api/v1/feeds` — Register & process video feeds
-- `GET /api/v1/graph/subgraph` — Filterable network graph (time window, feed, min confidence)
-- `GET /api/v1/alerts` & `POST /api/v1/alerts/{id}/feedback` — Alerts & operator feedback
-- `GET /api/v1/evidence/clips?uri=...` — Stream evidence MP4 clips
-- `POST /api/v1/query/nl` — Grounded natural-language event query
+| Component | Local Embedded Engine | License |
+| :--- | :--- | :--- |
+| **Event Bus** | `SQLiteEventBus` (SQLite WAL, consumer groups, replay, backpressure) | Public Domain |
+| **Registry & Events** | SQLite WAL (indexed time-range/feed tables) + DuckDB in-process analytics | Public Domain / MIT |
+| **Object Store** | Local filesystem (`s3://argus-evidence/...` URIs, traversal-safe) | Apache-2.0 |
+| **Network Graph** | `EmbeddedGraphStore` (SQLite WAL persistence + NetworkX `MultiDiGraph`) | BSD-3-Clause |
+| **Vector Search** | `sqlite-vec` (with pure-NumPy fallback) | MIT / Apache-2.0 |
 
 ---
 
 ## Guardrails & License
 
-- **License**: Apache-2.0 (`LICENSE`), with per-model SPDX tracking in `catalog/models/models.yaml`.
-- **Privacy**: Anonymous per-camera track IDs by default (`ARGUS_REID_OPT_IN=false`); zero protected-trait inference; emotion agents flagged/blocked in `registry_sync`.
+- **License**: Apache-2.0 ([`LICENSE`](LICENSE)), with per-model SPDX tracking in `catalog/models/models.yaml`.
+- **Privacy**: Anonymous per-camera track IDs by default (`ARGUS_REID_OPT_IN=false`); zero protected-trait inference; emotion/facial-expression agents flagged and rejected.
 - **Untrusted Catalog Inputs**: All agent YAMLs and prompts are strictly schema-validated and sanitized (`platform/services/registry_sync/`).

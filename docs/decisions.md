@@ -166,3 +166,63 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Phase 2/3 real RTSP/YOLO11/VLM integration.
 - **Source**: Approved OQ-1, OQ-4, OQ-6
 
+---
+
+## Phase 2 Decisions
+
+## D-013 — Git Initialization and Phase 1 Baseline Push
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 1 Pre-check)
+- **Status**: accepted
+- **Context**: `e:\ArgusAI` had no `.git` directory and `https://github.com/DeHoxX/ArgusAI` was empty at the start of Phase 2.
+- **Decision**: Initialized `git` on branch `main`, added `origin` (`https://github.com/DeHoxX/ArgusAI`), excluded runtime data/videos/weights in `.gitignore`, committed Phase 1 (`1e8dea6`), and pushed to `origin/main`.
+- **Alternatives considered**: Creating a separate branch (unnecessary on empty origin).
+- **Reasoning**: Establishes clean commit history and verified remote synchronization before Phase 2 edits.
+- **Code/files affected**: `.gitignore`, repository root.
+- **Consequences and risks**: All subsequent Phase 2 items are committed as small conventional commits and pushed incrementally.
+- **Revisit trigger**: None.
+- **Source**: Phase 2 Git & Repository rules
+
+## D-014 — Local-Only Embedded Stack (Supersedes D-003 and D-010)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 1)
+- **Status**: accepted (supersedes D-003, D-010)
+- **Context**: Phase 2 mandates 100% local execution on Windows CPU with zero Docker containers, zero external services, and deletion of untestable infra adapters.
+- **Decision**:
+  1. Deleted `deploy/docker-compose.yml`, `deploy/init/postgres_init.sql`, and all Redis/MinIO/Memgraph/Postgres driver code (`RedisStreamsEventBus`, `MinIOObjectStore`, `CypherGraphStore`) and dependencies (`redis`, `boto3`, `neo4j`, `psycopg`).
+  2. Implemented `SQLiteEventBus` (SQLite WAL mode with `bus_messages` + `bus_offsets`, consumer groups, `seek_group` replay, and `max_pending` backpressure) behind `EventBus`.
+  3. Kept SQLite WAL for `StateStore` (with feed/site/time-range indexes) and added `DuckDB` (MIT license, Windows-native) in-process analytical SQL (`analytical_event_summary`) over SQLite.
+- **Alternatives considered**: Keeping `docker-compose.yml` alongside untested infra adapters (violates prompt rule against keeping untested code paths); replacing SQLite entirely with DuckDB for OLTP writes (SQLite WAL handles concurrent multi-thread small row inserts and consumer offsets cleaner than DuckDB's single-writer lock).
+- **Reasoning**: SQLite WAL + DuckDB provides zero-setup ACID durability, restart survival, and fast analytical aggregations in ~12 MB of wheels on Windows.
+- **Code/files affected**: `pyproject.toml`, `.env.example`, `Makefile`, `README.md`, `platform/libs/argus_common/config.py`, `platform/libs/argus_common/bus.py`, `platform/libs/argus_common/storage.py`, `platform/services/gateway/app.py`.
+- **Consequences and risks**: Single-node disk throughput bounds event write rate; re-adding Kafka/Postgres later only requires implementing the existing `EventBus` / `StateStore` interfaces.
+- **Revisit trigger**: Future multi-node distributed deployment.
+- **Source**: Phase 2 Global Constraint (supersedes `D-003`, `D-010`)
+
+## D-015 — Embedded Graph Store: SQLite WAL + NetworkX (Supersedes D-009 Runtime)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 1)
+- **Status**: accepted (supersedes D-009 Compose runtime)
+- **Context**: Needed an embedded graph store with Apache-2.0-compatible licensing, active maintenance, and native Windows Python 3.12 support.
+- **Decision**: Evaluated `kuzu` vs `SQLite WAL + NetworkX`. Chose `EmbeddedGraphStore` combining SQLite WAL persistence (`graph_nodes`, `graph_edges` indexed tables) with `networkx.MultiDiGraph` (BSD-3-Clause) for fast k-hop neighborhood/path traversal.
+- **Alternatives considered**: `kuzu` (`kuzudb/kuzu`, MIT license, Windows wheels exist for `v0.11.3`), rejected because the upstream repository was archived on 2025-10-10 with no future security/Python-C-API maintenance; community forks (`LadybugDB`, `Bighorn`) are nascent.
+- **Reasoning**: `NetworkX` (`BSD-3-Clause`) + SQLite (`Public Domain`) are 100% Apache-2.0 compatible, pure Python/standard-library backed on Windows, actively maintained, and survive process restarts cleanly.
+- **Code/files affected**: `platform/libs/argus_common/storage.py`, `platform/services/gateway/app.py`, `tests/unit/test_common_and_registry.py`.
+- **Consequences and risks**: In-memory NetworkX copy assumes active graph fits in RAM (sufficient for thousands of nodes/edges per local site; old windows can be pruned by TTL).
+- **Revisit trigger**: If an actively maintained Apache-2.0/MIT embedded openCypher C++ engine matures on Windows, or graph size exceeds RAM.
+- **Source**: Phase 2 Local-Only Migration + web verification of `kuzudb/kuzu`
+
+## D-016 — Local Vector Store: sqlite-vec with NumPy Fallback
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 1)
+- **Status**: accepted
+- **Context**: Need an embedded vector index for Phase 2 opt-in Re-ID and NL search without external Qdrant/pgvector servers.
+- **Decision**: Added `LocalVectorStore` using `sqlite-vec` (`0.1.6`, dual MIT/Apache-2.0, pure C, Windows-supported) backed by SQLite WAL `vector_records` table and normalized float32 NumPy cosine similarity fallback if SQLite extension loading is restricted in a given Python build.
+- **Alternatives considered**: `faiss-cpu` (MIT, larger C++ binary footprint and lacks transactional metadata storage in the same file).
+- **Reasoning**: Dual MIT/Apache-2.0 license, tiny footprint, single SQLite file alongside metadata.
+- **Code/files affected**: `pyproject.toml`, `platform/libs/argus_common/storage.py`.
+- **Consequences and risks**: Exact cosine scan over BLOBs is O(N) when `sqlite-vec` virtual table isn't used directly; fast enough for <100k local entity vectors.
+- **Revisit trigger**: >100k vectors per local node (switch search path to `faiss-cpu` IVF/HNSW).
+- **Source**: Phase 2 Local-Only Migration + web verification
+
+
