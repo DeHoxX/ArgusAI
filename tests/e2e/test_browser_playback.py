@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import uvicorn
 from argus_common.config import ArgusSettings
-from argus_common.schemas import FeedConfig, SiteConfig, ZonePolygon
+from argus_common.schemas import FeedConfig, SiteConfig
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 from services.gateway.app import build_runtime, create_app, run_feed_pipeline
@@ -36,7 +36,8 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
 
     settings = ArgusSettings(
         ARGUS_DEVICE="cpu",
-        ARGUS_VLM_PROVIDER="mock",
+        ARGUS_VLM_PROVIDER="none",
+        ARGUS_LEGACY_AGENT_MODE=False,
         ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
         ARGUS_DISABLE_ONNX_FOR_TESTS=True,
     )
@@ -46,17 +47,11 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
     feed = FeedConfig(
         feed_id="feed-browser-01",
         site_id=site.site_id,
-        name="Loading Dock Browser Cam",
+        name="Warehouse Clip",
         source_type="file",
         source_uri=str(mp4),
-        target_fps=5.0,
-        zones=[
-            ZonePolygon(
-                zone_id="dock-zone",
-                name="Dock Zone",
-                polygon_norm=[[0.30, 0.25], [0.75, 0.25], [0.75, 0.85], [0.30, 0.85]],
-            )
-        ],
+        target_fps=10.0,
+        zones=[],
     )
     rt.store.upsert_feed(feed)
     run_feed_pipeline(rt, site, feed)
@@ -95,15 +90,22 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page.fill("[data-testid='auth-password']", "BrowserPass!2026")
             page.click("[data-testid='auth-submit']")
 
-            # Wait until Network Graph tab reports loaded nodes and VLM banner is visible
+            # Wait until Network Graph tab reports loaded nodes and VLM banner shows "no VLM" (never mock)
             page.wait_for_function(
                 "() => document.body.innerText.includes('Network Graph (') && !document.body.innerText.includes('Network Graph (0)')"
             )
-            assert "unverified" in page.inner_text("[data-testid='vlm-status-pill']").lower()
+            banner_txt = page.inner_text("[data-testid='vlm-status-pill']").lower()
+            assert "no vlm" in banner_txt
+            assert "mock" not in banner_txt
+            nav_txt = page.inner_text("header.topbar").lower()
+            for hidden_word in ("alerts", "catalog", "sankey", "agents"):
+                assert hidden_word not in nav_txt
 
-            # Check Results Step 3: click 'View Latest Results' -> annotated video + synced alert jump
+            # Check Results Step 3: annotated video + synchronized time slider + data summary
             page.get_by_role("button", name="View Latest Results").first.click()
             page.wait_for_selector("[data-testid='annotated-results-video']")
+            page.wait_for_selector("[data-testid='sync-time-slider']")
+            page.wait_for_selector("[data-testid='timeline-summary-card']")
             ann_state = page.evaluate(
                 """async () => {
                     const v = document.querySelector("[data-testid='annotated-results-video']");
@@ -123,11 +125,10 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             assert ann_state["duration"] > 0
             assert ann_state["videoWidth"] == 320
 
-            # Switch to full Network Graph tab -> test D3 nodes, FILTERS, and edge click playback
-            # Verify synced alert row jumps video time
-            alert_row = page.locator("[data-testid='synced-alert-row']").first
-            if alert_row.count() > 0:
-                alert_row.click()
+            # Click a synced timeline row if present
+            tl_row = page.locator("[data-testid='synced-timeline-row']").first
+            if tl_row.count() > 0:
+                tl_row.click()
             page.locator("button.tab", has_text="Network Graph").first.click()
             page.wait_for_selector(".ng-links path.ng-link-hit")
             page.wait_for_timeout(500)
@@ -136,22 +137,13 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page.wait_for_selector(".ng-filters-drawer")
             page.locator(".ng-filters-drawer button", has_text="Community").click()
             page.locator(".ng-filter-toggle-btn").click()
-            # Click first node to verify left drawer
+            # Click first node to verify Entity Flash Card drawer
             page.locator(".ng-nodes circle").first.click(force=True)
-            page.wait_for_selector(".ng-drawer")
-            # Click midpoint along the curved edge hit path via real mouse coordinates
-            pt = page.evaluate("""() => {
-                const p = document.querySelector('.ng-links path.ng-link-hit');
-                if (!p) return null;
-                const len = p.getTotalLength();
-                const m = p.getPointAtLength(len / 2);
-                const ctm = p.getScreenCTM();
-                if (!ctm) return null;
-                const sp = m.matrixTransform(ctm);
-                return { x: sp.x, y: sp.y };
-            }""")
-            if pt:
-                page.mouse.click(pt["x"], pt["y"])
+            page.wait_for_selector("[data-testid='entity-flash-card']")
+            # Click Play Clip button on first direct connection to open edge evidence H.264 player
+            play_btn = page.locator("[data-testid='entity-flash-card'] button", has_text="Play Clip").first
+            if play_btn.count() > 0:
+                play_btn.click()
             else:
                 page.locator(".ng-links path.ng-link-hit").first.dispatch_event("click")
             page.wait_for_selector("[data-testid='edge-detail-panel'] video")

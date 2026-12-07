@@ -710,3 +710,74 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: None.
 - **Revisit trigger**: Next minor/patch release.
 - **Source**: Final v0.3.1 release checklist
+
+
+## D-047 — Analysis-Only Default Pipeline, Strict Run Isolation & Removal of Legacy Theater from Default UI
+- **Date**: 2026-12-07
+- **Phase**: v0.4.0 Architecture Pivot
+- **Status**: accepted
+- **Context**: User rejected fake agent theater (`near_miss`, `trailer_id_read`, `ppe_violation`, `zone_intrusion`, `incident_verified`, ~30 Event nodes, mock VLM output) on real footage (`8MP-4K-Dahua-SnapYT.App.mp4`). Argus must run as a clean local video analysis and entity-relationship graph tool with zero mock output or unrequested alert noise.
+- **Decision**:
+  - Set `ArgusSettings.legacy_agent_mode = False` (`ARGUS_LEGACY_AGENT_MODE`) and `ArgusSettings.vlm_provider = "none"` (`ARGUS_VLM_PROVIDER`) by default (`DisabledVLMProvider`, reporting `"no VLM"` cleanly).
+  - Kept legacy modules (`alert_engine`, `site_profiler`, `orchestrator`, `catalog`) in the codebase gated strictly behind `ARGUS_LEGACY_AGENT_MODE=true` so existing unit tests can opt in explicitly while default runs bypass them completely.
+  - Added `AnalysisRunRecord` and strict `run_id` isolation across `StateStore.analysis_runs`, `GraphStore.query_subgraph(run_id=...)`, `/api/v1/runs`, `/api/v1/runs/{run_id}/results`, and `/api/v1/capabilities`. Demo runs (`is_demo=True`) never appear in default run listings.
+  - Removed `Alerts`, `Catalog`, `Sankey`, and `Agents` from default UI navigation (`platform/ui/src/App.tsx`).
+- **Alternatives considered**: Deleting `alert_engine`, `catalog`, `site_profiler`, and `orchestrator` files completely (would discard tested modules and break opt-in unit tests).
+- **Reasoning**: Gives users a zero-noise, zero-mock default tool while keeping modular legacy capabilities safely quarantined behind an explicit env flag.
+- **Code/files affected**: `platform/libs/argus_common/{config,schemas,storage}.py`, `platform/services/inference_worker/vlm_client.py`, `platform/services/gateway/app.py`, `platform/services/query_service/router.py`, `platform/ui/src/App.tsx`, `docs/decisions.md`.
+- **Consequences and risks**: Legacy tests explicitly set `ARGUS_LEGACY_AGENT_MODE=True`.
+- **Revisit trigger**: Adding user-requested alert rule builders on top of verified geometric tracks.
+- **Source**: User v0.4.0 pivot requirements (Item 1)
+
+
+## D-048 — Evaluation of CPU Open-Vocabulary Detectors & COCO-80 Class Expansion
+- **Date**: 2026-12-07
+- **Phase**: v0.4.0 Architecture Pivot
+- **Status**: accepted
+- **Context**: User asked to evaluate Apache-2.0 CPU-only open-vocabulary / segmentation options within local RAM budget so scene graphs can represent more than person/car, or stay with COCO and document the limitation plainly.
+- **Decision**:
+  - Audited host resources (`7.84 GB` total RAM, `0.63 GB` free available RAM at test baseline, `cpu_ram_budget_mb=2048`) and candidate models:
+    - **YOLO-World**: **GPL-3.0** license (disallowed as default under Apache-2.0 commercial policy).
+    - **GroundingDINO-Tiny (Apache-2.0)**: ~`205–720 MB` ONNX + **2–4 GB** CPU runtime RAM (exceeds free RAM and `2048 MB` CPU budget, multi-second CPU frame latency).
+    - **OWLv2 / OWL-ViT (Apache-2.0)**: ~`300–850 MB` ONNX + **1.5–3 GB** CPU runtime RAM (exceeds free headroom on `8 GB` CPU machines).
+  - Retained Apache-2.0 **`yolox-s-coco`** (`35.8 MB` ONNX, ~`256 MB` RAM) and expanded `OnnxYoloxDetector.COCO_MAP` to all 80 COCO classes (`COCO_CLASSES`) with principled per-class confidence tiers: `0.18` candidate floor for core actors/vehicles (`person`, `bicycle`, `car`, `motorcycle`, `bus`, `train`, `truck`), `0.35` for scene objects (`backpack`, `handbag`, `suitcase`, `dog`, `cat`, `bench`, `chair`, `laptop`, etc.), and `0.78` for cluttered tabletop/foliage classes (`vase`, `potted plant`, `sports ball`, `tennis racket`, `boat`) that commonly false-trigger on tree trunks and car reflections.
+- **Alternatives considered**: Bundling quantized GroundingDINO-Tiny ONNX cleanly; rejected because `2–4 GB` runtime RAM exceeds the target host's available headroom (`0.63 GB` free).
+- **Reasoning**: Maximizes real-world object coverage within Apache-2.0 licensing and strict `< 512 MB` model RAM footprint while plainly documenting the closed-set COCO-80 boundary.
+- **Code/files affected**: `platform/services/inference_worker/detectors.py`, `README.md`, `docs/decisions.md`.
+- **Consequences and risks**: Unseen non-COCO classes (e.g., forklift, package box, cone) cannot be detected by closed-set COCO weights without future opt-in open-vocabulary weights on higher-RAM hardware.
+- **Revisit trigger**: Availability of `< 400 MB` RAM Apache-2.0 open-vocabulary ONNX weights or >=16 GB host baseline.
+- **Source**: Item 2 open-vocabulary CPU evaluation
+
+
+## D-049 — ByteKalmanTracker, Grayscale Night-IR Tuning & Deterministic Relationship Engine
+- **Date**: 2026-12-07
+- **Phase**: v0.4.0 Architecture Pivot
+- **Status**: accepted
+- **Context**: Empirical testing on user's real night-IR grayscale driveway clip (`evals/real_clips/8MP-4K-Dahua-SnapYT.App.mp4`, `640x360`, `15 fps`, `178 frames`, `11.87s`) showed `yolox_s` at fixed `0.35` threshold completely missed the parked white car (`0.20–0.32`), split SUV frames across `truck` and `car`, and allowed 2-frame windshield reflection glare (`0.36–0.51`, `0.33s`) to mimic a second person.
+- **Decision**:
+  - Created `ByteKalmanTracker` (`platform/services/inference_worker/tracker.py`) with 8-state `[cx, cy, w, h, vx, vy, vw, vh]` Kalman prediction, ByteTrack two-stage (`high=0.32`, `low=0.18`) association, `18`-frame lost track buffer, higher default sampling (`10–15 fps`, `use_motion_gate=False`), coarse vehicle unification (`car`/`truck`/`bus` resolved by confidence-weighted vote), tentative duration/confidence promotion (`person` requires `>= 0.45s` or `>= 8` dense frames and peak `>= 0.55`; stationary vehicles confirmed once persistent `>= 4` frames at `>= 0.24`), motion+appearance histogram tracklet merging, and privacy-safe `save_privacy_crop` (upper head Gaussian blur).
+  - Created `build_entity_relationship_graph` (`platform/services/inference_worker/relationships.py`) emitting `Entity` nodes, user-drawn `Zone` nodes only if provided, optional `Camera Frame` anchor for `ENTERS_FRAME`/`LEAVES_FRAME`, zero `Event` nodes, merged edges (`NEAR`, `STAYS_NEAR`, `MOVES_TOWARD`, `MOVES_AWAY`, `OVERLAPS`, `CROSSES_PATH`) with `duration_sec`, `observation_count`, `time_ranges`, `min_distance`, and exact geometric `basis`, plus a chronological data-built summary string.
+  - Added 2D grayscale -> 3-channel BGR conversion and dynamic-range IR contrast normalization in `prepare_ir_or_lowres_bgr` (`detectors.py`).
+- **Alternatives considered**: Enabling aggressive CLAHE+2x upscaling unconditionally on 360p grayscale IR; empirical check on Dahua frames showed raw 3-channel 640x360 + low-stage `0.18` ByteTrack scored `person` cleanly (`0.73–0.92`) and `car` (`0.20–0.38`) without synthetic blur false positives, so CLAHE triggers only on crushed low-contrast frames (`p95 - p5 < 55`).
+- **Reasoning**: Solves night-IR static vehicle recall, eliminates track fragmentation (`1` continuous `Person-1` and `1` static `Car-1`), and builds grounded non-hallucinated relationship graphs.
+- **Code/files affected**: `platform/services/inference_worker/{detectors,tracker,relationships,worker}.py`, `platform/services/ingest/pipeline.py`, `docs/decisions.md`.
+- **Consequences and risks**: Low-res distant pedestrians (`< 24px` tall) still face standard 640x640 YOLOX-S resolution limits.
+- **Revisit trigger**: Testing multi-person crowded night-IR intersections or multi-camera tracking benchmarks.
+- **Source**: Items 2, 3 & 4 implementation and Dahua IR clip tuning
+
+
+## D-050 — Synchronized Video-Graph UI, Dahua IR Browser Acceptance & v0.4.0 Release
+- **Date**: 2026-12-07
+- **Phase**: v0.4.0 Release
+- **Status**: accepted
+- **Context**: Needed synchronized video+graph timeline scrubbing, multi-edge Bezier separation, rich entity flash cards (class, first/last seen, duration, motion state, blurred crop, `Play Clip` connection buttons), full acceptance verification on the user's night-IR clip, and clean `0.4.0` release packaging.
+- **Decision**:
+  - Updated `NetworkGraphClone.tsx` and `App.tsx` with `sync-time-slider`, lightweight non-restarting D3 opacity highlighting on video playback (`activeTimeSec`), quadratic Bezier pair fanning (`pairCurveOffset`), neighbor highlight preservation on node click, privacy thumbnail display, and run-isolated navigation (`Analyze Video`, `Network Graph`, `Ask Questions`).
+  - Added `tests/e2e/test_dahua_ir_real_clip.py` and updated `tests/e2e/test_browser_playback.py`, verifying `Person-1` (moving, `1` track), `Car-1` (static, `1` track), `3` total graph nodes (`<= 6`), `0` `Event` nodes, `0` forbidden strings (`forklift`/`trailer`/`ppe_violation`/`fire_detected`/`zone_intrusion`/`incident_verified`/`mock`), H.264 `640x360` browser playback, and flash card inspection (`docs/argus-v04-dahua-results.png`, `docs/argus-v04-dahua-graph.png`).
+  - Bumped project version to `0.4.0`, regenerated `docs/sbom-0.4.0.cdx.json` and `docs/license-audit.md`, updated `README.md`, `CHANGELOG.md`, `NOTICE`, and `.agents/skills/argus-video-intelligence/SKILL.md`, and signed `releases/v0.4.0-manifest.json`.
+- **Alternatives considered**: Keeping `0.3.x` patch version; rejected because pivoting the default product pipeline and UI architecture is a semantic minor bump (`0.4.0`).
+- **Reasoning**: Accurately communicates the shift to an honest, analysis-only local video relationship tool.
+- **Code/files affected**: `platform/ui/src/{App.tsx,components/NetworkGraphClone.tsx}`, `tests/e2e/{test_browser_playback,test_dahua_ir_real_clip}.py`, `pyproject.toml`, `CHANGELOG.md`, `README.md`, `NOTICE`, `.agents/skills/argus-video-intelligence/SKILL.md`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/test_release_and_hygiene.py`, `docs/{sbom-0.4.0.cdx.json,license-audit.md,decisions.md,argus-v04-*.png}`, `releases/v0.4.0-manifest.json`.
+- **Consequences and risks**: None.
+- **Revisit trigger**: Next minor release.
+- **Source**: Item 5 & Acceptance release checklist

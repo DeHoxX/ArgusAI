@@ -3,7 +3,8 @@ import * as d3 from "d3";
 
 export interface GraphNode {
   node_id: string;
-  node_kind: "Entity" | "Zone" | "Event";
+  run_id?: string | null;
+  node_kind: "Entity" | "Zone" | "Scene" | "Event";
   entity_type?: string;
   label: string;
   feed_id: string;
@@ -17,12 +18,17 @@ export interface GraphNode {
 
 export interface GraphEdge {
   edge_id: string;
+  run_id?: string | null;
   src_id: string;
   dst_id: string;
   rel_type: string;
   relation: string;
   t_start: string;
   t_end: string;
+  duration_sec?: number;
+  observation_count?: number;
+  time_ranges?: number[][];
+  min_distance?: number | null;
   confidence: number;
   observed_or_inferred: "observed" | "inferred";
   basis_type: string;
@@ -39,10 +45,11 @@ interface NetworkGraphCloneProps {
   authToken: string;
   feeds: { feed_id: string; name: string }[];
   compact?: boolean;
+  activeTimeSec?: number | null;
   onJumpToVideoTime?: (offsetMs: number) => void;
 }
 
-type CategoryKey = "person" | "vehicle" | "object" | "zone" | "event";
+type CategoryKey = "person" | "vehicle" | "object" | "zone" | "scene" | "event";
 type ColorByMode = "category" | "community" | "relationship" | "confidence";
 type DensityPreset = "core" | "standard" | "full";
 
@@ -51,24 +58,43 @@ const CATEGORY_META: Record<CategoryKey, { label: string; color: string }> = {
   vehicle: { label: "Vehicle", color: "#eab308" },
   object: { label: "Object", color: "#22c55e" },
   zone: { label: "Zone", color: "#d946ef" },
-  event: { label: "Event / Alert", color: "#dc2626" },
+  scene: { label: "Scene / Frame", color: "#a855f7" },
+  event: { label: "Event", color: "#dc2626" },
 };
 
 const CLUSTER_COLORS = ["#dc2626", "#3b82f6", "#eab308", "#22c55e", "#d946ef", "#14b8a6", "#f97316", "#8b5cf6"];
 const REL_COLORS: Record<string, string> = {
   NEAR: "#d4a64a",
+  STAYS_NEAR: "#eab308",
+  MOVES_TOWARD: "#3b82f6",
+  MOVES_AWAY: "#38bdf8",
+  OVERLAPS: "#f97316",
+  CROSSES_PATH: "#ec4899",
+  ENTERS_FRAME: "#22c55e",
+  LEAVES_FRAME: "#94a3b8",
   ENTERED: "#d946ef",
-  INVOLVED_IN: "#ef4444",
-  CO_OCCURS: "#3b82f6",
-  APPEARED_IN: "#22c55e",
 };
+
+function fmtMmSs(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 
 function classifyNode(n: GraphNode): CategoryKey {
   if (n.node_kind === "Zone") return "zone";
+  if (n.node_kind === "Scene") return "scene";
   if (n.node_kind === "Event") return "event";
   const t = (n.entity_type || n.label || "").toLowerCase();
   if (t.includes("person")) return "person";
-  if (t.includes("forklift") || t.includes("car") || t.includes("truck") || t.includes("bus") || t.includes("vehicle") || t.includes("motorcycle")) {
+  if (
+    t.includes("forklift") ||
+    t.includes("car") ||
+    t.includes("truck") ||
+    t.includes("bus") ||
+    t.includes("vehicle") ||
+    t.includes("motorcycle") ||
+    t.includes("bicycle")
+  ) {
     return "vehicle";
   }
   return "object";
@@ -100,6 +126,7 @@ export default function NetworkGraphClone({
   authToken,
   feeds,
   compact = false,
+  activeTimeSec = null,
   onJumpToVideoTime,
 }: NetworkGraphCloneProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -113,6 +140,7 @@ export default function NetworkGraphClone({
     vehicle: true,
     object: true,
     zone: true,
+    scene: true,
     event: true,
   });
   const [colorBy, setColorBy] = useState<ColorByMode>("category");
@@ -274,6 +302,18 @@ export default function NetworkGraphClone({
     setPathFindingFrom(null);
   }
 
+  const directNeighbors = useMemo(() => {
+    const s = new Set<string>();
+    if (selectedNodeId) {
+      s.add(selectedNodeId);
+      for (const e of filteredEdges) {
+        if (e.src_id === selectedNodeId) s.add(e.dst_id);
+        if (e.dst_id === selectedNodeId) s.add(e.src_id);
+      }
+    }
+    return s;
+  }, [selectedNodeId, filteredEdges]);
+
   // D3 Force-Directed Graph Rendering
   useEffect(() => {
     const svgEl = svgRef.current;
@@ -286,13 +326,25 @@ export default function NetworkGraphClone({
     if (filteredNodes.length === 0) return;
 
     type SimNode = GraphNode & d3.SimulationNodeDatum;
-    type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: GraphEdge };
+    type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: GraphEdge; pairCurveOffset: number };
 
     const simNodes: SimNode[] = filteredNodes.map((n) => ({ ...n }));
     const nodeById = new Map(simNodes.map((n) => [n.node_id, n]));
-    const simLinks: SimLink[] = filteredEdges
-      .filter((e) => nodeById.has(e.src_id) && nodeById.has(e.dst_id))
-      .map((e) => ({ source: e.src_id, target: e.dst_id, raw: e }));
+    const validRawEdges = filteredEdges.filter((e) => nodeById.has(e.src_id) && nodeById.has(e.dst_id));
+    const pairBuckets = new Map<string, GraphEdge[]>();
+    for (const e of validRawEdges) {
+      const k = e.src_id < e.dst_id ? `${e.src_id}|${e.dst_id}` : `${e.dst_id}|${e.src_id}`;
+      if (!pairBuckets.has(k)) pairBuckets.set(k, []);
+      pairBuckets.get(k)!.push(e);
+    }
+    const simLinks: SimLink[] = validRawEdges.map((e) => {
+      const k = e.src_id < e.dst_id ? `${e.src_id}|${e.dst_id}` : `${e.dst_id}|${e.src_id}`;
+      const bucket = pairBuckets.get(k)!;
+      const idx = bucket.indexOf(e);
+      const count = bucket.length;
+      const offset = count === 1 ? 22 : (idx - (count - 1) / 2) * 38;
+      return { source: e.src_id, target: e.dst_id, raw: e, pairCurveOffset: offset };
+    });
 
     const zoomLayer = svg.append("g").attr("class", "ng-zoom-layer");
     const zoom = d3
@@ -312,14 +364,6 @@ export default function NetworkGraphClone({
     const annotGroup = zoomLayer.append("g").attr("class", "ng-annotations");
 
     const q = searchText.trim().toLowerCase();
-    const directNeighbors = new Set<string>();
-    if (selectedNodeId) {
-      directNeighbors.add(selectedNodeId);
-      for (const e of filteredEdges) {
-        if (e.src_id === selectedNodeId) directNeighbors.add(e.dst_id);
-        if (e.dst_id === selectedNodeId) directNeighbors.add(e.src_id);
-      }
-    }
 
     function nodeFill(n: GraphNode): string {
       if (colorBy === "community") {
@@ -341,10 +385,27 @@ export default function NetworkGraphClone({
       return Math.min(26, 8 + Math.sqrt(deg) * 3.4);
     }
 
+    function isEdgeActiveAtTime(e: GraphEdge): boolean {
+      if (activeTimeSec == null) return true;
+      if (Array.isArray(e.time_ranges) && e.time_ranges.length > 0) {
+        return e.time_ranges.some(([t0, t1]) => activeTimeSec >= t0 - 0.35 && activeTimeSec <= t1 + 0.35);
+      }
+      const start = (e.frame_offset_ms || 0) / 1000;
+      const end = start + Math.max(0.5, e.duration_sec || 0.5);
+      return activeTimeSec >= start - 0.35 && activeTimeSec <= end + 0.35;
+    }
+
     function isNodeHighlighted(n: GraphNode): boolean {
       if (pathResult && pathResult.nodes.size > 0) return pathResult.nodes.has(n.node_id);
       if (q) return (n.label + " " + n.node_id).toLowerCase().includes(q);
       if (selectedNodeId) return directNeighbors.has(n.node_id);
+      if (activeTimeSec != null && n.properties) {
+        const fs = n.properties.first_seen_sec;
+        const ls = n.properties.last_seen_sec;
+        if (typeof fs === "number" && typeof ls === "number") {
+          return activeTimeSec >= fs - 0.35 && activeTimeSec <= ls + 0.35;
+        }
+      }
       return true;
     }
 
@@ -360,10 +421,13 @@ export default function NetworkGraphClone({
           ? "#d4a64a"
           : colorBy === "relationship"
             ? REL_COLORS[d.raw.rel_type] || edgeStrokeColor(d.raw.confidence)
-            : edgeStrokeColor(d.raw.confidence)
+            : activeTimeSec != null && isEdgeActiveAtTime(d.raw)
+              ? "#d4a64a"
+              : edgeStrokeColor(d.raw.confidence)
       )
       .attr("stroke-width", (d) => {
         if (selectedEdge?.edge_id === d.raw.edge_id || pathResult?.edges.has(d.raw.edge_id)) return 3.8;
+        if (activeTimeSec != null && isEdgeActiveAtTime(d.raw)) return 3.0;
         const tier = strengthTier(d.raw.confidence);
         return tier === "strong" ? 2.8 : tier === "moderate" ? 1.6 : 0.9;
       })
@@ -372,6 +436,7 @@ export default function NetworkGraphClone({
         if (selectedNodeId) {
           return d.raw.src_id === selectedNodeId || d.raw.dst_id === selectedNodeId ? 0.9 : 0.14;
         }
+        if (activeTimeSec != null) return isEdgeActiveAtTime(d.raw) ? 0.92 : 0.22;
         return strengthTier(d.raw.confidence) === "weak" ? 0.35 : 0.68;
       });
 
@@ -419,13 +484,19 @@ export default function NetworkGraphClone({
       .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.95 : 0.2))
       .style("cursor", "pointer")
       .on("mouseenter", (event, d) => {
+        const props = (d.properties || {}) as Record<string, unknown>;
+        const fs = typeof props.first_seen_sec === "number" ? fmtMmSs(props.first_seen_sec) : "";
+        const ls = typeof props.last_seen_sec === "number" ? fmtMmSs(props.last_seen_sec) : "";
+        const dur = typeof props.duration_sec === "number" ? `${props.duration_sec.toFixed(1)}s` : "";
+        const mot = typeof props.motion_state === "string" ? props.motion_state : "";
         setHoverInfo({
           x: event.clientX + 12,
           y: event.clientY + 12,
           title: shortNodeLabel(d),
           lines: [
-            `Type: ${CATEGORY_META[classifyNode(d)].label}`,
-            `Connections: ${d.degree ?? 0} | Cluster #${(d.community_id ?? 0) + 1}`,
+            `Class: ${props.class || CATEGORY_META[classifyNode(d)].label}${mot ? ` (${mot})` : ""}`,
+            fs && ls ? `Seen: ${fs}–${ls} (${dur})` : `Connections: ${d.degree ?? 0}`,
+            `Connections: ${d.degree ?? 0} | Avg conf: ${Math.round(d.confidence * 100)}%`,
             "Click for details · Double-click to focus network",
           ],
         });
@@ -433,6 +504,7 @@ export default function NetworkGraphClone({
       .on("mouseleave", () => setHoverInfo(null))
       .on("click", (event, d) => {
         event.stopPropagation();
+        setHoverInfo(null);
         if (pathFindingFrom) {
           computeShortestPath(pathFindingFrom, d.node_id);
           return;
@@ -477,6 +549,7 @@ export default function NetworkGraphClone({
       .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.9 : 0.16))
       .style("pointer-events", "none");
 
+    const isSmallGraph = simNodes.length <= 12;
     const simulation = d3
       .forceSimulation<SimNode>(simNodes)
       .force(
@@ -484,12 +557,12 @@ export default function NetworkGraphClone({
         d3
           .forceLink<SimNode, SimLink>(simLinks)
           .id((d) => d.node_id)
-          .distance((d) => (strengthTier(d.raw.confidence) === "strong" ? 72 : 112))
+          .distance((d) => (isSmallGraph ? 170 : strengthTier(d.raw.confidence) === "strong" ? 72 : 112))
           .strength(0.45)
       )
-      .force("charge", d3.forceManyBody().strength(-165))
+      .force("charge", d3.forceManyBody().strength(isSmallGraph ? -420 : -165))
       .force("center", d3.forceCenter(width / 2, height / 2))
-      .force("collide", d3.forceCollide<SimNode>((d) => nodeRadius(d) + 9));
+      .force("collide", d3.forceCollide<SimNode>((d) => nodeRadius(d) + (isSmallGraph ? 22 : 9)));
 
     simulation.on("tick", () => {
       const linkPath = (d: SimLink) => {
@@ -501,8 +574,12 @@ export default function NetworkGraphClone({
         const ty = t.y ?? 0;
         const dx = tx - sx;
         const dy = ty - sy;
-        const dr = Math.hypot(dx, dy) * 1.45;
-        return `M${sx},${sy}A${dr},${dr} 0 0,1 ${tx},${ty}`;
+        const dist = Math.hypot(dx, dy) || 1;
+        const nx = -dy / dist;
+        const ny = dx / dist;
+        const cx = 0.5 * (sx + tx) + nx * d.pairCurveOffset;
+        const cy = 0.5 * (sy + ty) + ny * d.pairCurveOffset;
+        return `M${sx},${sy}Q${cx},${cy} ${tx},${ty}`;
       };
       linkSel.attr("d", linkPath);
       linkHitSel.attr("d", linkPath);
@@ -577,6 +654,52 @@ export default function NetworkGraphClone({
       simulation.stop();
     };
   }, [filteredNodes, filteredEdges, colorBy, searchText, selectedNodeId, selectedEdge, pathResult, pathFindingFrom, showAnnotations, userNotes, adjacency, onJumpToVideoTime]);
+
+  // Lightweight time-sync highlight (updates stroke/opacity without restarting D3 force physics)
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const svg = d3.select(svgEl);
+    const activeEdge = (e: GraphEdge) => {
+      if (activeTimeSec == null) return true;
+      if (Array.isArray(e.time_ranges) && e.time_ranges.length > 0) {
+        return e.time_ranges.some(([t0, t1]) => activeTimeSec >= t0 - 0.35 && activeTimeSec <= t1 + 0.35);
+      }
+      const start = (e.frame_offset_ms || 0) / 1000;
+      const end = start + Math.max(0.5, e.duration_sec || 0.5);
+      return activeTimeSec >= start - 0.35 && activeTimeSec <= end + 0.35;
+    };
+    const activeNode = (n: GraphNode) => {
+      if (activeTimeSec == null) return true;
+      const props = (n.properties || {}) as Record<string, unknown>;
+      const fs = props.first_seen_sec;
+      const ls = props.last_seen_sec;
+      if (typeof fs === "number" && typeof ls === "number") {
+        return activeTimeSec >= fs - 0.35 && activeTimeSec <= ls + 0.35;
+      }
+      return true;
+    };
+
+    svg.selectAll<SVGPathElement, { raw: GraphEdge }>("path.ng-link-vis")
+      .attr("stroke-opacity", (d) => {
+        if (pathResult && pathResult.edges.size > 0) return pathResult.edges.has(d.raw.edge_id) ? 0.95 : 0.12;
+        if (selectedNodeId) return d.raw.src_id === selectedNodeId || d.raw.dst_id === selectedNodeId ? 0.9 : 0.14;
+        if (activeTimeSec != null) return activeEdge(d.raw) ? 0.95 : 0.18;
+        return strengthTier(d.raw.confidence) === "weak" ? 0.35 : 0.68;
+      });
+    svg.selectAll<SVGCircleElement, GraphNode>(".ng-nodes circle")
+      .attr("opacity", (d) =>
+        selectedNodeId
+          ? (directNeighbors.has(d.node_id) ? 0.96 : 0.22)
+          : activeNode(d) ? 0.96 : 0.25
+      );
+    svg.selectAll<SVGTextElement, GraphNode>(".ng-labels text")
+      .attr("opacity", (d) =>
+        selectedNodeId
+          ? (directNeighbors.has(d.node_id) ? 0.92 : 0.18)
+          : activeNode(d) ? 0.92 : 0.2
+      );
+  }, [activeTimeSec, pathResult, selectedNodeId, directNeighbors]);
 
   function zoomBy(factor: number) {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
@@ -706,21 +829,23 @@ export default function NetworkGraphClone({
           />
 
           <div className="ng-cat-pills">
-            {(Object.keys(CATEGORY_META) as CategoryKey[]).map((key) => {
-              const meta = CATEGORY_META[key];
-              const on = activeCategories[key];
-              return (
-                <button
-                  key={key}
-                  className={`ng-cat-pill ${on ? "active" : ""}`}
-                  style={{ borderColor: on ? meta.color : undefined }}
-                  onClick={() => setActiveCategories((prev) => ({ ...prev, [key]: !prev[key] }))}
-                >
-                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color, display: "inline-block" }} />
-                  {meta.label}
-                </button>
-              );
-            })}
+            {(Object.keys(CATEGORY_META) as CategoryKey[])
+              .filter((k) => k !== "event" || nodes.some((n) => n.node_kind === "Event"))
+              .map((key) => {
+                const meta = CATEGORY_META[key];
+                const on = activeCategories[key];
+                return (
+                  <button
+                    key={key}
+                    className={`ng-cat-pill ${on ? "active" : ""}`}
+                    style={{ borderColor: on ? meta.color : undefined }}
+                    onClick={() => setActiveCategories((prev) => ({ ...prev, [key]: !prev[key] }))}
+                  >
+                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color, display: "inline-block" }} />
+                    {meta.label}
+                  </button>
+                );
+              })}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -808,28 +933,57 @@ export default function NetworkGraphClone({
 
       {/* Workspace: Left Node Drawer + Main D3 Canvas */}
       <div className={`ng-workspace ${selectedNode ? "" : "no-drawer"}`}>
-        {selectedNode && (
-          <aside className="ng-drawer">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+        {selectedNode && (() => {
+          const props = (selectedNode.properties || {}) as Record<string, unknown>;
+          const thumbUri = typeof props.thumbnail_uri === "string" ? props.thumbnail_uri : "";
+          const fsSec = typeof props.first_seen_sec === "number" ? props.first_seen_sec : null;
+          const lsSec = typeof props.last_seen_sec === "number" ? props.last_seen_sec : null;
+          const durSec = typeof props.duration_sec === "number" ? props.duration_sec : null;
+          const motionState = typeof props.motion_state === "string" ? props.motion_state : "";
+          const frameCount = typeof props.frame_count === "number" ? props.frame_count : null;
+          return (
+          <aside className="ng-drawer" data-testid="entity-flash-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
               <div>
-                <span
-                  className="badge"
-                  style={{ borderColor: CATEGORY_META[classifyNode(selectedNode)].color, color: CATEGORY_META[classifyNode(selectedNode)].color }}
-                >
-                  {CATEGORY_META[classifyNode(selectedNode)].label}
-                </span>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <span
+                    className="badge"
+                    style={{ borderColor: CATEGORY_META[classifyNode(selectedNode)].color, color: CATEGORY_META[classifyNode(selectedNode)].color }}
+                  >
+                    {String(props.class || CATEGORY_META[classifyNode(selectedNode)].label)}
+                  </span>
+                  {motionState && <span className="badge">{motionState}</span>}
+                </div>
                 <h3 style={{ margin: "6px 0 4px 0", fontSize: 17 }}>{shortNodeLabel(selectedNode)}</h3>
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                  Camera: {selectedNode.feed_id || "all"} · Detected by {selectedNode.source_agent}
+                  {fsSec != null && lsSec != null
+                    ? `Seen ${fmtMmSs(fsSec)}–${fmtMmSs(lsSec)} (${durSec?.toFixed(1) ?? "0.0"}s)`
+                    : `Camera: ${selectedNode.feed_id || "all"}`}
+                  {frameCount != null ? ` · ${frameCount} frames` : ""}
                 </div>
               </div>
               <button className="ghost" aria-label="Close panel" onClick={() => setSelectedNodeId(null)}>×</button>
             </div>
 
+            {thumbUri && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <img
+                  src={`/api/v1/evidence/clips?uri=${encodeURIComponent(thumbUri)}&token=${encodeURIComponent(authToken)}`}
+                  alt={shortNodeLabel(selectedNode)}
+                  style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 6, border: "1px solid var(--border)" }}
+                />
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                  Detector: <code>{selectedNode.source_agent}</code>
+                  <br />
+                  Privacy crop (head blurred)
+                </div>
+              </div>
+            )}
+
             <div className="ng-kpi-row">
               <div>
-                <div className="ng-kpi-val">{selectedNode.clip_count ?? 1}</div>
-                <div className="ng-kpi-lbl">CLIPS</div>
+                <div className="ng-kpi-val">{durSec != null ? `${durSec.toFixed(1)}s` : `${selectedNode.clip_count ?? 1}`}</div>
+                <div className="ng-kpi-lbl">{durSec != null ? "DURATION" : "CLIPS"}</div>
               </div>
               <div>
                 <div className="ng-kpi-val">{Math.round(selectedNode.confidence * 100)}%</div>
@@ -895,37 +1049,51 @@ export default function NetworkGraphClone({
             <div style={{ fontSize: 11, letterSpacing: "0.08em", color: "var(--muted)", marginTop: 4 }}>
               DIRECT CONNECTIONS ({selectedConnections.length})
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {selectedConnections.map(({ neighbor, edge }) => {
                 const tier = strengthTier(edge.confidence);
                 const dots = tier === "strong" ? "•••" : tier === "moderate" ? "••◦" : "•◦◦";
                 return (
-                  <button
+                  <div
                     key={edge.edge_id}
                     className="ng-conn-row"
+                    style={{ alignItems: "flex-start", flexDirection: "column", gap: 4 }}
                     onClick={() => {
                       setSelectedEdge(edge);
                       if (onJumpToVideoTime) onJumpToVideoTime(edge.frame_offset_ms);
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
                       <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text)" }}>
                         {neighbor ? shortNodeLabel(neighbor) : edge.dst_id}
                       </div>
-                      <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                        <span className="badge" style={{ padding: "1px 6px", fontSize: 10, marginRight: 5 }}>
-                          {edge.relation}
-                        </span>
-                        {(edge.frame_offset_ms / 1000).toFixed(1)}s
-                      </div>
+                      <span style={{ color: tier === "strong" ? "var(--gold)" : "var(--muted)", letterSpacing: 2 }}>{dots}</span>
                     </div>
-                    <span style={{ color: tier === "strong" ? "var(--gold)" : "var(--muted)", letterSpacing: 2 }}>{dots}</span>
-                  </button>
+                    <div style={{ fontSize: 11, color: "var(--muted)", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <span className="badge" style={{ padding: "1px 6px", fontSize: 10 }}>{edge.rel_type}</span>
+                      <span>{(edge.frame_offset_ms / 1000).toFixed(1)}s</span>
+                      {edge.observation_count && edge.observation_count > 1 && <span>({edge.observation_count}×)</span>}
+                      <button
+                        type="button"
+                        className="ghost"
+                        style={{ fontSize: 10, padding: "1px 6px", marginLeft: "auto" }}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setSelectedEdge(edge);
+                          if (onJumpToVideoTime) onJumpToVideoTime(edge.frame_offset_ms);
+                        }}
+                      >
+                        Play Clip
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: "var(--muted)", lineHeight: 1.3 }}>{edge.basis}</div>
+                  </div>
                 );
               })}
             </div>
           </aside>
-        )}
+          );
+        })()}
 
         <div className="ng-canvas-wrap">
           {filteredNodes.length === 0 ? (
@@ -951,7 +1119,9 @@ export default function NetworkGraphClone({
                 Why: <code>{selectedEdge.basis}</code>
               </div>
               <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
-                Time offset: <strong>{(selectedEdge.frame_offset_ms / 1000).toFixed(1)}s</strong>
+                Time: <strong>{(selectedEdge.frame_offset_ms / 1000).toFixed(1)}s</strong>
+                {selectedEdge.duration_sec ? ` · Duration: ${selectedEdge.duration_sec.toFixed(1)}s` : ""}
+                {selectedEdge.observation_count ? ` · Count: ${selectedEdge.observation_count}` : ""}
               </div>
               {selectedEdge.clip_uri && (
                 <video

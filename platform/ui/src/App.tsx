@@ -1,39 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import NetworkGraphClone, { GraphEdge, GraphNode } from "./components/NetworkGraphClone";
 
-type MainTab = "analyze" | "graph" | "query" | "adv-catalog" | "adv-sankey" | "adv-cameras";
+type MainTab = "analyze" | "graph" | "query" | "adv-legacy";
 type FlowStep = 1 | 2 | 3;
-
-interface AlertRecord {
-  alert_id: string;
-  feed_id: string;
-  agent_id: string;
-  event_type: string;
-  severity: string;
-  claim_kind: string;
-  event_count: number;
-  peak_confidence: number;
-  first_seen_at: string;
-  last_seen_at: string;
-  clip_uri: string;
-  clip_url?: string;
-  frame_offset_ms: number;
-  status: string;
-  verification_status?: string;
-  summary: string;
-}
-
-interface FeedConfig {
-  feed_id: string;
-  site_id: string;
-  name: string;
-  source_type: string;
-  source_uri: string;
-  feed_type: string;
-  feed_type_confidence: number;
-  target_fps: number;
-  status: string;
-}
 
 interface AvailableVideo {
   label: string;
@@ -42,71 +11,67 @@ interface AvailableVideo {
   size_bytes: number;
 }
 
-interface FeedResults {
-  feed: FeedConfig;
-  annotated_clip_uri: string;
-  annotated_clip_url: string;
-  raw_clip_uri: string;
-  alerts: AlertRecord[];
-  events_count: number;
-  active_detector_model: string;
-  vlm_status: { mode: string; model_id: string; reason?: string };
+interface TimelineItem {
+  t_start_sec: number;
+  t_end_sec: number;
+  rel_type: string;
+  src_label: string;
+  dst_label: string;
+  edge_id: string;
+  text: string;
 }
 
-interface CapabilitySkill {
-  skill_id: string;
-  display_name: string;
-  description: string;
-  supported_industries: string[];
-  active_feed_count: number;
-  agents: { agent_id: string; required: boolean; role: string; maturity?: string; enabled_by_default?: boolean }[];
+interface AnalysisRun {
+  run_id: string;
+  feed_id: string;
+  site_id: string;
+  source_name: string;
+  created_at: string;
+  duration_sec: number;
+  fps: number;
+  frames_analyzed: number;
+  is_grayscale_ir: boolean;
+  detector_model: string;
+  vlm_mode: string;
+  summary_text: string;
+  timeline_items: TimelineItem[];
+  annotated_clip_uri: string;
+  raw_clip_uri: string;
+  entity_count: number;
+  edge_count: number;
+  is_demo: boolean;
+}
+
+interface RunResultsPayload {
+  run: AnalysisRun;
+  graph: {
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+    communities: { community_id: number; size: number }[];
+  };
+  annotated_clip_url: string;
+  raw_clip_url: string;
+  vlm_status: { mode: string; model_id: string; reason?: string };
+  legacy_agent_mode: boolean;
 }
 
 interface NLQueryResult {
   question: string;
   answer: string;
   detections: { event_id: string; feed_id: string; event_type: string; severity: string; timestamp: string; clip_url: string }[];
-  predictions: { event_id: string; feed_id: string; event_type: string; severity: string; timestamp: string; clip_url: string }[];
   graph_edges: GraphEdge[];
+  matched_nodes?: GraphNode[];
 }
 
-interface SankeyData {
-  nodes: { id: string; label: string; column: number; maturity?: string }[];
-  links: { source: string; target: string; value: number }[];
-  maturity_counts?: Record<string, number>;
-  reuse_summary: {
-    agent_id: string;
-    category_id: string;
-    tier: number;
-    maturity?: string;
-    enabled_by_default?: boolean;
-    industry_count: number;
-    industries: string[];
-  }[];
-}
-
-const PLAIN_EVENT_NAMES: Record<string, string> = {
-  person_detected: "Person Spotted",
-  vehicle_detected: "Vehicle Spotted",
-  zone_intrusion: "Restricted Zone Entry",
-  near_miss: "Close Vehicle-Person Proximity",
-  fire_detected: "Fire / Smoke Cue",
-  person_fall: "Possible Fall Posture",
-  ppe_violation: "Safety Vest / Helmet Missing",
-  abandoned_object: "Unattended Object",
-  incident_unverified: "Incident Check (Unverified)",
-  incident_verified: "Incident Confirmed",
-};
-
-function plainEventTitle(evType: string): string {
-  return PLAIN_EVENT_NAMES[evType] || evType.replace(/_/g, " ");
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 export default function App() {
   const [tab, setTab] = useState<MainTab>("analyze");
   const [flowStep, setFlowStep] = useState<FlowStep>(1);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [advOpen, setAdvOpen] = useState(false);
 
   // Auth state
   const [authToken, setAuthToken] = useState(() => localStorage.getItem("argus_token") || "");
@@ -118,28 +83,28 @@ export default function App() {
   const [authPasswordInput, setAuthPasswordInput] = useState("");
   const [authError, setAuthError] = useState("");
 
-  // System & Graph state
-  const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; fallback_active?: boolean; reason?: string } | null>(null);
+  // System & Run-Isolated Graph state
+  const [legacyMode, setLegacyMode] = useState(false);
+  const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; reason?: string } | null>(null);
+  const [availableVideos, setAvailableVideos] = useState<AvailableVideo[]>([]);
+  const [runs, setRuns] = useState<AnalysisRun[]>([]);
+  const [activeRunId, setActiveRunId] = useState("");
+  const [runResults, setRunResults] = useState<RunResultsPayload | null>(null);
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [communities, setCommunities] = useState<{ community_id: number; size: number }[]>([]);
-  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
-  const [feeds, setFeeds] = useState<FeedConfig[]>([]);
-  const [availableVideos, setAvailableVideos] = useState<AvailableVideo[]>([]);
-  const [skills, setSkills] = useState<CapabilitySkill[]>([]);
-  const [sankey, setSankey] = useState<SankeyData | null>(null);
 
   // Step 1: Upload / Choose Video
   const [selectedVideoPath, setSelectedVideoPath] = useState("");
-  const [cameraName, setCameraName] = useState("Camera 1");
-  const [targetFps, setTargetFps] = useState(2);
-  const [enableDefaultZone, setEnableDefaultZone] = useState(true);
+  const [cameraName, setCameraName] = useState("Driveway Cam");
+  const [targetFps, setTargetFps] = useState(10);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [analyzeError, setAnalyzeError] = useState("");
 
   // Step 2: Job Progress
   const [jobState, setJobState] = useState<{
     job_id: string;
+    run_id?: string;
     feed_id: string;
     status: string;
     stage: string;
@@ -148,20 +113,14 @@ export default function App() {
     error?: string;
   } | null>(null);
 
-  // Step 3: Results (Annotated Video + Synced Alerts + Graph)
-  const [activeFeedId, setActiveFeedId] = useState("");
-  const [feedResults, setFeedResults] = useState<FeedResults | null>(null);
+  // Step 3: Synchronized Video & Graph Playback Time
   const [videoTimeSec, setVideoTimeSec] = useState(0);
+  const [syncGraphWithTime, setSyncGraphWithTime] = useState(true);
   const resultsVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  // NL Query
-  const [question, setQuestion] = useState("Where were people or vehicles detected?");
+  // Ask Questions (NL Query)
+  const [question, setQuestion] = useState("What people or vehicles connected in this clip?");
   const [nlResult, setNlResult] = useState<NLQueryResult | null>(null);
-
-  // Advanced manual camera add
-  const [advFeedId, setAdvFeedId] = useState("cam-01");
-  const [advFeedName, setAdvFeedName] = useState("Loading Dock Cam");
-  const [advSourceUri, setAdvSourceUri] = useState("");
 
   const authHeaders = useMemo(
     () => (authToken ? { Authorization: `Bearer ${authToken}` } : ({} as Record<string, string>)),
@@ -223,46 +182,62 @@ export default function App() {
     setAuthRole("");
   }
 
-  async function loadAll(preferredFeedId?: string) {
+  async function loadRunResults(runId: string) {
+    if (!runId || !authToken) return;
+    const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/results`, { headers: authHeaders });
+    if (!resp.ok) return;
+    const data: RunResultsPayload = await resp.json();
+    setActiveRunId(runId);
+    setRunResults(data);
+    setNodes(data.graph?.nodes || []);
+    setEdges(data.graph?.edges || []);
+    setCommunities(data.graph?.communities || []);
+    setVideoTimeSec(0);
+  }
+
+  async function loadAll(preferredRunId?: string) {
     if (!authToken) return;
-    const [gResp, aResp, fResp, sResp, kResp, vResp, avResp] = await Promise.all([
-      fetch("/api/v1/graph/subgraph?limit=400", { headers: authHeaders }),
-      fetch("/api/v1/alerts", { headers: authHeaders }),
-      fetch("/api/v1/feeds", { headers: authHeaders }),
-      fetch("/api/v1/catalog/capability-skills", { headers: authHeaders }),
-      fetch("/api/v1/catalog/sankey", { headers: authHeaders }),
-      fetch("/api/v1/vlm/status", { headers: authHeaders }),
+    const [capResp, avResp, runsResp] = await Promise.all([
+      fetch("/api/v1/capabilities", { headers: authHeaders }),
       fetch("/api/v1/videos/available", { headers: authHeaders }),
+      fetch("/api/v1/runs", { headers: authHeaders }),
     ]);
-    if (gResp.status === 401) {
+    if (capResp.status === 401) {
       await signOut();
       return;
     }
-    if (gResp.ok) {
-      const g = await gResp.json();
-      setNodes(g.nodes || []);
-      setEdges(g.edges || []);
-      setCommunities(g.communities || []);
+    let isLegacy = false;
+    if (capResp.ok) {
+      const cap = await capResp.json();
+      isLegacy = Boolean(cap.legacy_agent_mode);
+      setLegacyMode(isLegacy);
+      setVlmStatus(cap.vlm || { mode: "none", model_id: "none" });
     }
-    if (aResp.ok) setAlerts(await aResp.json());
-    if (fResp.ok) {
-      const fList: FeedConfig[] = await fResp.json();
-      setFeeds(fList);
-      const targetFid = preferredFeedId || activeFeedId || fList[0]?.feed_id || "";
-      if (targetFid) {
-        setActiveFeedId(targetFid);
-        const rResp = await fetch(`/api/v1/feeds/${encodeURIComponent(targetFid)}/results`, { headers: authHeaders });
-        if (rResp.ok) setFeedResults(await rResp.json());
-      }
-    }
-    if (sResp.ok) setSkills(await sResp.json());
-    if (kResp.ok) setSankey(await kResp.json());
-    if (vResp.ok) setVlmStatus(await vResp.json());
     if (avResp.ok) {
       const vids: AvailableVideo[] = await avResp.json();
       setAvailableVideos(vids);
       if (!selectedVideoPath && vids.length > 0) {
         setSelectedVideoPath(vids[0].path);
+      }
+    }
+    if (runsResp.ok) {
+      const runList: AnalysisRun[] = await runsResp.json();
+      setRuns(runList);
+      const targetRunId = preferredRunId || activeRunId || runList[0]?.run_id || "";
+      if (targetRunId) {
+        await loadRunResults(targetRunId);
+      } else if (isLegacy) {
+        const gResp = await fetch("/api/v1/graph/subgraph?limit=400", { headers: authHeaders });
+        if (gResp.ok) {
+          const g = await gResp.json();
+          setNodes(g.nodes || []);
+          setEdges(g.edges || []);
+          setCommunities(g.communities || []);
+        }
+      } else {
+        setNodes([]);
+        setEdges([]);
+        setCommunities([]);
       }
     }
   }
@@ -271,7 +246,7 @@ export default function App() {
     void loadAll();
   }, [authToken]);
 
-  // Poll job progress when Step 2 is running
+  // Poll Step 2 job progress
   useEffect(() => {
     if (!jobState || jobState.status !== "running" || !authToken) return;
     const timer = setInterval(async () => {
@@ -281,7 +256,7 @@ export default function App() {
       setJobState(data);
       if (data.status === "done") {
         clearInterval(timer);
-        await loadAll(data.feed_id);
+        await loadAll(data.run_id || jobState.run_id);
         setFlowStep(3);
       } else if (data.status === "failed") {
         clearInterval(timer);
@@ -322,22 +297,6 @@ export default function App() {
     }
     setAnalyzeError("");
     const feedId = `cam-${Date.now().toString(36)}`;
-    const zones = enableDefaultZone
-      ? [
-          {
-            zone_id: `${feedId}-monitored-zone`,
-            name: `${cameraName || "Camera"} Monitored Area`,
-            zone_type: "restricted",
-            polygon_norm: [
-              [0.25, 0.25],
-              [0.75, 0.25],
-              [0.75, 0.85],
-              [0.25, 0.85],
-            ],
-          },
-        ]
-      : [];
-
     const resp = await fetch("/api/v1/jobs/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders },
@@ -349,7 +308,7 @@ export default function App() {
         source_type: "file",
         source_uri: selectedVideoPath.trim(),
         target_fps: targetFps,
-        zones,
+        zones: [],
       }),
     });
     const body = await resp.json();
@@ -359,6 +318,7 @@ export default function App() {
     }
     setJobState({
       job_id: body.job_id,
+      run_id: body.run_id,
       feed_id: feedId,
       status: "running",
       stage: "queued",
@@ -369,26 +329,21 @@ export default function App() {
   }
 
   function jumpVideoToMs(offsetMs: number) {
-    const vid = resultsVideoRef.current;
-    if (!vid) return;
     const sec = Math.max(0, offsetMs / 1000);
-    vid.currentTime = sec;
-    void vid.play().catch(() => {});
+    setVideoTimeSec(sec);
+    const vid = resultsVideoRef.current;
+    if (vid) {
+      vid.currentTime = sec;
+      void vid.play().catch(() => {});
+    }
   }
 
-  async function selectResultFeed(fid: string) {
-    setActiveFeedId(fid);
-    const resp = await fetch(`/api/v1/feeds/${encodeURIComponent(fid)}/results`, { headers: authHeaders });
-    if (resp.ok) setFeedResults(await resp.json());
-  }
-
-  async function sendAlertFeedback(alertId: string, status: string) {
-    await fetch(`/api/v1/alerts/${alertId}/feedback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders },
-      body: JSON.stringify({ status }),
-    });
-    await loadAll(activeFeedId);
+  function scrubTimelineToSec(sec: number) {
+    setVideoTimeSec(sec);
+    const vid = resultsVideoRef.current;
+    if (vid && Math.abs(vid.currentTime - sec) > 0.12) {
+      vid.currentTime = sec;
+    }
   }
 
   async function runNLQuery(e: React.FormEvent) {
@@ -396,26 +351,9 @@ export default function App() {
     const resp = await fetch("/api/v1/query/nl", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, run_id: activeRunId || undefined }),
     });
     if (resp.ok) setNlResult(await resp.json());
-  }
-
-  async function submitManualFeed(e: React.FormEvent) {
-    e.preventDefault();
-    await fetch("/api/v1/feeds", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders },
-      body: JSON.stringify({
-        feed_id: advFeedId,
-        site_id: "site-local-01",
-        name: advFeedName,
-        source_type: "file",
-        source_uri: advSourceUri,
-        target_fps: 2,
-      }),
-    });
-    await loadAll(advFeedId);
   }
 
   if (!authToken) {
@@ -460,15 +398,16 @@ export default function App() {
     );
   }
 
-  const isMockVlm = !vlmStatus || vlmStatus.mode === "mock";
+  const vlmMode = vlmStatus?.mode || "none";
+  const maxDurationSec = runResults?.run.duration_sec || 12;
 
   return (
     <div>
-      {/* Top Bar */}
+      {/* Clean Top Bar: No Alerts, Catalog, Sankey, or Agents clutter */}
       <header className="topbar">
         <div className="brand-row">
           <div className="brand-mark">A</div>
-          <span className="brand">ARGUS VIDEO INTELLIGENCE</span>
+          <span className="brand">ARGUS VIDEO ANALYSIS</span>
         </div>
 
         <nav className="tabs">
@@ -490,62 +429,14 @@ export default function App() {
           >
             Ask Questions
           </button>
-
-          <div style={{ position: "relative" }}>
+          {legacyMode && (
             <button
-              className={`tab ${tab.startsWith("adv-") ? "active" : ""}`}
-              onClick={() => setAdvOpen((o) => !o)}
+              className={`tab ${tab === "adv-legacy" ? "active" : ""}`}
+              onClick={() => setTab("adv-legacy")}
             >
-              Advanced ▾
+              Legacy Mode
             </button>
-            {advOpen && (
-              <div
-                className="card"
-                style={{
-                  position: "absolute",
-                  right: 0,
-                  top: "110%",
-                  width: 240,
-                  padding: 6,
-                  zIndex: 40,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                }}
-              >
-                <button
-                  className="ghost"
-                  style={{ textAlign: "left" }}
-                  onClick={() => {
-                    setTab("adv-cameras");
-                    setAdvOpen(false);
-                  }}
-                >
-                  Cameras &amp; System Status
-                </button>
-                <button
-                  className="ghost"
-                  style={{ textAlign: "left" }}
-                  onClick={() => {
-                    setTab("adv-catalog");
-                    setAdvOpen(false);
-                  }}
-                >
-                  Agents &amp; Skill Catalog
-                </button>
-                <button
-                  className="ghost"
-                  style={{ textAlign: "left" }}
-                  onClick={() => {
-                    setTab("adv-sankey");
-                    setAdvOpen(false);
-                  }}
-                >
-                  Cross-Industry Reuse
-                </button>
-              </div>
-            )}
-          </div>
+          )}
         </nav>
 
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -565,22 +456,22 @@ export default function App() {
         </div>
       </header>
 
-      {/* Honest VLM Status Banner */}
-      <div className={`vlm-banner ${isMockVlm ? "mock" : "real"}`} data-testid="vlm-status-pill">
+      {/* Honest VLM Status Banner (never displays mock output in real analysis) */}
+      <div className={`vlm-banner ${vlmMode === "real" ? "real" : ""}`} data-testid="vlm-status-pill">
         <span>
-          {isMockVlm
-            ? "VLM: mock — Alerts are unverified (automatic vision verification is offline on this machine)."
-            : `VLM: real (${vlmStatus?.model_id}) — Visual verification active locally.`}
+          {vlmMode === "real"
+            ? `VLM: ${vlmStatus?.model_id} — Local vision model active.`
+            : "VLM: no VLM active — Using ONNX object detection, ByteKalman tracking, and geometric relationships only."}
         </span>
-        {feeds.length > 0 && tab === "analyze" && flowStep !== 3 && (
+        {runs.length > 0 && tab === "analyze" && flowStep !== 3 && (
           <button className="ghost" style={{ fontSize: 12 }} onClick={() => setFlowStep(3)}>
-            View Latest Results ({feeds.length} video{feeds.length === 1 ? "" : "s"})
+            View Latest Results ({runs.length} run{runs.length === 1 ? "" : "s"})
           </button>
         )}
       </div>
 
       <main className="container">
-        {/* ==================== TAB 1: ANALYZE 3-STEP FLOW ==================== */}
+        {/* ==================== TAB 1: 3-STEP VIDEO ANALYSIS ==================== */}
         {tab === "analyze" && (
           <div>
             <div className="stepper">
@@ -596,10 +487,10 @@ export default function App() {
               </button>
               <button
                 className={`step-pill ${flowStep === 3 ? "active" : ""}`}
-                disabled={feeds.length === 0 && !feedResults}
+                disabled={runs.length === 0 && !runResults}
                 onClick={() => setFlowStep(3)}
               >
-                3. Results (Video + Alerts + Graph)
+                3. Results (Video + Graph + Summary)
               </button>
             </div>
 
@@ -607,8 +498,8 @@ export default function App() {
               <div className="card" style={{ maxWidth: 760 }}>
                 <h2 style={{ margin: "0 0 6px 0" }}>Choose or Upload a Video</h2>
                 <p className="help-hint">
-                  Everything stays local on your computer. Argus detects people and vehicles on CPU, saves an annotated
-                  video with boxes and track IDs, builds an alert timeline, and maps how objects relate.
+                  Everything runs 100% locally on CPU. Argus detects and tracks people, vehicles, and objects across frames,
+                  computes their geometric relationships (distance, approach, dwell, overlap, entry/exit), and produces an interactive graph.
                 </p>
 
                 <form onSubmit={startVideoAnalysis} style={{ display: "grid", gap: 14 }}>
@@ -647,14 +538,14 @@ export default function App() {
                     <input
                       value={selectedVideoPath}
                       onChange={(e) => setSelectedVideoPath(e.target.value)}
-                      placeholder="Full path to .mp4 / .avi video (e.g. evals/real_clips/vtest.avi)"
+                      placeholder="Path to .mp4 / .avi video"
                       style={{ width: "100%" }}
                     />
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 180px", gap: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 220px", gap: 12 }}>
                     <label style={{ display: "block", fontSize: 12, color: "var(--muted)" }}>
-                      Camera / Clip Name
+                      Clip Label
                       <input
                         value={cameraName}
                         onChange={(e) => setCameraName(e.target.value)}
@@ -662,26 +553,18 @@ export default function App() {
                       />
                     </label>
                     <label style={{ display: "block", fontSize: 12, color: "var(--muted)" }}>
-                      Analysis Speed
+                      Tracking Sampling Rate
                       <select
                         value={targetFps}
                         onChange={(e) => setTargetFps(Number(e.target.value))}
                         style={{ width: "100%", marginTop: 4 }}
                       >
-                        <option value={2}>Fast (2 frames/sec)</option>
-                        <option value={5}>Detailed (5 frames/sec)</option>
+                        <option value={10}>Standard (10 frames/sec)</option>
+                        <option value={15}>Full IR / Fast Action (15 fps)</option>
+                        <option value={5}>Fast Scan (5 fps)</option>
                       </select>
                     </label>
                   </div>
-
-                  <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                    <input
-                      type="checkbox"
-                      checked={enableDefaultZone}
-                      onChange={(e) => setEnableDefaultZone(e.target.checked)}
-                    />
-                    Flag people entering the center monitored area
-                  </label>
 
                   {analyzeError && <div style={{ color: "var(--danger)", fontSize: 13 }}>{analyzeError}</div>}
 
@@ -689,9 +572,9 @@ export default function App() {
                     <button className="primary" type="submit" disabled={uploadBusy}>
                       Analyze Video
                     </button>
-                    {feeds.length > 0 && (
+                    {runs.length > 0 && (
                       <button type="button" className="ghost" onClick={() => setFlowStep(3)}>
-                        Jump to Previous Results
+                        View Existing Run
                       </button>
                     )}
                   </div>
@@ -737,101 +620,109 @@ export default function App() {
 
             {flowStep === 3 && (
               <div>
-                {feeds.length === 0 ? (
+                {!runResults ? (
                   <div className="empty-state">
-                    <strong>No analyzed videos yet</strong>
-                    <p className="help-hint">Upload or pick a video in Step 1 to see annotated playback, alerts, and the relationship graph.</p>
+                    <strong>No video analysis run yet</strong>
+                    <p className="help-hint">Upload or select a clip in Step 1 to view the annotated video, timeline summary, and relationship graph.</p>
                     <button className="primary" onClick={() => setFlowStep(1)}>Go to Step 1</button>
                   </div>
                 ) : (
                   <div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 10 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <strong style={{ fontSize: 14 }}>Analyzed Video:</strong>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: 14 }}>Analysis Run:</strong>
                         <select
-                          value={activeFeedId}
-                          onChange={(e) => void selectResultFeed(e.target.value)}
+                          value={activeRunId}
+                          onChange={(e) => void loadRunResults(e.target.value)}
                         >
-                          {feeds.map((f) => (
-                            <option key={f.feed_id} value={f.feed_id}>
-                              {f.name} ({f.feed_id})
+                          {runs.map((r) => (
+                            <option key={r.run_id} value={r.run_id}>
+                              {r.source_name} · {r.entity_count} entities / {r.edge_count} edges ({r.run_id})
                             </option>
                           ))}
                         </select>
-                        {feedResults && (
-                          <span className="badge">
-                            Detector: {feedResults.active_detector_model} · {feedResults.events_count} detections
-                          </span>
-                        )}
+                        <span className="badge">Detector: {runResults.run.detector_model}</span>
+                        {runResults.run.is_grayscale_ir && <span className="badge">Night / IR Grayscale</span>}
                       </div>
                       <button className="ghost" onClick={() => setFlowStep(1)}>+ Analyze Another Video</button>
                     </div>
 
                     <div className="results-grid">
-                      {/* Left Side: Annotated Video + Synced Alerts */}
+                      {/* Left Column: Annotated Video + Synchronized Slider + Data-Built Timeline Summary */}
                       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                         <div className="card">
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                             <strong>Annotated Video Playback</strong>
                             <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                              Video time: {videoTimeSec.toFixed(1)}s
+                              {fmtSec(videoTimeSec)} / {fmtSec(maxDurationSec)} ({videoTimeSec.toFixed(1)}s)
                             </span>
                           </div>
-                          {feedResults?.annotated_clip_url ? (
+                          {runResults.annotated_clip_url ? (
                             <video
                               ref={resultsVideoRef}
                               data-testid="annotated-results-video"
                               controls
                               onTimeUpdate={(e) => setVideoTimeSec(e.currentTarget.currentTime)}
-                              src={`${feedResults.annotated_clip_url}&token=${encodeURIComponent(authToken)}`}
+                              src={`${runResults.annotated_clip_url}&token=${encodeURIComponent(authToken)}`}
                             />
                           ) : (
                             <div className="empty-state">Annotated playback clip is still encoding or unavailable.</div>
                           )}
-                          <p className="help-hint" style={{ marginTop: 8, marginBottom: 0 }}>
-                            Boxes, track IDs, and labels are drawn directly on the video. Click any alert below to jump straight to that moment.
-                          </p>
+
+                          {/* Synchronized Video + Graph Timeline Scrubber */}
+                          <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                              <span style={{ fontSize: 12, fontWeight: 600 }}>Synchronized Video + Graph Time Slider</span>
+                              <label style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 6 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={syncGraphWithTime}
+                                  onChange={(e) => setSyncGraphWithTime(e.target.checked)}
+                                />
+                                Highlight active nodes/edges
+                              </label>
+                            </div>
+                            <input
+                              data-testid="sync-time-slider"
+                              type="range"
+                              min={0}
+                              max={Math.max(0.5, maxDurationSec)}
+                              step={0.1}
+                              value={Math.min(maxDurationSec, videoTimeSec)}
+                              onChange={(e) => scrubTimelineToSec(Number(e.target.value))}
+                              style={{ width: "100%" }}
+                            />
+                          </div>
                         </div>
 
-                        <div className="card">
+                        <div className="card" data-testid="timeline-summary-card">
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                            <strong>Alerts ({feedResults?.alerts.length ?? 0})</strong>
-                            {isMockVlm && <span className="badge unverified">unverified (mock VLM)</span>}
+                            <strong>Data-Built Timeline Summary</strong>
+                            <span className="badge">{runResults.run.frames_analyzed} frames @ {runResults.run.fps} fps</span>
                           </div>
-                          {!feedResults || feedResults.alerts.length === 0 ? (
-                            <div className="empty-state" style={{ padding: 20 }}>
-                              No alerts triggered for this video. You can still inspect every tracked person, vehicle, and connection in the graph on the right.
-                            </div>
-                          ) : (
+                          <p style={{ margin: "0 0 12px 0", fontSize: 13, lineHeight: 1.5 }}>
+                            {runResults.run.summary_text}
+                          </p>
+
+                          {runResults.run.timeline_items.length > 0 && (
                             <div className="alert-list">
-                              {feedResults.alerts.map((a) => {
-                                const sec = a.frame_offset_ms / 1000;
-                                const isCurrent = Math.abs(videoTimeSec - sec) <= 2.5;
+                              {runResults.run.timeline_items.map((item, idx) => {
+                                const isNow =
+                                  videoTimeSec >= item.t_start_sec - 0.4 &&
+                                  videoTimeSec <= item.t_end_sec + 0.4;
                                 return (
                                   <div
-                                    key={a.alert_id}
-                                    data-testid="synced-alert-row"
-                                    className={`alert-item ${isCurrent ? "synced" : ""}`}
-                                    onClick={() => jumpVideoToMs(a.frame_offset_ms)}
+                                    key={`${item.edge_id}-${idx}`}
+                                    data-testid="synced-timeline-row"
+                                    className={`alert-item ${isNow ? "synced" : ""}`}
+                                    onClick={() => jumpVideoToMs(item.t_start_sec * 1000)}
                                   >
                                     <div>
                                       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                                        <span className={`badge sev-${a.severity}`}>{a.severity}</span>
-                                        <strong style={{ fontSize: 13 }}>{plainEventTitle(a.event_type)}</strong>
-                                        <span className="badge">{sec.toFixed(1)}s</span>
-                                        {a.verification_status && a.verification_status.includes("mock") && (
-                                          <span className="badge unverified">{a.verification_status}</span>
-                                        )}
+                                        <span className="badge">{fmtSec(item.t_start_sec)}</span>
+                                        <span className="badge">{item.rel_type}</span>
+                                        <strong style={{ fontSize: 12.5 }}>{item.text}</strong>
                                       </div>
-                                      <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>{a.summary}</div>
-                                    </div>
-                                    <div style={{ display: "flex", gap: 4 }} onClick={(e) => e.stopPropagation()}>
-                                      <button className="ghost" style={{ fontSize: 11, padding: "3px 7px" }} onClick={() => void sendAlertFeedback(a.alert_id, "acknowledged")}>
-                                        Ack
-                                      </button>
-                                      <button className="ghost" style={{ fontSize: 11, padding: "3px 7px" }} onClick={() => void sendAlertFeedback(a.alert_id, "false_positive")}>
-                                        Dismiss
-                                      </button>
                                     </div>
                                   </div>
                                 );
@@ -841,15 +732,16 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Right Side: Interactive D3 Network Graph */}
+                      {/* Right Column: Interactive D3 Network Graph for THIS run_id only */}
                       <div>
                         <NetworkGraphClone
                           nodes={nodes}
                           edges={edges}
                           communities={communities}
                           authToken={authToken}
-                          feeds={feeds}
+                          feeds={[{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }]}
                           compact
+                          activeTimeSec={syncGraphWithTime ? videoTimeSec : null}
                           onJumpToVideoTime={jumpVideoToMs}
                         />
                       </div>
@@ -864,217 +756,82 @@ export default function App() {
         {/* ==================== TAB 2: FULL NETWORK GRAPH CLONE ==================== */}
         {tab === "graph" && (
           <div>
-            <p className="help-hint">
-              Explore every detected person, vehicle, zone, and incident and how they connect. Click a node to inspect direct connections, double-click to focus, or click any line to watch the video clip.
-            </p>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 10 }}>
+              <p className="help-hint" style={{ margin: 0 }}>
+                Showing entities &amp; relationships exclusively for the active analysis run. Click a node for its flash card or click a connection to watch its evidence clip.
+              </p>
+              {runs.length > 0 && (
+                <select value={activeRunId} onChange={(e) => void loadRunResults(e.target.value)}>
+                  {runs.map((r) => (
+                    <option key={r.run_id} value={r.run_id}>
+                      {r.source_name} ({r.run_id})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             <NetworkGraphClone
               nodes={nodes}
               edges={edges}
               communities={communities}
               authToken={authToken}
-              feeds={feeds}
+              feeds={runResults ? [{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }] : []}
+              activeTimeSec={null}
             />
           </div>
         )}
 
-        {/* ==================== TAB 3: ASK QUESTIONS (NL QUERY) ==================== */}
+        {/* ==================== TAB 3: ASK QUESTIONS ==================== */}
         {tab === "query" && (
           <div className="card">
-            <h2 style={{ margin: "0 0 6px 0" }}>Ask Questions About Your Videos</h2>
+            <h2 style={{ margin: "0 0 6px 0" }}>Ask Questions About This Video</h2>
             <p className="help-hint">
-              Search across detected events and relationships in plain English. Results always cite the underlying video clips.
+              Searches the tracked entities, geometric relationships, and data-built timeline of the active run.
             </p>
             <form onSubmit={runNLQuery} style={{ display: "flex", gap: 8, marginBottom: 14 }}>
               <input
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 style={{ flex: 1 }}
-                placeholder="Ask e.g. 'person detected' or 'restricted zone entry'..."
+                placeholder="Ask e.g. 'person' or 'near car' or 'moves toward'..."
               />
               <button className="primary" type="submit">Ask</button>
             </form>
 
             {!nlResult ? (
-              <div className="empty-state">Ask a question above to search analyzed detections and graph connections.</div>
+              <div className="empty-state">Ask a question above to inspect matching tracked entities and relationships.</div>
             ) : (
               <div style={{ display: "grid", gap: 14 }}>
                 <div className="card" style={{ background: "var(--panel-elev)" }}>
-                  <strong>Summary</strong>
+                  <strong>Answer (Data-Grounded)</strong>
                   <p style={{ margin: "6px 0 0 0", fontSize: 13 }}>{nlResult.answer}</p>
                 </div>
-                <div>
-                  <strong>Matching Detections ({nlResult.detections.length})</strong>
-                  {nlResult.detections.length === 0 ? (
-                    <div className="empty-state" style={{ marginTop: 8 }}>No matching detections found.</div>
-                  ) : (
-                    <table>
-                      <thead>
-                        <tr><th>Event</th><th>Severity</th><th>Camera</th><th>Time</th><th>Clip</th></tr>
-                      </thead>
-                      <tbody>
-                        {nlResult.detections.map((d) => (
-                          <tr key={d.event_id}>
-                            <td>{plainEventTitle(d.event_type)}</td>
-                            <td><span className={`badge sev-${d.severity}`}>{d.severity}</span></td>
-                            <td>{d.feed_id}</td>
-                            <td>{d.timestamp}</td>
-                            <td>
-                              <a href={`${d.clip_url}&token=${encodeURIComponent(authToken)}`} target="_blank" rel="noreferrer" style={{ color: "var(--gold)" }}>
-                                Open Clip
-                              </a>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ==================== ADVANCED: CAMERAS & DIAGNOSTICS ==================== */}
-        {tab === "adv-cameras" && (
-          <div className="card">
-            <h2 style={{ margin: "0 0 6px 0" }}>Cameras &amp; System Diagnostics (Advanced)</h2>
-            <p className="help-hint">
-              Register local video sources manually or inspect active camera feed statuses and alerts.
-            </p>
-            <form onSubmit={submitManualFeed} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-              <input value={advFeedId} onChange={(e) => setAdvFeedId(e.target.value)} placeholder="Feed ID" />
-              <input value={advFeedName} onChange={(e) => setAdvFeedName(e.target.value)} placeholder="Camera Name" />
-              <input value={advSourceUri} onChange={(e) => setAdvSourceUri(e.target.value)} placeholder="Video path" style={{ minWidth: 260 }} />
-              <button className="primary" type="submit">Add &amp; Process Feed</button>
-            </form>
-            {feeds.length === 0 ? (
-              <div className="empty-state">No cameras configured yet.</div>
-            ) : (
-              <table>
-                <thead>
-                  <tr><th>Feed ID</th><th>Name</th><th>Source</th><th>Scene Type</th><th>Target FPS</th><th>Status</th><th>Action</th></tr>
-                </thead>
-                <tbody>
-                  {feeds.map((f) => (
-                    <tr key={f.feed_id}>
-                      <td><code>{f.feed_id}</code></td>
-                      <td>{f.name}</td>
-                      <td>{f.source_uri}</td>
-                      <td>{f.feed_type} ({f.feed_type_confidence})</td>
-                      <td>{f.target_fps}</td>
-                      <td>{f.status}</td>
-                      <td>
-                        <button className="ghost" onClick={() => { void selectResultFeed(f.feed_id); setTab("analyze"); setFlowStep(3); }}>
-                          View Results
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-
-            <h3 style={{ marginTop: 20 }}>All Alerts ({alerts.length})</h3>
-            {alerts.length === 0 ? (
-              <div className="empty-state">No alerts recorded yet.</div>
-            ) : (
-              <table>
-                <thead>
-                  <tr><th>Severity</th><th>Verification</th><th>Event</th><th>Camera</th><th>Count</th><th>Summary</th><th>Feedback</th></tr>
-                </thead>
-                <tbody>
-                  {alerts.map((a) => (
-                    <tr key={a.alert_id}>
-                      <td><span className={`badge sev-${a.severity}`}>{a.severity}</span></td>
-                      <td><span className={`badge ${a.verification_status?.includes("mock") ? "unverified" : ""}`}>{a.verification_status || "verified"}</span></td>
-                      <td>{a.event_type}</td>
-                      <td>{a.feed_id}</td>
-                      <td>{a.event_count}</td>
-                      <td>{a.summary}</td>
-                      <td>
-                        <button className="ghost" onClick={() => void sendAlertFeedback(a.alert_id, "acknowledged")}>Ack</button>{" "}
-                        <button className="ghost" onClick={() => void sendAlertFeedback(a.alert_id, "false_positive")}>False Pos</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
-
-        {/* ==================== ADVANCED: AGENT & SKILL CATALOG ==================== */}
-        {tab === "adv-catalog" && (
-          <div className="card">
-            <h2 style={{ margin: "0 0 6px 0" }}>Capability Skills &amp; Agent Catalog (Advanced)</h2>
-            <p className="help-hint">
-              Inspect bundled capability skills, underlying detection agents, and whether each agent is active by default or experimental.
-            </p>
-            {skills.length === 0 ? (
-              <div className="empty-state">Catalog is empty or still loading.</div>
-            ) : (
-              <table>
-                <thead>
-                  <tr><th>Skill</th><th>Description</th><th>Industries</th><th>Agents</th><th>Active Feeds</th></tr>
-                </thead>
-                <tbody>
-                  {skills.map((s) => (
-                    <tr key={s.skill_id}>
-                      <td><code>{s.skill_id}</code><br /><small>{s.display_name}</small></td>
-                      <td>{s.description}</td>
-                      <td>{s.supported_industries.join(", ")}</td>
-                      <td>
-                        {s.agents.map((a) => (
-                          <div key={a.agent_id}>
-                            <code>{a.agent_id}</code> ({a.role}) · {a.maturity || "experimental"}
-                            {a.enabled_by_default === false ? " [disabled]" : ""}
-                          </div>
-                        ))}
-                      </td>
-                      <td>{s.active_feed_count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
-
-        {/* ==================== ADVANCED: CROSS-INDUSTRY SANKEY ==================== */}
-        {tab === "adv-sankey" && (
-          <div className="card">
-            <h2 style={{ margin: "0 0 6px 0" }}>Cross-Industry Agent Reuse (Advanced)</h2>
-            <p className="help-hint">
-              Shows how core detection agents are shared across multiple industries and lists all 60 catalog entries with maturity classification.
-            </p>
-            {!sankey ? (
-              <div className="empty-state">Reuse summary is loading...</div>
-            ) : (
-              <div>
-                {sankey.maturity_counts && (
-                  <div style={{ display: "flex", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
-                    <span className="badge">Real Detector: {sankey.maturity_counts.real_detector ?? 0}</span>
-                    <span className="badge">VLM-Dependent: {sankey.maturity_counts.vlm_dependent ?? 0}</span>
-                    <span className="badge">Experimental (off by default): {sankey.maturity_counts.experimental ?? 0}</span>
-                  </div>
+                {nlResult.graph_edges.length > 0 && (
+                  <table>
+                    <thead>
+                      <tr><th>Relationship</th><th>Source</th><th>Target</th><th>Basis</th></tr>
+                    </thead>
+                    <tbody>
+                      {nlResult.graph_edges.map((ed) => (
+                        <tr key={ed.edge_id}>
+                          <td><span className="badge">{ed.rel_type}</span></td>
+                          <td>{ed.src_id.split(":").slice(-1)[0]}</td>
+                          <td>{ed.dst_id.split(":").slice(-1)[0]}</td>
+                          <td><code>{ed.basis}</code></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
-                <table>
-                  <thead>
-                    <tr><th>Agent ID</th><th>Category</th><th>Maturity</th><th>Industries Covered</th></tr>
-                  </thead>
-                  <tbody>
-                    {sankey.reuse_summary.map((r) => (
-                      <tr key={r.agent_id}>
-                        <td><code>{r.agent_id}</code></td>
-                        <td>{r.category_id}</td>
-                        <td>{r.maturity || "experimental"}</td>
-                        <td>{r.industry_count}: {r.industries.join(", ")}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             )}
+          </div>
+        )}
+
+        {tab === "adv-legacy" && legacyMode && (
+          <div className="card">
+            <h2>Legacy Agent Mode Active</h2>
+            <p className="help-hint">Started with <code>ARGUS_LEGACY_AGENT_MODE=true</code>. Legacy agent catalog/alert endpoints remain accessible via API.</p>
           </div>
         )}
       </main>
