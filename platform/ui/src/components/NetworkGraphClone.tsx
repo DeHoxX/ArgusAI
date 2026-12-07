@@ -1,0 +1,986 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import * as d3 from "d3";
+
+export interface GraphNode {
+  node_id: string;
+  node_kind: "Entity" | "Zone" | "Event";
+  entity_type?: string;
+  label: string;
+  feed_id: string;
+  confidence: number;
+  source_agent: string;
+  community_id?: number;
+  degree?: number;
+  clip_count?: number;
+  properties?: Record<string, unknown>;
+}
+
+export interface GraphEdge {
+  edge_id: string;
+  src_id: string;
+  dst_id: string;
+  rel_type: string;
+  relation: string;
+  t_start: string;
+  t_end: string;
+  confidence: number;
+  observed_or_inferred: "observed" | "inferred";
+  basis_type: string;
+  basis: string;
+  source_system: string;
+  clip_uri: string;
+  frame_offset_ms: number;
+}
+
+interface NetworkGraphCloneProps {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  communities?: { community_id: number; size: number }[];
+  authToken: string;
+  feeds: { feed_id: string; name: string }[];
+  compact?: boolean;
+  onJumpToVideoTime?: (offsetMs: number) => void;
+}
+
+type CategoryKey = "person" | "vehicle" | "object" | "zone" | "event";
+type ColorByMode = "category" | "community" | "relationship" | "confidence";
+type DensityPreset = "core" | "standard" | "full";
+
+const CATEGORY_META: Record<CategoryKey, { label: string; color: string }> = {
+  person: { label: "Person", color: "#3b82f6" },
+  vehicle: { label: "Vehicle", color: "#eab308" },
+  object: { label: "Object", color: "#22c55e" },
+  zone: { label: "Zone", color: "#d946ef" },
+  event: { label: "Event / Alert", color: "#dc2626" },
+};
+
+const CLUSTER_COLORS = ["#dc2626", "#3b82f6", "#eab308", "#22c55e", "#d946ef", "#14b8a6", "#f97316", "#8b5cf6"];
+const REL_COLORS: Record<string, string> = {
+  NEAR: "#d4a64a",
+  ENTERED: "#d946ef",
+  INVOLVED_IN: "#ef4444",
+  CO_OCCURS: "#3b82f6",
+  APPEARED_IN: "#22c55e",
+};
+
+function classifyNode(n: GraphNode): CategoryKey {
+  if (n.node_kind === "Zone") return "zone";
+  if (n.node_kind === "Event") return "event";
+  const t = (n.entity_type || n.label || "").toLowerCase();
+  if (t.includes("person")) return "person";
+  if (t.includes("forklift") || t.includes("car") || t.includes("truck") || t.includes("bus") || t.includes("vehicle") || t.includes("motorcycle")) {
+    return "vehicle";
+  }
+  return "object";
+}
+
+function strengthTier(conf: number): "strong" | "moderate" | "weak" {
+  if (conf >= 0.8) return "strong";
+  if (conf >= 0.55) return "moderate";
+  return "weak";
+}
+
+function edgeStrokeColor(conf: number): string {
+  const tier = strengthTier(conf);
+  if (tier === "strong") return "#d4a64a";
+  if (tier === "moderate") return "#7c8b99";
+  return "#475569";
+}
+
+function shortNodeLabel(n: GraphNode): string {
+  const raw = n.label || n.node_id;
+  if (raw.length <= 22) return raw;
+  return `${raw.slice(0, 19)}...`;
+}
+
+export default function NetworkGraphClone({
+  nodes,
+  edges,
+  communities = [],
+  authToken,
+  feeds,
+  compact = false,
+  onJumpToVideoTime,
+}: NetworkGraphCloneProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const [activeCategories, setActiveCategories] = useState<Record<CategoryKey, boolean>>({
+    person: true,
+    vehicle: true,
+    object: true,
+    zone: true,
+    event: true,
+  });
+  const [colorBy, setColorBy] = useState<ColorByMode>("category");
+  const [density, setDensity] = useState<DensityPreset>("full");
+  const [minConnections, setMinConnections] = useState(0);
+  const [egoMode, setEgoMode] = useState(false);
+  const [hopDepth, setHopDepth] = useState<1 | 2 | 3>(1);
+  const [cameraFilter, setCameraFilter] = useState("all");
+  const [showAnnotations, setShowAnnotations] = useState(false);
+  const [showDensityHelp, setShowDensityHelp] = useState(false);
+  const [userNotes, setUserNotes] = useState<Record<string, string>>({});
+  const [noteDraft, setNoteDraft] = useState("");
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+  const [pathFindingFrom, setPathFindingFrom] = useState<string | null>(null);
+  const [pathResult, setPathResult] = useState<{ nodes: Set<string>; edges: Set<string>; chain: string[] } | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; title: string; lines: string[] } | null>(null);
+
+  // Time window range across all edges
+  const timeBounds = useMemo(() => {
+    const times = edges
+      .map((e) => Date.parse(e.t_start))
+      .filter((t) => Number.isFinite(t));
+    if (times.length === 0) return { min: 0, max: 100 };
+    const min = Math.min(...times);
+    const max = Math.max(...times);
+    return { min, max: max === min ? min + 1000 : max };
+  }, [edges]);
+  const [timeWindowPct, setTimeWindowPct] = useState<[number, number]>([0, 100]);
+
+  // '/' keyboard shortcut focuses search input cleanly
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "/" && document.activeElement?.tagName !== "INPUT") {
+        ev.preventDefault();
+        setFiltersOpen(true);
+        setTimeout(() => searchRef.current?.focus(), 30);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Compute node degree map + filtered subgraph
+  const { filteredNodes, filteredEdges, maxDegree, adjacency } = useMemo(() => {
+    const densityMin = density === "core" ? 0.78 : density === "standard" ? 0.55 : 0.0;
+    const tMin = timeBounds.min + ((timeBounds.max - timeBounds.min) * timeWindowPct[0]) / 100;
+    const tMax = timeBounds.min + ((timeBounds.max - timeBounds.min) * timeWindowPct[1]) / 100;
+
+    const visibleNodesById = new Map<string, GraphNode>();
+    for (const n of nodes) {
+      const cat = classifyNode(n);
+      if (!activeCategories[cat]) continue;
+      if (cameraFilter !== "all" && n.feed_id && n.feed_id !== cameraFilter) continue;
+      visibleNodesById.set(n.node_id, n);
+    }
+
+    const baseEdges = edges.filter((e) => {
+      if (!visibleNodesById.has(e.src_id) || !visibleNodesById.has(e.dst_id)) return false;
+      if (e.confidence < densityMin) return false;
+      const ts = Date.parse(e.t_start);
+      if (Number.isFinite(ts) && (ts < tMin || ts > tMax)) return false;
+      return true;
+    });
+
+    const degCount: Record<string, number> = {};
+    for (const n of visibleNodesById.values()) degCount[n.node_id] = 0;
+    for (const e of baseEdges) {
+      degCount[e.src_id] = (degCount[e.src_id] || 0) + 1;
+      degCount[e.dst_id] = (degCount[e.dst_id] || 0) + 1;
+    }
+    const maxDeg = Math.max(1, ...Object.values(degCount));
+
+    let keepIds = new Set(
+      Array.from(visibleNodesById.keys()).filter((id) => (degCount[id] || 0) >= minConnections)
+    );
+
+    const adj = new Map<string, { neighborId: string; edge: GraphEdge }[]>();
+    for (const e of baseEdges) {
+      if (!keepIds.has(e.src_id) || !keepIds.has(e.dst_id)) continue;
+      if (!adj.has(e.src_id)) adj.set(e.src_id, []);
+      if (!adj.has(e.dst_id)) adj.set(e.dst_id, []);
+      adj.get(e.src_id)!.push({ neighborId: e.dst_id, edge: e });
+      adj.get(e.dst_id)!.push({ neighborId: e.src_id, edge: e });
+    }
+
+    if (egoMode && selectedNodeId && keepIds.has(selectedNodeId)) {
+      const bfsKeep = new Set<string>([selectedNodeId]);
+      let frontier = [selectedNodeId];
+      for (let step = 0; step < hopDepth; step++) {
+        const next: string[] = [];
+        for (const cur of frontier) {
+          for (const link of adj.get(cur) || []) {
+            if (!bfsKeep.has(link.neighborId)) {
+              bfsKeep.add(link.neighborId);
+              next.push(link.neighborId);
+            }
+          }
+        }
+        frontier = next;
+      }
+      keepIds = bfsKeep;
+    }
+
+    const finalNodes = Array.from(keepIds)
+      .map((id) => visibleNodesById.get(id)!)
+      .filter(Boolean)
+      .map((n) => ({ ...n, degree: degCount[n.node_id] ?? n.degree ?? 0 }));
+    const finalEdges = baseEdges.filter((e) => keepIds.has(e.src_id) && keepIds.has(e.dst_id));
+
+    return { filteredNodes: finalNodes, filteredEdges: finalEdges, maxDegree: maxDeg, adjacency: adj };
+  }, [nodes, edges, activeCategories, cameraFilter, density, timeBounds, timeWindowPct, minConnections, egoMode, selectedNodeId, hopDepth]);
+
+  const selectedNode = useMemo(
+    () => filteredNodes.find((n) => n.node_id === selectedNodeId) || nodes.find((n) => n.node_id === selectedNodeId) || null,
+    [filteredNodes, nodes, selectedNodeId]
+  );
+
+  // Shortest path BFS when user picks target node in Find Path mode
+  function computeShortestPath(sourceId: string, targetId: string) {
+    if (sourceId === targetId) return;
+    const prevNode = new Map<string, { parent: string; edgeId: string }>();
+    const queue = [sourceId];
+    const visited = new Set([sourceId]);
+    let found = false;
+    while (queue.length > 0 && !found) {
+      const cur = queue.shift()!;
+      for (const item of adjacency.get(cur) || []) {
+        if (!visited.has(item.neighborId)) {
+          visited.add(item.neighborId);
+          prevNode.set(item.neighborId, { parent: cur, edgeId: item.edge.edge_id });
+          if (item.neighborId === targetId) {
+            found = true;
+            break;
+          }
+          queue.push(item.neighborId);
+        }
+      }
+    }
+    if (!found) {
+      setPathResult({ nodes: new Set([sourceId, targetId]), edges: new Set(), chain: ["No connection path under current filters."] });
+      setPathFindingFrom(null);
+      return;
+    }
+    const pathNodes = new Set<string>([targetId]);
+    const pathEdges = new Set<string>();
+    const labels = [targetId];
+    let cursor = targetId;
+    while (cursor !== sourceId) {
+      const p = prevNode.get(cursor)!;
+      pathEdges.add(p.edgeId);
+      pathNodes.add(p.parent);
+      labels.push(p.parent);
+      cursor = p.parent;
+    }
+    labels.reverse();
+    setPathResult({ nodes: pathNodes, edges: pathEdges, chain: labels });
+    setPathFindingFrom(null);
+  }
+
+  // D3 Force-Directed Graph Rendering
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const svg = d3.select(svgEl);
+    svg.selectAll("*").remove();
+
+    const width = svgEl.clientWidth || 860;
+    const height = svgEl.clientHeight || 560;
+    if (filteredNodes.length === 0) return;
+
+    type SimNode = GraphNode & d3.SimulationNodeDatum;
+    type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: GraphEdge };
+
+    const simNodes: SimNode[] = filteredNodes.map((n) => ({ ...n }));
+    const nodeById = new Map(simNodes.map((n) => [n.node_id, n]));
+    const simLinks: SimLink[] = filteredEdges
+      .filter((e) => nodeById.has(e.src_id) && nodeById.has(e.dst_id))
+      .map((e) => ({ source: e.src_id, target: e.dst_id, raw: e }));
+
+    const zoomLayer = svg.append("g").attr("class", "ng-zoom-layer");
+    const zoom = d3
+      .zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.2, 5])
+      .on("zoom", (event) => {
+        zoomLayer.attr("transform", event.transform.toString());
+      });
+    zoomBehaviorRef.current = zoom;
+    svg.call(zoom);
+    svg.on("dblclick.zoom", null);
+
+    const hullGroup = zoomLayer.append("g").attr("class", "ng-hulls");
+    const linkGroup = zoomLayer.append("g").attr("class", "ng-links");
+    const nodeGroup = zoomLayer.append("g").attr("class", "ng-nodes");
+    const labelGroup = zoomLayer.append("g").attr("class", "ng-labels");
+    const annotGroup = zoomLayer.append("g").attr("class", "ng-annotations");
+
+    const q = searchText.trim().toLowerCase();
+    const directNeighbors = new Set<string>();
+    if (selectedNodeId) {
+      directNeighbors.add(selectedNodeId);
+      for (const e of filteredEdges) {
+        if (e.src_id === selectedNodeId) directNeighbors.add(e.dst_id);
+        if (e.dst_id === selectedNodeId) directNeighbors.add(e.src_id);
+      }
+    }
+
+    function nodeFill(n: GraphNode): string {
+      if (colorBy === "community") {
+        return CLUSTER_COLORS[(n.community_id ?? 0) % CLUSTER_COLORS.length];
+      }
+      if (colorBy === "confidence") {
+        const tier = strengthTier(n.confidence);
+        return tier === "strong" ? "#d4a64a" : tier === "moderate" ? "#3b82f6" : "#64748b";
+      }
+      if (colorBy === "relationship") {
+        const firstLink = adjacency.get(n.node_id)?.[0]?.edge.rel_type || "CO_OCCURS";
+        return REL_COLORS[firstLink] || "#7c8b99";
+      }
+      return CATEGORY_META[classifyNode(n)].color;
+    }
+
+    function nodeRadius(n: GraphNode): number {
+      const deg = n.degree || 0;
+      return Math.min(26, 8 + Math.sqrt(deg) * 3.4);
+    }
+
+    function isNodeHighlighted(n: GraphNode): boolean {
+      if (pathResult && pathResult.nodes.size > 0) return pathResult.nodes.has(n.node_id);
+      if (q) return (n.label + " " + n.node_id).toLowerCase().includes(q);
+      if (selectedNodeId) return directNeighbors.has(n.node_id);
+      return true;
+    }
+
+    const linkSel = linkGroup
+      .selectAll<SVGPathElement, SimLink>("path.ng-link-vis")
+      .data(simLinks)
+      .join("path")
+      .attr("class", "ng-link-vis")
+      .attr("fill", "none")
+      .attr("pointer-events", "none")
+      .attr("stroke", (d) =>
+        pathResult?.edges.has(d.raw.edge_id)
+          ? "#d4a64a"
+          : colorBy === "relationship"
+            ? REL_COLORS[d.raw.rel_type] || edgeStrokeColor(d.raw.confidence)
+            : edgeStrokeColor(d.raw.confidence)
+      )
+      .attr("stroke-width", (d) => {
+        if (selectedEdge?.edge_id === d.raw.edge_id || pathResult?.edges.has(d.raw.edge_id)) return 3.8;
+        const tier = strengthTier(d.raw.confidence);
+        return tier === "strong" ? 2.8 : tier === "moderate" ? 1.6 : 0.9;
+      })
+      .attr("stroke-opacity", (d) => {
+        if (pathResult && pathResult.edges.size > 0) return pathResult.edges.has(d.raw.edge_id) ? 0.95 : 0.12;
+        if (selectedNodeId) {
+          return d.raw.src_id === selectedNodeId || d.raw.dst_id === selectedNodeId ? 0.9 : 0.14;
+        }
+        return strengthTier(d.raw.confidence) === "weak" ? 0.35 : 0.68;
+      });
+
+    const linkHitSel = linkGroup
+      .selectAll<SVGPathElement, SimLink>("path.ng-link-hit")
+      .data(simLinks)
+      .join("path")
+      .attr("class", "ng-link-hit")
+      .attr("fill", "none")
+      .attr("stroke", "transparent")
+      .attr("stroke-width", 14)
+      .attr("pointer-events", "stroke")
+      .style("cursor", "pointer")
+      .on("mouseenter", (event, d) => {
+        setHoverInfo({
+          x: event.clientX + 12,
+          y: event.clientY + 12,
+          title: `${d.raw.relation} (${strengthTier(d.raw.confidence)})`,
+          lines: [
+            `Why: ${d.raw.basis}`,
+            `Confidence: ${(d.raw.confidence * 100).toFixed(0)}%`,
+            "Click line to inspect clip evidence",
+          ],
+        });
+      })
+      .on("mouseleave", () => setHoverInfo(null))
+      .on("click", (event, d) => {
+        event.stopPropagation();
+        setSelectedEdge(d.raw);
+        if (onJumpToVideoTime && d.raw.frame_offset_ms >= 0) {
+          onJumpToVideoTime(d.raw.frame_offset_ms);
+        }
+      });
+
+    const nodeSel = nodeGroup
+      .selectAll<SVGCircleElement, SimNode>("circle")
+      .data(simNodes)
+      .join("circle")
+      .attr("r", (d) => nodeRadius(d))
+      .attr("fill", (d) => nodeFill(d))
+      .attr("stroke", (d) =>
+        selectedNodeId === d.node_id || pathResult?.nodes.has(d.node_id) ? "#d4a64a" : "#0a0908"
+      )
+      .attr("stroke-width", (d) => (selectedNodeId === d.node_id ? 3.2 : 1.6))
+      .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.95 : 0.2))
+      .style("cursor", "pointer")
+      .on("mouseenter", (event, d) => {
+        setHoverInfo({
+          x: event.clientX + 12,
+          y: event.clientY + 12,
+          title: shortNodeLabel(d),
+          lines: [
+            `Type: ${CATEGORY_META[classifyNode(d)].label}`,
+            `Connections: ${d.degree ?? 0} | Cluster #${(d.community_id ?? 0) + 1}`,
+            "Click for details · Double-click to focus network",
+          ],
+        });
+      })
+      .on("mouseleave", () => setHoverInfo(null))
+      .on("click", (event, d) => {
+        event.stopPropagation();
+        if (pathFindingFrom) {
+          computeShortestPath(pathFindingFrom, d.node_id);
+          return;
+        }
+        setPathResult(null);
+        setSelectedEdge(null);
+        setSelectedNodeId(d.node_id);
+      })
+      .on("dblclick", (event, d) => {
+        event.stopPropagation();
+        setSelectedNodeId(d.node_id);
+        setEgoMode(true);
+      });
+
+    const drag = d3
+      .drag<SVGCircleElement, SimNode>()
+      .on("start", (event, d) => {
+        if (!event.active) simulation.alphaTarget(0.25).restart();
+        d.fx = d.x;
+        d.fy = d.y;
+      })
+      .on("drag", (event, d) => {
+        d.fx = event.x;
+        d.fy = event.y;
+      })
+      .on("end", (event, d) => {
+        if (!event.active) simulation.alphaTarget(0);
+        d.fx = null;
+        d.fy = null;
+      });
+    nodeSel.call(drag);
+
+    const labelSel = labelGroup
+      .selectAll<SVGTextElement, SimNode>("text")
+      .data(simNodes)
+      .join("text")
+      .text((d) => shortNodeLabel(d))
+      .attr("font-size", (d) => ((d.degree || 0) >= 4 || d.node_id === selectedNodeId ? 11 : 9.5))
+      .attr("fill", "#ede8df")
+      .attr("text-anchor", "middle")
+      .attr("dy", (d) => nodeRadius(d) + 12)
+      .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.9 : 0.16))
+      .style("pointer-events", "none");
+
+    const simulation = d3
+      .forceSimulation<SimNode>(simNodes)
+      .force(
+        "link",
+        d3
+          .forceLink<SimNode, SimLink>(simLinks)
+          .id((d) => d.node_id)
+          .distance((d) => (strengthTier(d.raw.confidence) === "strong" ? 72 : 112))
+          .strength(0.45)
+      )
+      .force("charge", d3.forceManyBody().strength(-165))
+      .force("center", d3.forceCenter(width / 2, height / 2))
+      .force("collide", d3.forceCollide<SimNode>((d) => nodeRadius(d) + 9));
+
+    simulation.on("tick", () => {
+      const linkPath = (d: SimLink) => {
+        const s = d.source as SimNode;
+        const t = d.target as SimNode;
+        const sx = s.x ?? 0;
+        const sy = s.y ?? 0;
+        const tx = t.x ?? 0;
+        const ty = t.y ?? 0;
+        const dx = tx - sx;
+        const dy = ty - sy;
+        const dr = Math.hypot(dx, dy) * 1.45;
+        return `M${sx},${sy}A${dr},${dr} 0 0,1 ${tx},${ty}`;
+      };
+      linkSel.attr("d", linkPath);
+      linkHitSel.attr("d", linkPath);
+      nodeSel.attr("cx", (d) => d.x ?? 0).attr("cy", (d) => d.y ?? 0);
+      labelSel.attr("x", (d) => d.x ?? 0).attr("y", (d) => d.y ?? 0);
+
+      // Louvain community convex hulls when Community color mode or Annotations are enabled
+      hullGroup.selectAll("*").remove();
+      annotGroup.selectAll("*").remove();
+      if (colorBy === "community" || showAnnotations) {
+        const grouped = new Map<number, [number, number][]>();
+        for (const n of simNodes) {
+          const cid = n.community_id ?? 0;
+          if (!grouped.has(cid)) grouped.set(cid, []);
+          grouped.get(cid)!.push([n.x ?? 0, n.y ?? 0]);
+        }
+        grouped.forEach((pts, cid) => {
+          const col = CLUSTER_COLORS[cid % CLUSTER_COLORS.length];
+          if (pts.length >= 3) {
+            const hull = d3.polygonHull(pts);
+            if (hull) {
+              hullGroup
+                .append("path")
+                .attr("d", `M${hull.map((p) => p.join(",")).join("L")}Z`)
+                .attr("fill", col)
+                .attr("fill-opacity", 0.08)
+                .attr("stroke", col)
+                .attr("stroke-opacity", 0.35)
+                .attr("stroke-width", 1.5)
+                .attr("stroke-linejoin", "round");
+            }
+          }
+          if (showAnnotations && pts.length >= 2) {
+            const cx = pts.reduce((a, b) => a + b[0], 0) / pts.length;
+            const cy = Math.min(...pts.map((p) => p[1])) - 16;
+            annotGroup
+              .append("text")
+              .attr("x", cx)
+              .attr("y", cy)
+              .attr("text-anchor", "middle")
+              .attr("fill", col)
+              .attr("font-size", 10)
+              .attr("font-weight", 600)
+              .text(`Cluster #${cid + 1} (${pts.length})`);
+          }
+        });
+      }
+
+      if (showAnnotations) {
+        for (const n of simNodes) {
+          const note = userNotes[n.node_id];
+          if (note) {
+            annotGroup
+              .append("text")
+              .attr("x", n.x ?? 0)
+              .attr("y", (n.y ?? 0) - nodeRadius(n) - 6)
+              .attr("text-anchor", "middle")
+              .attr("fill", "#d4a64a")
+              .attr("font-size", 10)
+              .text(`Note: ${note}`);
+          }
+        }
+      }
+    });
+
+    svg.on("click", () => {
+      setSelectedEdge(null);
+      if (pathFindingFrom) setPathFindingFrom(null);
+    });
+
+    return () => {
+      simulation.stop();
+    };
+  }, [filteredNodes, filteredEdges, colorBy, searchText, selectedNodeId, selectedEdge, pathResult, pathFindingFrom, showAnnotations, userNotes, adjacency, onJumpToVideoTime]);
+
+  function zoomBy(factor: number) {
+    if (!svgRef.current || !zoomBehaviorRef.current) return;
+    d3.select(svgRef.current).transition().duration(220).call(zoomBehaviorRef.current.scaleBy, factor);
+  }
+
+  function resetZoom() {
+    if (!svgRef.current || !zoomBehaviorRef.current) return;
+    d3.select(svgRef.current).transition().duration(260).call(zoomBehaviorRef.current.transform, d3.zoomIdentity);
+  }
+
+  function exportPng() {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const xml = new XMLSerializer().serializeToString(svgEl);
+    const svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = svgEl.clientWidth || 1200;
+      canvas.height = svgEl.clientHeight || 720;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#0a0908";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        const a = document.createElement("a");
+        a.href = canvas.toDataURL("image/png");
+        a.download = "argus-network-graph.png";
+        a.click();
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  }
+
+  const selectedConnections = useMemo(() => {
+    if (!selectedNode) return [];
+    return (adjacency.get(selectedNode.node_id) || []).map((entry) => ({
+      neighbor: filteredNodes.find((n) => n.node_id === entry.neighborId) || nodes.find((n) => n.node_id === entry.neighborId),
+      edge: entry.edge,
+    }));
+  }, [selectedNode, adjacency, filteredNodes, nodes]);
+
+  return (
+    <div className={`ng-shell ${compact ? "compact" : ""}`} data-testid="network-graph-clone">
+      {/* Top Graph Header */}
+      <div className="ng-header">
+        <div>
+          <h2 className="ng-title">Network Graph</h2>
+          <div className="ng-sub">
+            Click a node or connection line for details. Double-click a node to focus its network. Scroll to zoom.
+          </div>
+        </div>
+
+        <div className="ng-toolbar">
+          <button
+            className={`ng-pill-btn ${!egoMode ? "active" : ""}`}
+            onClick={() => {
+              setEgoMode((v) => !v);
+              setPathResult(null);
+            }}
+          >
+            {egoMode && selectedNode ? `Focus: ${shortNodeLabel(selectedNode)}` : "Show Full Network"}
+          </button>
+
+          <div className="ng-seg" role="group" aria-label="Hop depth">
+            {([1, 2, 3] as const).map((h) => (
+              <button
+                key={h}
+                className={egoMode && hopDepth === h ? "active" : ""}
+                onClick={() => {
+                  setHopDepth(h);
+                  setEgoMode(true);
+                }}
+              >
+                {h}-hop
+              </button>
+            ))}
+          </div>
+
+          <button className="ng-pill-btn" title="Export graph as PNG" onClick={exportPng}>
+            PNG
+          </button>
+
+          <button
+            className={`ng-pill-btn ${showAnnotations ? "active" : ""}`}
+            onClick={() => setShowAnnotations((v) => !v)}
+          >
+            Annotations
+          </button>
+
+          <div className="ng-legend-inline" aria-label="Edge strength legend">
+            <span className="ng-leg-item"><span className="ng-leg-line strong" /> Strong</span>
+            <span className="ng-leg-item"><span className="ng-leg-line moderate" /> Moderate</span>
+            <span className="ng-leg-item"><span className="ng-leg-line weak" /> Weak</span>
+          </div>
+
+          {pathFindingFrom && (
+            <span className="badge unverified">Path Finding: Click target node</span>
+          )}
+        </div>
+      </div>
+
+      {/* Collapsible Filters Bar */}
+      <div className="ng-filter-toggle-row">
+        <button className="ng-filter-toggle-btn" onClick={() => setFiltersOpen((o) => !o)}>
+          <span>{filtersOpen ? "v" : ">"}</span>
+          <span>FILTERS</span>
+        </button>
+        <span>
+          {filteredNodes.length} nodes, {filteredEdges.length} links
+          {communities.length > 0 ? ` · ${communities.length} clusters` : ""}
+        </span>
+      </div>
+
+      {/* Expandable Filter Panel (matches reference layout) */}
+      {filtersOpen && (
+        <div className="ng-filters-drawer">
+          <input
+            ref={searchRef}
+            className="ng-search-box"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            placeholder="Highlight node (person, vehicle, zone, alert)...  [/]"
+          />
+
+          <div className="ng-cat-pills">
+            {(Object.keys(CATEGORY_META) as CategoryKey[]).map((key) => {
+              const meta = CATEGORY_META[key];
+              const on = activeCategories[key];
+              return (
+                <button
+                  key={key}
+                  className={`ng-cat-pill ${on ? "active" : ""}`}
+                  style={{ borderColor: on ? meta.color : undefined }}
+                  onClick={() => setActiveCategories((prev) => ({ ...prev, [key]: !prev[key] }))}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color, display: "inline-block" }} />
+                  {meta.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>Color by:</span>
+            <div className="ng-seg">
+              {(
+                [
+                  ["category", "Category"],
+                  ["community", "Community"],
+                  ["relationship", "Relationship"],
+                  ["confidence", "Confidence"],
+                ] as [ColorByMode, string][]
+              ).map(([mode, lbl]) => (
+                <button key={mode} className={colorBy === mode ? "active" : ""} onClick={() => setColorBy(mode)}>
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            <label style={{ fontSize: 12, color: "var(--muted)" }}>
+              Camera:
+              <select value={cameraFilter} onChange={(e) => setCameraFilter(e.target.value)} style={{ marginLeft: 6 }}>
+                <option value="all">All cameras</option>
+                {feeds.map((f) => (
+                  <option key={f.feed_id} value={f.feed_id}>{f.name || f.feed_id}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>Connection Density</span>
+              <button className="ghost" style={{ padding: "1px 6px", fontSize: 11 }} onClick={() => setShowDensityHelp((v) => !v)}>?</button>
+            </div>
+            {showDensityHelp && (
+              <div className="help-hint">Core shows high-confidence links (&gt;=80%). Standard shows moderate+ (&gt;=55%). Full shows every detected link.</div>
+            )}
+            <div className="ng-density-bar">
+              {(["core", "standard", "full"] as DensityPreset[]).map((p) => (
+                <button key={p} className={density === p ? "active" : ""} onClick={() => setDensity(p)}>
+                  {p.charAt(0).toUpperCase() + p.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <label style={{ display: "block", fontSize: 12, color: "var(--muted)" }}>
+              Min connections: {minConnections}
+              <input
+                type="range"
+                min={0}
+                max={maxDegree}
+                value={minConnections}
+                onChange={(e) => setMinConnections(Number(e.target.value))}
+                style={{ width: "100%", marginTop: 4 }}
+              />
+            </label>
+
+            <label style={{ display: "block", fontSize: 12, color: "var(--muted)" }}>
+              Time window ({timeWindowPct[0]}% – {timeWindowPct[1]}%)
+              <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
+                <input
+                  type="range"
+                  min={0}
+                  max={timeWindowPct[1]}
+                  value={timeWindowPct[0]}
+                  onChange={(e) => setTimeWindowPct([Number(e.target.value), timeWindowPct[1]])}
+                  style={{ width: "50%" }}
+                />
+                <input
+                  type="range"
+                  min={timeWindowPct[0]}
+                  max={100}
+                  value={timeWindowPct[1]}
+                  onChange={(e) => setTimeWindowPct([timeWindowPct[0], Number(e.target.value)])}
+                  style={{ width: "50%" }}
+                />
+              </div>
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* Workspace: Left Node Drawer + Main D3 Canvas */}
+      <div className={`ng-workspace ${selectedNode ? "" : "no-drawer"}`}>
+        {selectedNode && (
+          <aside className="ng-drawer">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div>
+                <span
+                  className="badge"
+                  style={{ borderColor: CATEGORY_META[classifyNode(selectedNode)].color, color: CATEGORY_META[classifyNode(selectedNode)].color }}
+                >
+                  {CATEGORY_META[classifyNode(selectedNode)].label}
+                </span>
+                <h3 style={{ margin: "6px 0 4px 0", fontSize: 17 }}>{shortNodeLabel(selectedNode)}</h3>
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                  Camera: {selectedNode.feed_id || "all"} · Detected by {selectedNode.source_agent}
+                </div>
+              </div>
+              <button className="ghost" aria-label="Close panel" onClick={() => setSelectedNodeId(null)}>×</button>
+            </div>
+
+            <div className="ng-kpi-row">
+              <div>
+                <div className="ng-kpi-val">{selectedNode.clip_count ?? 1}</div>
+                <div className="ng-kpi-lbl">CLIPS</div>
+              </div>
+              <div>
+                <div className="ng-kpi-val">{Math.round(selectedNode.confidence * 100)}%</div>
+                <div className="ng-kpi-lbl">CONFIDENCE</div>
+              </div>
+              <div>
+                <div className="ng-kpi-val">{selectedConnections.length}</div>
+                <div className="ng-kpi-lbl">CONNECTIONS</div>
+              </div>
+            </div>
+
+            <button
+              className={`ng-pill-btn ${egoMode ? "active" : ""}`}
+              style={{ justifyContent: "center" }}
+              onClick={() => setEgoMode((v) => !v)}
+            >
+              {egoMode ? "Show Full Network" : "Focus Ego Network"}
+            </button>
+            <button
+              className={`ng-pill-btn ${pathFindingFrom === selectedNode.node_id ? "active" : ""}`}
+              style={{ justifyContent: "center" }}
+              onClick={() => {
+                setPathResult(null);
+                setPathFindingFrom((cur) => (cur === selectedNode.node_id ? null : selectedNode.node_id));
+              }}
+            >
+              {pathFindingFrom === selectedNode.node_id ? "Path Finding Active (click 2nd node)" : "Find Path"}
+            </button>
+
+            <div style={{ fontSize: 11, color: "var(--muted)" }}>
+              COMMUNITY CLUSTER: <strong>Cluster #{(selectedNode.community_id ?? 0) + 1}</strong>
+            </div>
+
+            {/* Optional Operator Annotation */}
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder="Add annotation note..."
+                style={{ flex: 1, fontSize: 12, padding: "5px 8px" }}
+              />
+              <button
+                className="ghost"
+                style={{ fontSize: 11 }}
+                onClick={() => {
+                  if (!noteDraft.trim()) return;
+                  setUserNotes((prev) => ({ ...prev, [selectedNode.node_id]: noteDraft.trim() }));
+                  setShowAnnotations(true);
+                  setNoteDraft("");
+                }}
+              >
+                Pin
+              </button>
+            </div>
+
+            {pathResult && (
+              <div className="card" style={{ padding: 10, fontSize: 12, borderColor: "var(--gold)" }}>
+                <strong>Shortest Path:</strong>
+                <div style={{ marginTop: 4, color: "var(--muted)" }}>{pathResult.chain.join(" -> ")}</div>
+              </div>
+            )}
+
+            <div style={{ fontSize: 11, letterSpacing: "0.08em", color: "var(--muted)", marginTop: 4 }}>
+              DIRECT CONNECTIONS ({selectedConnections.length})
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              {selectedConnections.map(({ neighbor, edge }) => {
+                const tier = strengthTier(edge.confidence);
+                const dots = tier === "strong" ? "•••" : tier === "moderate" ? "••◦" : "•◦◦";
+                return (
+                  <button
+                    key={edge.edge_id}
+                    className="ng-conn-row"
+                    onClick={() => {
+                      setSelectedEdge(edge);
+                      if (onJumpToVideoTime) onJumpToVideoTime(edge.frame_offset_ms);
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text)" }}>
+                        {neighbor ? shortNodeLabel(neighbor) : edge.dst_id}
+                      </div>
+                      <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                        <span className="badge" style={{ padding: "1px 6px", fontSize: 10, marginRight: 5 }}>
+                          {edge.relation}
+                        </span>
+                        {(edge.frame_offset_ms / 1000).toFixed(1)}s
+                      </div>
+                    </div>
+                    <span style={{ color: tier === "strong" ? "var(--gold)" : "var(--muted)", letterSpacing: 2 }}>{dots}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        <div className="ng-canvas-wrap">
+          {filteredNodes.length === 0 ? (
+            <div className="empty-state" style={{ margin: 32 }}>
+              <strong>No graph relationships yet</strong>
+              <p className="help-hint">Analyze a video first or widen your Confidence Density / Min Connections filters.</p>
+            </div>
+          ) : (
+            <svg ref={svgRef} className="ng-canvas-svg" />
+          )}
+
+          {/* Edge Evidence Popover with Playable H.264 Clip */}
+          {selectedEdge && (
+            <div className="ng-edge-popover" data-testid="edge-detail-panel">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <strong style={{ color: "var(--gold)", fontSize: 13 }}>Connection Evidence</strong>
+                <button className="ghost" style={{ padding: "2px 7px" }} onClick={() => setSelectedEdge(null)}>×</button>
+              </div>
+              <div style={{ fontSize: 12, marginBottom: 4 }}>
+                <strong>{selectedEdge.rel_type}</strong> ({strengthTier(selectedEdge.confidence)} · {(selectedEdge.confidence * 100).toFixed(0)}%)
+              </div>
+              <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
+                Why: <code>{selectedEdge.basis}</code>
+              </div>
+              <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
+                Time offset: <strong>{(selectedEdge.frame_offset_ms / 1000).toFixed(1)}s</strong>
+              </div>
+              {selectedEdge.clip_uri && (
+                <video
+                  data-testid="evidence-video"
+                  controls
+                  autoPlay
+                  src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}&token=${encodeURIComponent(authToken)}`}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Bottom-right Zoom Controls */}
+          <div className="ng-zoom-stack">
+            <button className="ng-zoom-btn" aria-label="Zoom In" title="Zoom In" onClick={() => zoomBy(1.3)}>+</button>
+            <button className="ng-zoom-btn" aria-label="Zoom Out" title="Zoom Out" onClick={() => zoomBy(0.75)}>−</button>
+            <button className="ng-zoom-btn" aria-label="Fit to Screen" title="Fit to Screen" onClick={resetZoom}>[ ]</button>
+          </div>
+        </div>
+      </div>
+
+      {hoverInfo && (
+        <div className="ng-tooltip" style={{ left: hoverInfo.x, top: hoverInfo.y }}>
+          <div style={{ fontWeight: 700, marginBottom: 4, color: "var(--gold)" }}>{hoverInfo.title}</div>
+          {hoverInfo.lines.map((l, idx) => (
+            <div key={idx} style={{ color: "var(--muted)" }}>{l}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

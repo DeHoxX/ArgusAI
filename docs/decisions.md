@@ -676,3 +676,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Ground-truth precision/recall on real CCTV remains unmeasured until labeled real annotations are added locally.
 - **Revisit trigger**: Adding Kalman/SORT velocity prediction or higher sample FPS (>= 5 FPS) for crowded outdoor pedestrian tracking.
 - **Source**: Item 3 real-footage verification
+
+
+## D-045 — D3 Network Graph Clone, 3-Step Beginner UI Redesign & Real-Clip Browser Verification (Items 1 & 2)
+- **Date**: 2026-12-07
+- **Phase**: Post-Release Redesign (Items 1 & 2)
+- **Status**: accepted
+- **Context**: Needed exact layout, palette, and interaction parity with `https://epsteinexposed.com/network` using D3 (`G-01`–`G-21`) and a beginner-friendly 3-step landing workflow (`1. Upload or Choose Video` -> `2. Analysis Progress` -> `3. Results (Video + Alerts + Graph)`), hiding technical labels (`D-numbers`, tiers, maturity) under `Advanced ▾`.
+- **Decision**:
+  - Replaced Cytoscape in `platform/ui/` with `d3` and `@types/d3` and built `platform/ui/src/components/NetworkGraphClone.tsx` + obsidian dark CSS (`platform/ui/src/styles.css`, `#0a0908` canvas, `#d4a64a` gold accents, optional Light Mode toggle).
+  - Implemented SVG D3 force layout (`forceLink`, `forceManyBody`, `forceCenter`, `forceCollide`), transparent 14px SVG stroke hit paths (`ng-link-hit`) over curved links (`ng-link-vis`) so thin curved arcs are reliably clickable, Louvain community hulls/colors, collapsible `FILTERS` drawer (search, category pills, `Color by`, camera dropdown, `Core | Standard | Full` density preset, min connections slider, dual time-window slider, ego-network depth slider), left inspector drawer with `Find Path` BFS and pin notes, `PNG` export, bottom-right `+`/`-`/`Fit`, hover tooltips, and clickable edge evidence drawer with playable H.264 `<video>` playback.
+  - Rewrote `platform/ui/src/App.tsx` around the 3-step workflow, synced annotated MP4 video playback + clickable alert rows (`unverified (mock VLM)` when VLM is mock), side-by-side D3 graph, and plain-language `Ask Questions`, moving `Agents`, `Catalog`, `Scheduler`, and `Routing Tree` into `Advanced ▾`.
+  - Verified end-to-end in headless Chromium (`1440×900`) on real Apache-2.0 OpenCV `vtest.avi` (`yolox-s-coco` ONNX, zero heuristic fallback, `MockVLMProvider`) and `test_browser_playback.py` (`1 passed`), saving visual comparison screenshots `docs/argus-results-view.png`, `docs/argus-network-clone.png`, and `docs/argus-network-filters.png`.
+- **Alternatives considered**: Keeping Cytoscape and adapting its stylesheet; rejected because prompt explicitly mandated D3 and literal control/layout replication.
+- **Reasoning**: Gives both operators and technical maintainers faithful graph exploration plus immediate plain-English video verification (`Video + Boxes + Synced Alerts + Graph`).
+- **Code/files affected**: `platform/ui/package.json`, `platform/ui/package-lock.json`, `platform/ui/src/{styles.css,App.tsx}`, `platform/ui/src/components/NetworkGraphClone.tsx`, `docs/graph-clone-spec.md`, `docs/argus-*.png`, `tests/e2e/test_browser_playback.py`, `docs/decisions.md`.
+- **Consequences and risks**: Live `epsteinexposed.com` `<canvas>` edge popover & hover tooltip styling could not be DOM-captured during inspection (`D-042`); Argus's implementations align with the obsidian dark theme and prompt specification.
+- **Revisit trigger**: Adding WebGL/Canvas rendering if graph sizes exceed ~2,500 visible nodes cleanly in browser SVG.
+- **Source**: Items 1 & 2 implementation and Playwright browser verification

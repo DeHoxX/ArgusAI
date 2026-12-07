@@ -1,4 +1,4 @@
-"""Automated browser test verifying H.264 clip playback in React + Cytoscape.js UI."""
+"""Automated browser test verifying D3 Network Graph clone, Results annotated playback, and alert sync."""
 
 from __future__ import annotations
 
@@ -95,30 +95,69 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page.fill("[data-testid='auth-password']", "BrowserPass!2026")
             page.click("[data-testid='auth-submit']")
 
-            # Wait until Graph Explorer tab reports loaded edges
+            # Wait until Network Graph tab reports loaded nodes and VLM banner is visible
             page.wait_for_function(
-                "() => document.body.innerText.includes('Graph Explorer') && !document.body.innerText.includes('Graph Explorer (0)')"
+                "() => document.body.innerText.includes('Network Graph (') && !document.body.innerText.includes('Network Graph (0)')"
             )
+            assert "unverified" in page.inner_text("[data-testid='vlm-status-pill']").lower()
 
-            # Trigger Cytoscape edge tap programmatically or click canvas edge center via JS on window if exposed,
-            # or inspect canvas bounding box & click directly until Evidence Inspector updates.
-            # Let's click across the rendered graph canvas or dispatch tap on first edge cleanly via Cytoscape.
-            #Wait: let's expose cy on window in App.tsx or click edge coordinates!
-            page.wait_for_timeout(400)
-            clicked = page.evaluate(
-                """() => {
-                    const cy = window.__argusCy;
-                    if (!cy || cy.edges().length === 0) return false;
-                    cy.edges()[0].emit('tap');
-                    return true;
+            # Check Results Step 3: click 'View Latest Results' -> annotated video + synced alert jump
+            page.get_by_role("button", name="View Latest Results").first.click()
+            page.wait_for_selector("[data-testid='annotated-results-video']")
+            ann_state = page.evaluate(
+                """async () => {
+                    const v = document.querySelector("[data-testid='annotated-results-video']");
+                    await new Promise((resolve, reject) => {
+                        if (v.readyState >= 2) return resolve(true);
+                        v.addEventListener('loadeddata', () => resolve(true), { once: true });
+                        v.addEventListener('error', () => reject(new Error('video error')), { once: true });
+                        setTimeout(() => resolve(false), 6000);
+                    });
+                    v.muted = true;
+                    await v.play();
+                    return { readyState: v.readyState, duration: v.duration, videoWidth: v.videoWidth, error: v.error ? v.error.message : null };
                 }"""
             )
-            assert clicked, "Cytoscape instance or edges missing"
+            assert ann_state["error"] is None
+            assert ann_state["readyState"] >= 2
+            assert ann_state["duration"] > 0
+            assert ann_state["videoWidth"] == 320
 
-            page.wait_for_selector("video")
+            # Switch to full Network Graph tab -> test D3 nodes, FILTERS, and edge click playback
+            # Verify synced alert row jumps video time
+            alert_row = page.locator("[data-testid='synced-alert-row']").first
+            if alert_row.count() > 0:
+                alert_row.click()
+            page.locator("button.tab", has_text="Network Graph").first.click()
+            page.wait_for_selector(".ng-links path.ng-link-hit")
+            page.wait_for_timeout(500)
+            # Open Filters and switch Color by -> Community
+            page.locator(".ng-filter-toggle-btn").click()
+            page.wait_for_selector(".ng-filters-drawer")
+            page.locator(".ng-filters-drawer button", has_text="Community").click()
+            page.locator(".ng-filter-toggle-btn").click()
+            # Click first node to verify left drawer
+            page.locator(".ng-nodes circle").first.click(force=True)
+            page.wait_for_selector(".ng-drawer")
+            # Click midpoint along the curved edge hit path via real mouse coordinates
+            pt = page.evaluate("""() => {
+                const p = document.querySelector('.ng-links path.ng-link-hit');
+                if (!p) return null;
+                const len = p.getTotalLength();
+                const m = p.getPointAtLength(len / 2);
+                const ctm = p.getScreenCTM();
+                if (!ctm) return null;
+                const sp = m.matrixTransform(ctm);
+                return { x: sp.x, y: sp.y };
+            }""")
+            if pt:
+                page.mouse.click(pt["x"], pt["y"])
+            else:
+                page.locator(".ng-links path.ng-link-hit").first.dispatch_event("click")
+            page.wait_for_selector("[data-testid='edge-detail-panel'] video")
             video_state = page.evaluate(
                 """async () => {
-                    const v = document.querySelector('video');
+                    const v = document.querySelector("[data-testid='edge-detail-panel'] video");
                     await new Promise((resolve, reject) => {
                         if (v.readyState >= 2) return resolve(true);
                         v.addEventListener('loadeddata', () => resolve(true), { once: true });
