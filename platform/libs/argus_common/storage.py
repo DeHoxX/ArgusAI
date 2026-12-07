@@ -565,6 +565,7 @@ class StateStore:
                     clip_uri TEXT NOT NULL,
                     frame_offset_ms INTEGER NOT NULL,
                     status TEXT NOT NULL,
+                    verification_status TEXT NOT NULL DEFAULT 'verified',
                     summary TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_alerts_feed_ts ON alerts (feed_id, last_seen_at DESC);
@@ -599,6 +600,11 @@ class StateStore:
                 );
                 """
             )
+            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(alerts)").fetchall()}
+            if "verification_status" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE alerts ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'verified'"
+                )
 
     def analytical_event_summary(self, site_id: str | None = None) -> list[dict[str, Any]]:
         """Run fast analytical aggregation over SQLite events via DuckDB in-process engine."""
@@ -882,11 +888,12 @@ class StateStore:
         with self._lock, self._conn:
             self._conn.execute(
                 """
-                INSERT INTO alerts (alert_id, site_id, feed_id, agent_id, event_type, severity, claim_kind, dedup_key, first_seen_at, last_seen_at, event_count, peak_confidence, clip_uri, frame_offset_ms, status, summary)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO alerts (alert_id, site_id, feed_id, agent_id, event_type, severity, claim_kind, dedup_key, first_seen_at, last_seen_at, event_count, peak_confidence, clip_uri, frame_offset_ms, status, verification_status, summary)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(alert_id) DO UPDATE SET
                     last_seen_at=excluded.last_seen_at, event_count=excluded.event_count,
-                    peak_confidence=excluded.peak_confidence, status=excluded.status, summary=excluded.summary
+                    peak_confidence=excluded.peak_confidence, severity=excluded.severity,
+                    status=excluded.status, verification_status=excluded.verification_status, summary=excluded.summary
                 """,
                 (
                     alert.alert_id,
@@ -904,6 +911,7 @@ class StateStore:
                     alert.clip_uri,
                     alert.frame_offset_ms,
                     alert.status,
+                    alert.verification_status,
                     alert.summary,
                 ),
             )
@@ -937,6 +945,9 @@ class StateStore:
                     clip_uri=r["clip_uri"],
                     frame_offset_ms=r["frame_offset_ms"],
                     status=r["status"],
+                    verification_status=(
+                        r["verification_status"] if "verification_status" in set(r.keys()) else "verified"
+                    ),
                     summary=r["summary"],
                 )
                 for r in rows

@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
+import networkx as nx
 from argus_common.schemas import AuditLogRecord
 from argus_common.storage import GraphStore, StateStore
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -71,6 +72,50 @@ def create_query_router(
                         details={"identity_edge_count": len(id_edges)},
                     )
                 )
+
+        # Compute Louvain community clusters & degree stats for D3 graph UI
+        ug = nx.Graph()
+        deg_map: dict[str, int] = {}
+        clips_by_node: dict[str, set[str]] = {}
+        for n in sub.get("nodes", []):
+            nid = n["node_id"]
+            ug.add_node(nid)
+            deg_map[nid] = 0
+            clips_by_node[nid] = set()
+        for e in sub.get("edges", []):
+            s, d = e["src_id"], e["dst_id"]
+            if s in deg_map and d in deg_map:
+                w = float(e.get("confidence", 0.5))
+                if ug.has_edge(s, d):
+                    ug[s][d]["weight"] = max(ug[s][d]["weight"], w)
+                else:
+                    ug.add_edge(s, d, weight=w)
+                deg_map[s] = deg_map.get(s, 0) + 1
+                deg_map[d] = deg_map.get(d, 0) + 1
+                if e.get("clip_uri"):
+                    clips_by_node[s].add(e["clip_uri"])
+                    clips_by_node[d].add(e["clip_uri"])
+
+        node_comm: dict[str, int] = {}
+        communities_meta: list[dict[str, Any]] = []
+        if ug.number_of_nodes() > 0:
+            try:
+                comms = nx.community.louvain_communities(ug, weight="weight", seed=42)
+                sorted_comms = sorted(comms, key=lambda c: (-len(c), min(c)))
+            except (nx.NetworkXError, ValueError, ZeroDivisionError):
+                sorted_comms = [{nid} for nid in ug.nodes()]
+            for cid, members in enumerate(sorted_comms):
+                communities_meta.append({"community_id": cid, "size": len(members)})
+                for nid in members:
+                    node_comm[nid] = cid
+
+        for n in sub.get("nodes", []):
+            nid = n["node_id"]
+            n["community_id"] = node_comm.get(nid, 0)
+            n["degree"] = deg_map.get(nid, 0)
+            n["clip_count"] = len(clips_by_node.get(nid, set()))
+
+        sub["communities"] = communities_meta
         return sub
 
     @router.get("/events")

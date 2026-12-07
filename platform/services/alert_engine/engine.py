@@ -52,6 +52,15 @@ class AlertEngine:
         if ev.claim_kind == "prediction" and SEVERITY_ORDER[sev] > SEVERITY_ORDER["medium"]:
             sev = "medium"
 
+        is_mock = (
+            ev.metadata.get("vlm_mode") == "mock"
+            or "mock" in str(ev.metadata.get("verification_status", "")).lower()
+            or "mock" in ev.provenance.model_id.lower()
+        )
+        ver_status = "unverified (mock VLM)" if is_mock else str(ev.metadata.get("verification_status") or "verified")
+        if is_mock and sev == "critical":
+            sev = "high"
+
         dkey = self._dedup_key(ev)
         existing = self._active_by_dedup.get(dkey)
         now_ts: datetime = ev.timestamp_end
@@ -62,13 +71,17 @@ class AlertEngine:
             existing.peak_confidence = max(existing.peak_confidence, ev.confidence)
             if SEVERITY_ORDER[sev] > SEVERITY_ORDER[existing.severity]:
                 existing.severity = sev
+            if is_mock:
+                existing.verification_status = "unverified (mock VLM)"
             self.store.upsert_alert(existing)
             return existing
 
         prefix = "[PREDICTION] " if ev.claim_kind == "prediction" else ""
-        summary = f"{prefix}{ev.event_type} on {ev.feed_id} by {ev.agent_id} (conf={ev.confidence:.2f})"
+        unv_tag = "[unverified (mock VLM)] " if is_mock else ""
+        summary = f"{prefix}{unv_tag}{ev.event_type} on {ev.feed_id} by {ev.agent_id} (conf={ev.confidence:.2f})"
         if ev.metadata.get("observed_summary"):
-            summary = f"{prefix}{ev.metadata['observed_summary']}"
+            obs = str(ev.metadata["observed_summary"])
+            summary = f"{prefix}{obs}" if "unverified (mock vlm)" in obs.lower() or not is_mock else f"{prefix}{unv_tag}{obs}"
 
         alert = AlertRecord(
             site_id=ev.site_id,
@@ -84,6 +97,7 @@ class AlertEngine:
             peak_confidence=ev.confidence,
             clip_uri=ev.evidence.clip_uri,
             frame_offset_ms=ev.evidence.frame_offset_ms,
+            verification_status=ver_status,
             summary=summary,
         )
         self._active_by_dedup[dkey] = alert

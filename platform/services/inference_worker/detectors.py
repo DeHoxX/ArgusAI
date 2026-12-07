@@ -127,10 +127,10 @@ class OnnxYoloxDetector:
 
     COCO_MAP: ClassVar[dict[int, str]] = {
         0: "person",
-        2: "forklift",  # maps vehicle classes in warehouse/yard contexts
-        3: "forklift",
-        5: "forklift",
-        7: "forklift",
+        2: "car",
+        3: "motorcycle",
+        5: "bus",
+        7: "truck",
         24: "object",
         26: "object",
         28: "object",
@@ -284,9 +284,14 @@ class CpuEntityDetector:
 
 
 class HybridCpuDetector:
-    """Uses real OnnxYoloxDetector when cached weights exist, fused with fire/PPE/fallback cues."""
+    """Uses OnnxYoloxDetector exclusively when loaded; optional heuristic fallback only when explicitly enabled."""
 
-    def __init__(self, models_cache_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        models_cache_dir: Path | None = None,
+        allow_heuristic_fallback: bool = False,
+    ) -> None:
+        self.allow_heuristic_fallback = allow_heuristic_fallback
         self.fallback = CpuEntityDetector()
         self.onnx_yolox: OnnxYoloxDetector | None = None
         if models_cache_dir is not None:
@@ -296,21 +301,16 @@ class HybridCpuDetector:
 
     @property
     def active_model_id(self) -> str:
-        return "yolox-s-coco" if self.onnx_yolox is not None else "cpu-hog-motion"
+        if self.onnx_yolox is not None:
+            return "yolox-s-coco"
+        return "cpu-hog-motion" if self.allow_heuristic_fallback else "none"
 
     def detect(self, image_bgr: np.ndarray) -> list[RawDetection]:
-        fb_dets = self.fallback.detect(image_bgr)
-        if self.onnx_yolox is None:
-            return fb_dets
-        onnx_dets = self.onnx_yolox.detect(image_bgr)
-        # Merge ONNX COCO detections with non-overlapping fallback/fire detections
-        merged = list(onnx_dets)
-        for fd in fb_dets:
-            if fd.label == "fire" or not any(
-                od.label == fd.label and _iou(od.bbox_norm, fd.bbox_norm) > 0.3 for od in onnx_dets
-            ):
-                merged.append(fd)
-        return merged
+        if self.onnx_yolox is not None:
+            return self.onnx_yolox.detect(image_bgr)
+        if self.allow_heuristic_fallback:
+            return self.fallback.detect(image_bgr)
+        return []
 
 
 def compute_appearance_embedding(image_bgr: np.ndarray, bbox_norm: list[float]) -> list[float]:

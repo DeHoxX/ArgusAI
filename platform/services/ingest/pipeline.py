@@ -171,6 +171,60 @@ def _encode_frames_to_h264(
     return object_store.put_bytes(clip_key, mp4_path.read_bytes(), "video/mp4")
 
 
+_LABEL_COLORS_BGR: dict[str, tuple[int, int, int]] = {
+    "person": (246, 130, 59),     # blue
+    "forklift": (8, 179, 234),    # amber
+    "car": (8, 179, 234),
+    "truck": (8, 179, 234),
+    "bus": (8, 179, 234),
+    "motorcycle": (8, 179, 234),
+    "vehicle": (8, 179, 234),
+    "object": (94, 197, 34),      # green
+    "fire": (68, 68, 239),        # red
+}
+
+
+def draw_frame_annotations(
+    image_bgr: np.ndarray,
+    entities: list[dict[str, object]],
+    zones: list[list[list[float]]] | None = None,
+    caption: str = "",
+) -> np.ndarray:
+    """Draw normalized detection boxes, track IDs, labels, confidence, and zones onto a BGR frame."""
+    canvas = image_bgr.copy()
+    h, w = canvas.shape[:2]
+
+    if zones:
+        for poly in zones:
+            pts = np.array([[int(px * w), int(py * h)] for px, py in poly], dtype=np.int32)
+            if len(pts) >= 3:
+                cv2.polylines(canvas, [pts], isClosed=True, color=(239, 70, 217), thickness=2)
+
+    for ent in entities:
+        bbox = ent.get("bbox_norm")
+        if not isinstance(bbox, list) or len(bbox) != 4:
+            continue
+        x1 = max(0, min(w - 1, int(float(bbox[0]) * w)))
+        y1 = max(0, min(h - 1, int(float(bbox[1]) * h)))
+        x2 = max(x1 + 1, min(w, int(float(bbox[2]) * w)))
+        y2 = max(y1 + 1, min(h, int(float(bbox[3]) * h)))
+        label = str(ent.get("label", "entity"))
+        tid = str(ent.get("track_id", ""))
+        conf = float(ent.get("confidence", 0.0))
+        color = _LABEL_COLORS_BGR.get(label, (200, 200, 200))
+        cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
+        tag = f"{label} #{tid} {conf:.2f}".strip()
+        (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+        ty = max(th + 6, y1)
+        cv2.rectangle(canvas, (x1, ty - th - 6), (min(w, x1 + tw + 8), ty), color, -1)
+        cv2.putText(canvas, tag, (x1 + 4, ty - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (15, 15, 15), 1, cv2.LINE_AA)
+
+    if caption:
+        cv2.rectangle(canvas, (0, 0), (min(w, len(caption) * 8 + 18), 24), (16, 14, 12), -1)
+        cv2.putText(canvas, caption, (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (223, 232, 237), 1, cv2.LINE_AA)
+    return canvas
+
+
 class AsyncClipEncoderPool:
     """Bounded async/multiprocess ffmpeg clip encoder keeping detection/alerts non-blocking."""
 
@@ -247,6 +301,51 @@ class AsyncClipEncoderPool:
         with self._lock:
             self._in_flight[clip_uri] = fut
         return clip_uri, keyframe_uris, offset_ms, fut
+
+    def submit_frames(
+        self,
+        frames: list[tuple[int, datetime, np.ndarray]],
+        fps: float,
+        object_store: ObjectStore,
+        clip_key: str,
+        clip_id: str,
+        tmp_dir: Path,
+    ) -> tuple[str, Future[str | None] | None]:
+        """Encode an explicit list of frames (e.g. annotated full video) to H.264 MP4 asynchronously."""
+        clip_uri = object_store.build_uri(clip_key)
+        if not frames:
+            return clip_uri, None
+        snap = [(idx, ts, img.copy()) for idx, ts, img in frames]
+        if not self._slots.acquire(blocking=False):
+            self.dropped_count += 1
+            CLIP_ENCODE_DROPPED.inc()
+            return clip_uri, None
+        self.submitted_count += 1
+
+        def _task() -> str | None:
+            t0 = time.perf_counter()
+            try:
+                uri = _encode_frames_to_h264(snap, fps, object_store, clip_key, clip_id, tmp_dir)
+                self.completed_count += 1
+                CLIP_ENCODE_LATENCY.observe(time.perf_counter() - t0)
+                return uri
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                self.failed_count += 1
+                CLIP_ENCODE_FAILED.inc()
+                logger.warning(
+                    "Background annotated clip encode failed",
+                    extra={"extra_fields": {"clip_id": clip_id, "error": str(exc)}},
+                )
+                return None
+            finally:
+                self._slots.release()
+                with self._lock:
+                    self._in_flight.pop(clip_uri, None)
+
+        fut = self._executor.submit(_task)
+        with self._lock:
+            self._in_flight[clip_uri] = fut
+        return clip_uri, fut
 
     def wait_for_uri(self, clip_uri: str, timeout: float = 5.0) -> None:
         """Wait briefly for an in-flight clip encode if an API caller requests playback immediately."""

@@ -34,7 +34,12 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
     mp4 = tmp_path / "browser_demo.mp4"
     generate_synthetic_warehouse_mp4(mp4, num_frames=36)
 
-    settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock")
+    settings = ArgusSettings(
+        ARGUS_DEVICE="cpu",
+        ARGUS_VLM_PROVIDER="mock",
+        ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
+        ARGUS_DISABLE_ONNX_FOR_TESTS=True,
+    )
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "browser_data", settings=settings)
     site = SiteConfig(site_id="site-browser", name="Browser Demo Site")
     rt.store.upsert_site(site)

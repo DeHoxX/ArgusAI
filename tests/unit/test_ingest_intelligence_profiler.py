@@ -149,7 +149,15 @@ def test_ingest_and_inference_worker_emits_events(tmp_path: Path) -> None:
     plan = ComputeScheduler("cpu").build_execution_plan(
         feed, AgentResolver().resolve_for_feed(site, feed, store.list_agents())
     )
-    worker = InferencePipelineWorker(bus, obj, MockVLMProvider(), CATALOG_DIR / "prompts", tmp_path / "tmp")
+    worker = InferencePipelineWorker(
+        bus,
+        obj,
+        MockVLMProvider(),
+        CATALOG_DIR / "prompts",
+        tmp_path / "tmp",
+        allow_heuristic_fallback=True,
+        disable_onnx=True,
+    )
     events = worker.process_sampled_frames(site, feed, samples, ring, plan)
 
     event_types = {e.event_type for e in events}
@@ -157,7 +165,10 @@ def test_ingest_and_inference_worker_emits_events(tmp_path: Path) -> None:
     assert "vehicle_detected" in event_types
     assert "near_miss" in event_types
     assert "fire_detected" in event_types
-    assert "incident_verified" in event_types
+    assert "incident_unverified" in event_types
+    assert "incident_verified" not in event_types
+    assert all(e.severity != "critical" for e in events)
+    assert all(e.provenance.model_id in {"cpu-hog-motion", "rule-zone-polygon", "rule-ttc-proximity", "mock-vlm-phase1", "paddleocr"} for e in events)
     assert bus.stream_length("argus.events.raw") >= 4
     assert bus.stream_length("argus.events.enriched") >= 1
 

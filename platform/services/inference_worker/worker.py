@@ -29,7 +29,12 @@ from services.inference_worker.detectors import (
 )
 from services.inference_worker.prompt_builder import render_prompt_template
 from services.inference_worker.vlm_client import VLMProvider
-from services.ingest.pipeline import AsyncClipEncoderPool, ClipRingBuffer, SampledFrame
+from services.ingest.pipeline import (
+    AsyncClipEncoderPool,
+    ClipRingBuffer,
+    SampledFrame,
+    draw_frame_annotations,
+)
 from services.orchestrator.scheduler import ScheduledAgentPlan
 
 logger = get_logger("argus.inference_worker")
@@ -58,6 +63,9 @@ def _center_dist(b1: list[float], b2: list[float]) -> float:
     return math.hypot(c1x - c2x, c1y - c2y)
 
 
+VEHICLE_LABELS = {"forklift", "vehicle", "car", "truck", "bus", "motorcycle"}
+
+
 class InferencePipelineWorker:
     """Runs Tier 1 detection+tracking, trigger gate, Tier 2 verification, and EventBus emission."""
 
@@ -70,17 +78,27 @@ class InferencePipelineWorker:
         tmp_dir: Path,
         models_cache_dir: Path | None = None,
         clip_encoder: AsyncClipEncoderPool | None = None,
+        allow_heuristic_fallback: bool = False,
+        disable_onnx: bool = False,
     ) -> None:
         self.bus = bus
         self.object_store = object_store
         self.vlm = vlm
         self.prompts_dir = prompts_dir
         self.tmp_dir = tmp_dir
-        cache_dir = models_cache_dir or (prompts_dir.parents[1] / "models_cache")
-        self.detector = HybridCpuDetector(models_cache_dir=cache_dir)
+        cache_dir = None if disable_onnx else (models_cache_dir or (prompts_dir.parents[1] / "models_cache"))
+        self.detector = HybridCpuDetector(
+            models_cache_dir=cache_dir,
+            allow_heuristic_fallback=allow_heuristic_fallback,
+        )
         self.tracker = IoUTracker()
         self.clip_encoder = clip_encoder or AsyncClipEncoderPool()
         self._last_trigger_ts: dict[tuple[str, str], datetime] = {}
+        self.last_annotated_uri_by_feed: dict[str, str] = {}
+
+    def _is_mock_vlm(self) -> bool:
+        st = self.vlm.status() if hasattr(self.vlm, "status") else {}
+        return st.get("mode", "mock") == "mock" or str(getattr(self.vlm, "model_id", "")).startswith("mock")
 
     def _cooldown_ready(self, feed_id: str, agent_id: str, now: datetime, cooldown_sec: float) -> bool:
         last = self._last_trigger_ts.get((feed_id, agent_id))
@@ -106,16 +124,21 @@ class InferencePipelineWorker:
 
         # Enqueue H.264 clip transcode asynchronously so inference & alerting never block on ffmpeg
         clip_id = f"clip-{feed.feed_id}-{sampled_frames[0].frame_index}"
-        clip_uri, kf_uris, offset_ms, _encode_fut = self.clip_encoder.submit_flush(
+        base_clip_uri, kf_uris, _ring_offset_ms, _encode_fut = self.clip_encoder.submit_flush(
             ring_buffer, self.object_store, site.site_id, feed.feed_id, clip_id, self.tmp_dir
         )
+        annotated_key = f"clips/{site.site_id}/{feed.feed_id}/{clip_id}_annotated.mp4"
+        annotated_clip_uri = self.object_store.build_uri(annotated_key)
+        annotated_frames: list[tuple[int, datetime, Any]] = []
+        zone_polys = [z.polygon_norm for z in feed.zones]
+        det_model_id = self.detector.active_model_id
 
         for sf in sampled_frames:
             t0 = time.perf_counter()
             FRAMES_PROCESSED.labels(feed_id=feed.feed_id, tier="1").inc()
             raw_dets = self.detector.detect(sf.image_bgr)
             tracked = self.tracker.update(sf.feed_id, raw_dets)
-            INFERENCE_LATENCY.labels(model_id=self.detector.active_model_id).observe(
+            INFERENCE_LATENCY.labels(model_id=det_model_id).observe(
                 time.perf_counter() - t0
             )
 
@@ -138,17 +161,26 @@ class InferencePipelineWorker:
                 for e in tracked
             ]
 
+            offset_ms = max(0, int(sf.frame_index * 1000.0 / max(sf.fps, 1.0)))
+            ann_img = draw_frame_annotations(
+                sf.image_bgr,
+                [e.model_dump() for e in entities],
+                zones=zone_polys,
+                caption=f"{feed.feed_id} | f={sf.frame_index} | {offset_ms/1000:.1f}s | {det_model_id}",
+            )
+            annotated_frames.append((sf.frame_index, sf.timestamp, ann_img))
+
             ev_ref = EvidenceRef(
                 clip_id=clip_id,
-                clip_uri=clip_uri,
+                clip_uri=base_clip_uri,
                 keyframe_uris=kf_uris,
                 frame_indices=[sf.frame_index],
                 frame_offset_ms=offset_ms,
             )
 
-            # 1. Core tracking events
+            # 1. Core tracking events (always stamp actual active_model_id into provenance)
             persons = [e for e in tracked if e.label == "person"]
-            vehicles = [e for e in tracked if e.label == "forklift"]
+            vehicles = [e for e in tracked if e.label in VEHICLE_LABELS]
             fires = [e for e in tracked if e.label == "fire"]
             objs = [e for e in tracked if e.label == "object"]
 
@@ -158,7 +190,8 @@ class InferencePipelineWorker:
                         site, feed, "person-tracker-core", "person_detected", "info",
                         sf.timestamp, max(p.confidence for p in persons),
                         [e for e in entities if e.label == "person"], [], ev_ref,
-                        plan_by_id["person-tracker-core"].model_id, "tracker.iou",
+                        det_model_id, "tracker.iou",
+                        metadata={"annotated_clip_uri": annotated_clip_uri},
                     )
                 )
 
@@ -167,8 +200,9 @@ class InferencePipelineWorker:
                     self._emit(
                         site, feed, "vehicle-tracker-core", "vehicle_detected", "info",
                         sf.timestamp, max(v.confidence for v in vehicles),
-                        [e for e in entities if e.label == "forklift"], [], ev_ref,
-                        plan_by_id["vehicle-tracker-core"].model_id, "tracker.iou",
+                        [e for e in entities if e.label in VEHICLE_LABELS], [], ev_ref,
+                        det_model_id, "tracker.iou",
+                        metadata={"annotated_clip_uri": annotated_clip_uri},
                     )
                 )
 
@@ -182,7 +216,8 @@ class InferencePipelineWorker:
                     site, feed, "fire-smoke-detector", "fire_detected", "critical",
                     sf.timestamp, max(f.confidence for f in fires),
                     [e for e in entities if e.label == "fire"], [], ev_ref,
-                    plan_by_id["fire-smoke-detector"].model_id, "detector.fire_hsv",
+                    det_model_id, "detector.fire_hsv",
+                    metadata={"annotated_clip_uri": annotated_clip_uri},
                 )
                 emitted.append(ev)
                 self._maybe_run_tier2(site, feed, ev, sf, plan_by_id, emitted, ev_ref)
@@ -197,11 +232,12 @@ class InferencePipelineWorker:
                         sf.timestamp, max(p.confidence for p in intruding),
                         intr_entities, breached_zones, ev_ref,
                         "rule-zone-polygon", "spatial.zone_containment",
+                        metadata={"annotated_clip_uri": annotated_clip_uri},
                     )
                     emitted.append(ev)
                     self._maybe_run_tier2(site, feed, ev, sf, plan_by_id, emitted, ev_ref)
 
-            # 4. Forklift-person near-miss
+            # 4. Forklift/Vehicle-person near-miss
             if persons and vehicles and "forklift-person-near-miss" in plan_by_id:
                 pair = self._check_near_miss(persons, vehicles)
                 if pair is not None and self._cooldown_ready(feed.feed_id, "forklift-person-near-miss", sf.timestamp, 5):
@@ -212,19 +248,21 @@ class InferencePipelineWorker:
                         site, feed, "forklift-person-near-miss", "near_miss", "high",
                         sf.timestamp, conf, pair_entities, [], ev_ref,
                         "rule-ttc-proximity", f"spatial.ttc_proximity(dist={dist:.3f})",
+                        metadata={"annotated_clip_uri": annotated_clip_uri},
                     )
                     emitted.append(ev)
                     self._maybe_run_tier2(site, feed, ev, sf, plan_by_id, emitted, ev_ref)
 
-            # 5. PPE helmet/vest check
+            # 5. PPE helmet/vest check (only when detector explicitly emits ppe_vest attribute)
             if persons and "ppe-helmet-vest-detector" in plan_by_id:
-                no_vest = [p for p in persons if not p.attributes.get("ppe_vest", False)]
+                no_vest = [p for p in persons if "ppe_vest" in p.attributes and not p.attributes["ppe_vest"]]
                 if no_vest and self._cooldown_ready(feed.feed_id, "ppe-helmet-vest-detector", sf.timestamp, 10):
                     ev = self._emit(
                         site, feed, "ppe-helmet-vest-detector", "ppe_violation", "medium",
                         sf.timestamp, 0.82,
                         [e for e in entities if e.track_id in {p.track_id for p in no_vest}],
-                        [], ev_ref, plan_by_id["ppe-helmet-vest-detector"].model_id, "detector.ppe_vest",
+                        [], ev_ref, det_model_id, "detector.ppe_vest",
+                        metadata={"annotated_clip_uri": annotated_clip_uri},
                     )
                     emitted.append(ev)
 
@@ -236,7 +274,8 @@ class InferencePipelineWorker:
                         site, feed, "person-fall-posture", "person_fall", "critical",
                         sf.timestamp, 0.85,
                         [e for e in entities if e.track_id in {p.track_id for p in fallen}],
-                        [], ev_ref, plan_by_id["person-fall-posture"].model_id, "pose.aspect_collapse",
+                        [], ev_ref, det_model_id, "pose.aspect_collapse",
+                        metadata={"annotated_clip_uri": annotated_clip_uri},
                     )
                     emitted.append(ev)
 
@@ -251,7 +290,8 @@ class InferencePipelineWorker:
                         site, feed, "abandoned-object-detector", "abandoned_object", "medium",
                         sf.timestamp, 0.78,
                         [e for e in entities if e.track_id in {o.track_id for o in unattended}],
-                        [], ev_ref, plan_by_id["abandoned-object-detector"].model_id, "temporal.owner_separation",
+                        [], ev_ref, det_model_id, "temporal.owner_separation",
+                        metadata={"annotated_clip_uri": annotated_clip_uri},
                     )
                     emitted.append(ev)
 
@@ -264,12 +304,24 @@ class InferencePipelineWorker:
                 ev = self._emit(
                     site, feed, "ocr-plate-badge-reader", "trailer_id_read", "info",
                     sf.timestamp, 0.84,
-                    [e for e in entities if e.label == "forklift"], [], ev_ref,
+                    [e for e in entities if e.label in VEHICLE_LABELS], [], ev_ref,
                     "paddleocr", "ocr.stub_crop_read",
                     topic="argus.events.enriched",
-                    metadata={"ocr_text": "FL-07"},
+                    metadata={"ocr_text": "FL-07", "annotated_clip_uri": annotated_clip_uri},
                 )
                 emitted.append(ev)
+
+        # Encode annotated video asynchronously (matching target_fps so playback timing matches offset_ms)
+        if annotated_frames:
+            if len(annotated_frames) >= 2:
+                span_sec = max(0.5, (annotated_frames[-1][1] - annotated_frames[0][1]).total_seconds())
+                ann_fps = max(1.0, len(annotated_frames) / span_sec)
+            else:
+                ann_fps = max(1.0, feed.target_fps)
+            ann_uri, _ann_fut = self.clip_encoder.submit_frames(
+                annotated_frames, ann_fps, self.object_store, annotated_key, f"{clip_id}_annotated", self.tmp_dir
+            )
+            self.last_annotated_uri_by_feed[feed.feed_id] = ann_uri
 
         return emitted
 
@@ -329,15 +381,21 @@ class InferencePipelineWorker:
             },
         )
         res = self.vlm.verify_incident(prompt_text, frames, trigger_ev.event_type, trigger_ev.confidence)
-        ev_type = "incident_verified" if res.get("confirmed") else "incident_dismissed"
+        is_mock = self._is_mock_vlm()
+        confirmed = bool(res.get("confirmed")) and not is_mock
+        ev_type = "incident_verified" if confirmed else "incident_unverified"
+        if is_mock:
+            tier2_sev = "medium" if trigger_ev.severity in {"high", "critical"} else trigger_ev.severity
+        else:
+            tier2_sev = trigger_ev.severity if confirmed else "info"
         ev = self._emit(
             site,
             feed,
             "vlm-scene-incident-verifier",
             ev_type,
-            trigger_ev.severity if res.get("confirmed") else "info",
+            tier2_sev,
             sf.timestamp,
-            float(res.get("confidence", 0.8)),
+            float(res.get("confidence", 0.7)),
             trigger_ev.entities,
             trigger_ev.zone_ids,
             ev_ref,
@@ -346,7 +404,13 @@ class InferencePipelineWorker:
             prompt_id="incident-verifier-vlm",
             prompt_version="1.0.0",
             topic="argus.events.enriched",
-            metadata={"observed_summary": res.get("observed_summary", ""), "trigger_event_id": trigger_ev.event_id},
+            metadata={
+                "observed_summary": res.get("observed_summary", ""),
+                "trigger_event_id": trigger_ev.event_id,
+                "confirmed": confirmed,
+                "verification_status": "unverified (mock VLM)" if is_mock else ("verified" if confirmed else "dismissed"),
+                "vlm_mode": "mock" if is_mock else "real",
+            },
         )
         emitted.append(ev)
 
@@ -369,6 +433,17 @@ class InferencePipelineWorker:
         topic: str = "argus.events.raw",
         metadata: dict[str, Any] | None = None,
     ) -> EventV1:
+        meta = dict(metadata or {})
+        eff_sev = severity
+        if self._is_mock_vlm():
+            if eff_sev == "critical":
+                eff_sev = "high"
+            meta.setdefault("verification_status", "unverified (mock VLM)")
+            meta["vlm_mode"] = "mock"
+        else:
+            meta.setdefault("verification_status", "verified")
+            meta.setdefault("vlm_mode", "real")
+
         ev = EventV1(
             site_id=site.site_id,
             feed_id=feed.feed_id,
@@ -376,7 +451,7 @@ class InferencePipelineWorker:
             capability_skill_id="incident-analysis" if agent_id in {"fire-smoke-detector", "vlm-scene-incident-verifier", "forklift-person-near-miss", "person-fall-posture"} else None,
             event_type=event_type,
             claim_kind="detection",
-            severity=severity,  # type: ignore[arg-type]
+            severity=eff_sev,  # type: ignore[arg-type]
             timestamp_start=ts,
             timestamp_end=ts,
             confidence=confidence,
@@ -390,7 +465,7 @@ class InferencePipelineWorker:
                 prompt_version=prompt_version,
                 rule_id=rule_id,
             ),
-            metadata=metadata or {},
+            metadata=meta,
         )
         self.bus.publish(topic, feed.feed_id, ev.model_dump(mode="json"))
         return ev

@@ -171,6 +171,7 @@ class AlertRecord(BaseModel):
     clip_uri: str
     frame_offset_ms: int = 0
     status: Literal["open", "acknowledged", "false_positive"] = "open"
+    verification_status: str = "verified"
     summary: str = ""
 
 

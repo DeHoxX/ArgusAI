@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import re
+import threading
+import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import jwt
 from argus_common.bus import EventBus, SQLiteEventBus
@@ -29,7 +32,7 @@ from argus_common.storage import (
     ObjectStore,
     StateStore,
 )
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -121,6 +124,9 @@ class ArgusRuntime:
     graph_builder: GraphBuilder
     live_ingestor: LiveStreamIngestor
     clip_encoder: AsyncClipEncoderPool
+    uploads_dir: Path = Path(".argus_data/uploads")
+    jobs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    jobs_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def build_runtime(
@@ -170,11 +176,15 @@ def build_runtime(
         prompts_dir=catalog_dir / "prompts",
         tmp_dir=runtime_dir / "tmp",
         clip_encoder=clip_encoder,
+        allow_heuristic_fallback=cfg.allow_heuristic_fallback,
+        disable_onnx=cfg.disable_onnx_for_tests,
     )
     event_writer = EventStoreWriter(bus, store)
     alert_engine = AlertEngine(bus, store)
     graph_builder = GraphBuilder(bus, graph_store, vector_store=vector_store)
     live_ingestor = LiveStreamIngestor()
+    uploads_dir = runtime_dir / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
 
     return ArgusRuntime(
         settings=cfg,
@@ -197,10 +207,32 @@ def build_runtime(
         graph_builder=graph_builder,
         live_ingestor=live_ingestor,
         clip_encoder=clip_encoder,
+        uploads_dir=uploads_dir,
     )
 
 
-def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> dict[str, Any]:
+def _update_job(
+    rt: ArgusRuntime,
+    job_id: str | None,
+    stage: str,
+    progress_pct: int,
+    message: str,
+    **extra: Any,
+) -> None:
+    if not job_id:
+        return
+    with rt.jobs_lock:
+        job = rt.jobs.get(job_id)
+        if job is not None:
+            job.update({"stage": stage, "progress_pct": progress_pct, "message": message, **extra})
+
+
+def run_feed_pipeline(
+    rt: ArgusRuntime,
+    site: SiteConfig,
+    feed: FeedConfig,
+    job_id: str | None = None,
+) -> dict[str, Any]:
     """Execute profiling -> scheduling -> ingest -> Tier 1/2 -> consumers for one video file feed."""
     decrypted_uri = rt.cipher.decrypt_uri(feed.source_uri)
     video_path = Path(decrypted_uri)
@@ -209,6 +241,7 @@ def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> d
     if not video_path.exists():
         raise FileNotFoundError(f"Video source not found: {rt.cipher.redact_uri(decrypted_uri)}")
 
+    _update_job(rt, job_id, "profiling", 15, "Identifying scene context and active detectors...")
     plain_feed = feed.model_copy(update={"source_uri": decrypted_uri})
     site, plain_feed, audit = rt.profiler.profile_site_feed(site, plain_feed, video_path=video_path)
     # Persist feed with encrypted source_uri so credentials stay encrypted at rest
@@ -218,6 +251,7 @@ def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> d
     resolved = rt.resolver.resolve_for_feed(site, plain_feed, approved)
     plan = rt.scheduler.build_execution_plan(plain_feed, resolved)
 
+    _update_job(rt, job_id, "reading_frames", 35, "Reading video frames and filtering static intervals...")
     ring = ClipRingBuffer(max_frames=120, fps=10.0)
     gate = Tier0MotionGate()
     samples = read_video_samples(
@@ -228,13 +262,28 @@ def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> d
         motion_gate=gate,
         ring_buffer=ring,
     )
+
+    _update_job(
+        rt,
+        job_id,
+        "detecting",
+        60,
+        f"Running {rt.worker.detector.active_model_id} detector across {len(samples)} active frames...",
+    )
     events = rt.worker.process_sampled_frames(site, plain_feed, samples, ring, plan)
+
+    _update_job(rt, job_id, "building_graph", 82, "Saving alerts and building entity relationship graph...")
     events_written = rt.event_writer.drain_once()
     alerts = rt.alert_engine.drain_once()
     reid_sites = {s.site_id for s in rt.store.list_sites() if s.reid_opt_in}
     graph_updates = rt.graph_builder.drain_once(reid_site_ids=reid_sites)
 
-    return {
+    annotated_clip_uri = rt.worker.last_annotated_uri_by_feed.get(plain_feed.feed_id, "")
+    if annotated_clip_uri:
+        _update_job(rt, job_id, "encoding_video", 92, "Encoding annotated H.264 playback video...")
+        rt.clip_encoder.wait_for_uri(annotated_clip_uri, timeout=15.0)
+
+    result = {
         "site": site.model_dump(mode="json"),
         "feed": {**encrypted_feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(decrypted_uri)},
         "profiling_audit": audit.model_dump(mode="json"),
@@ -244,7 +293,21 @@ def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> d
         "events_written": events_written,
         "alerts_fired": len(alerts),
         "graph_updates": graph_updates,
+        "annotated_clip_uri": annotated_clip_uri,
+        "active_detector_model": rt.worker.detector.active_model_id,
+        "vlm_mode": rt.vlm.status().get("mode", "mock"),
     }
+    _update_job(
+        rt,
+        job_id,
+        "done",
+        100,
+        f"Analysis complete: {len(alerts)} alert(s), {graph_updates} graph update(s).",
+        status="done",
+        feed_id=plain_feed.feed_id,
+        result=result,
+    )
+    return result
 
 
 def _auth_dep(request: Request, token: str | None = Query(default=None)) -> dict[str, Any]:
@@ -504,6 +567,138 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     @app.get("/metrics")
     def metrics() -> Response:
         return Response(content=render_prometheus_metrics(), media_type="text/plain; version=0.0.4")
+
+    @app.get("/api/v1/videos/available")
+    def list_available_videos(_caller: AuthCaller) -> list[dict[str, Any]]:
+        """List locally available real clips (evals/real_clips) and uploaded files (synthetic separated)."""
+        items: list[dict[str, Any]] = []
+        exts = {".mp4", ".avi", ".mkv", ".mov", ".webm"}
+        real_dir = rt.repo_root / "evals" / "real_clips"
+        if real_dir.exists():
+            for p in sorted(real_dir.iterdir()):
+                if p.is_file() and p.suffix.lower() in exts:
+                    items.append(
+                        {
+                            "label": f"{p.name} (Real clip)",
+                            "path": str(p.relative_to(rt.repo_root).as_posix()),
+                            "kind": "real",
+                            "size_bytes": p.stat().st_size,
+                        }
+                    )
+        if rt.uploads_dir.exists():
+            for p in sorted(rt.uploads_dir.iterdir()):
+                if p.is_file() and p.suffix.lower() in exts:
+                    items.append(
+                        {
+                            "label": f"{p.name} (Uploaded)",
+                            "path": str(p.resolve()),
+                            "kind": "uploaded",
+                            "size_bytes": p.stat().st_size,
+                        }
+                    )
+        return items
+
+    @app.post("/api/v1/videos/upload")
+    async def upload_video(
+        caller: AuthCaller,
+        file: Annotated[UploadFile, File(...)],
+    ) -> dict[str, Any]:
+        """Upload a local video file securely for analysis without leaving the workspace."""
+        _ensure_roles(rt, caller, "operator", "admin")
+        raw_name = Path(file.filename or "upload.mp4").name
+        safe_stem = re.sub(r"[^A-Za-z0-9._-]", "_", Path(raw_name).stem)[:48] or "video"
+        ext = Path(raw_name).suffix.lower()
+        if ext not in {".mp4", ".avi", ".mkv", ".mov", ".webm"}:
+            raise HTTPException(status_code=400, detail="Unsupported video extension (use .mp4, .avi, .mkv, .mov, or .webm)")
+        dest = rt.uploads_dir / f"{safe_stem}_{uuid.uuid4().hex[:8]}{ext}"
+        data = await file.read()
+        if not data or len(data) > 250 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Video file must be non-empty and <= 250 MB")
+        dest.write_bytes(data)
+        return {"filename": raw_name, "source_uri": str(dest.resolve()), "size_bytes": len(data)}
+
+    @app.post("/api/v1/jobs/analyze")
+    def start_analysis_job(
+        req: CreateFeedRequest,
+        caller: AuthCaller,
+    ) -> dict[str, Any]:
+        """Start asynchronous video analysis with live step-by-step progress."""
+        _ensure_roles(rt, caller, "operator", "admin")
+        site = rt.store.get_site(req.site_id) or SiteConfig(site_id=req.site_id, name=req.site_name)
+        rt.store.upsert_site(site)
+        encrypted_uri = rt.cipher.encrypt_uri(req.source_uri)
+        feed = FeedConfig(
+            feed_id=req.feed_id,
+            site_id=req.site_id,
+            name=req.name,
+            source_type=req.source_type,  # type: ignore[arg-type]
+            source_uri=encrypted_uri,
+            target_fps=req.target_fps,
+            zones=req.zones,
+        )
+        rt.store.upsert_feed(feed)
+
+        job_id = f"job-{uuid.uuid4().hex[:10]}"
+        with rt.jobs_lock:
+            rt.jobs[job_id] = {
+                "job_id": job_id,
+                "feed_id": req.feed_id,
+                "status": "running",
+                "stage": "queued",
+                "progress_pct": 5,
+                "message": "Queued video analysis...",
+            }
+
+        def _worker_thread() -> None:
+            try:
+                run_feed_pipeline(rt, site, feed, job_id=job_id)
+            except (FileNotFoundError, RuntimeError, ValueError, OSError) as exc:
+                _update_job(rt, job_id, "failed", 100, str(exc), status="failed", error=str(exc))
+
+        threading.Thread(target=_worker_thread, daemon=True).start()
+        return {"job_id": job_id, "feed_id": req.feed_id, "status": "running"}
+
+    @app.get("/api/v1/jobs/{job_id}")
+    def get_job_status(job_id: str, _caller: AuthCaller) -> dict[str, Any]:
+        with rt.jobs_lock:
+            job = rt.jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="Job not found")
+            return dict(job)
+
+    @app.get("/api/v1/feeds/{feed_id}/results")
+    def get_feed_results(feed_id: str, _caller: AuthCaller) -> dict[str, Any]:
+        """Return beginner-friendly analysis summary: annotated video URL, sorted alerts, and graph counts."""
+        feed = rt.store.get_feed(feed_id)
+        if feed is None:
+            raise HTTPException(status_code=404, detail="Feed not found")
+        alerts = sorted(rt.store.list_alerts(feed_id=feed_id, limit=500), key=lambda a: a.frame_offset_ms)
+        events = rt.store.list_events(feed_id=feed_id, limit=1000)
+        ann_uri = rt.worker.last_annotated_uri_by_feed.get(feed_id, "")
+        if not ann_uri:
+            for ev in events:
+                uri = ev.metadata.get("annotated_clip_uri")
+                if isinstance(uri, str) and uri:
+                    ann_uri = uri
+                    break
+        raw_uri = alerts[0].clip_uri if alerts else (events[0].evidence.clip_uri if events else "")
+        playback_uri = ann_uri or raw_uri
+        return {
+            "feed": {**feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(rt.cipher.decrypt_uri(feed.source_uri))},
+            "annotated_clip_uri": ann_uri,
+            "annotated_clip_url": f"/api/v1/evidence/clips?uri={quote(playback_uri, safe='')}" if playback_uri else "",
+            "raw_clip_uri": raw_uri,
+            "alerts": [
+                {
+                    **a.model_dump(mode="json"),
+                    "clip_url": f"/api/v1/evidence/clips?uri={quote(a.clip_uri, safe='')}",
+                }
+                for a in alerts
+            ],
+            "events_count": len(events),
+            "vlm_status": rt.vlm.status(),
+            "active_detector_model": rt.worker.detector.active_model_id,
+        }
 
     @app.get("/api/v1/sites")
     def list_sites(_caller: AuthCaller) -> list[dict[str, Any]]:

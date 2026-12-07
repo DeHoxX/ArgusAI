@@ -105,7 +105,12 @@ def run_evaluation(work_dir: Path | None = None) -> dict[str, Any]:
         base_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock")
+        settings = ArgusSettings(
+            ARGUS_DEVICE="cpu",
+            ARGUS_VLM_PROVIDER="mock",
+            ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
+            ARGUS_DISABLE_ONNX_FOR_TESTS=True,
+        )
         rt = build_runtime(repo_root=REPO_ROOT, data_dir=base_dir / "data", settings=settings)
 
         tp = 0

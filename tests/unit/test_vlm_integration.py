@@ -134,5 +134,6 @@ def test_resilient_vlm_uses_real_http_endpoint_and_falls_back_on_outage(tmp_path
     assert st_down["mode"] == "mock"
     assert st_down["fallback_active"] is True
     ver_fb = resilient.verify_incident("Check fire", [b"fakejpg"], "fire_detected", 0.8)
-    assert ver_fb["confirmed"] is True
-    assert "MockVLM" in ver_fb["observed_summary"]
+    assert ver_fb["confirmed"] is False
+    assert ver_fb["verification_status"] == "unverified (mock VLM)"
+    assert "unverified (mock VLM)" in ver_fb["observed_summary"]

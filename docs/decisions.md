@@ -637,3 +637,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Edge popup & canvas tooltip styles mirror the verified obsidian/gold palette rather than pixel-diffing canvas tooltips.
 - **Revisit trigger**: If future `epsteinexposed.com/network` updates expose DOM edge modals, compare screenshot diffs against `docs/`.
 - **Source**: Item 1 live inspection
+
+
+## D-043 — Strict ONNX-Only Detection, Active Model Provenance, Unverified Mock Alerts & Annotated MP4s (Item 3 Fixes)
+- **Date**: 2026-12-07
+- **Phase**: Post-Release Redesign (Item 3)
+- **Status**: accepted
+- **Context**: Running Argus on real outdoor pedestrian CCTV (`vtest.avi`) surfaced four defects: `HybridCpuDetector` merged HSV/contour heuristic blobs (`forklift`, `fire`) even when `yolox-s-coco` ONNX was loaded, `worker.py` wrote YAML default `cpu-hog-motion` instead of `detector.active_model_id` into `EventProvenance`, `ppe-helmet-vest-detector` flagged pedestrians missing `ppe_vest` attributes, and `MockVLMProvider` emitted `"incident_verified"` and `"critical"` alerts without real vision confirmation.
+- **Decision**:
+  - Updated `HybridCpuDetector` (`platform/services/inference_worker/detectors.py`) to run `OnnxYoloxDetector` exclusively whenever `yolox_s.onnx` is loaded (`allow_heuristic_fallback=False` default; heuristic fallback only when ONNX unavailable AND explicitly opted in). Mapped COCO vehicle classes (`car`, `motorcycle`, `bus`, `truck`) honestly instead of aliasing every street vehicle as `"forklift"`.
+  - Updated `InferencePipelineWorker` (`platform/services/inference_worker/worker.py`) to stamp `self.detector.active_model_id` into `EventProvenance.model_id`, gate PPE checks strictly on detectors that emit `ppe_vest`, calculate exact millisecond offsets per frame, and generate annotated H.264 MP4s (`draw_frame_annotations` + `submit_frames` in `pipeline.py`).
+  - Updated `MockVLMProvider`, `worker.py`, `AlertRecord` (`schemas.py` + `storage.py`), and `AlertEngine` (`engine.py`) so mock VLM emits `"incident_unverified"` (never `"incident_verified"`), enforces `verification_status="unverified (mock VLM)"`, and never escalates mock alerts to `"critical"`.
+  - Added Louvain modularity communities (`nx.community.louvain_communities`) in `query_service/router.py` and video upload/job-progress/results endpoints in `gateway/app.py`.
+- **Alternatives considered**: Deleting `CpuEntityDetector` altogether (breaks fast offline CI tests using procedural color fixtures when `yolox_s.onnx` is absent).
+- **Reasoning**: Separates synthetic test fixtures cleanly via explicit opt-in flags (`ARGUS_ALLOW_HEURISTIC_FALLBACK`, `ARGUS_DISABLE_ONNX_FOR_TESTS`) while making real-footage execution 100% pure ONNX with honest provenance and unverified mock badges.
+- **Code/files affected**: `platform/libs/argus_common/{config,schemas,storage}.py`, `platform/services/inference_worker/{detectors,vlm_client,worker}.py`, `platform/services/ingest/pipeline.py`, `platform/services/alert_engine/engine.py`, `platform/services/query_service/router.py`, `platform/services/gateway/app.py`, `scripts/run_eval.py`, `tests/**`.
+- **Consequences and risks**: Synthetic-rectangle fixtures (`run_eval.py`, `test_phase1_pipeline.py`) explicitly opt into heuristic fallback; real footage never runs HSV heuristics when ONNX weights exist.
+- **Revisit trigger**: Adding Apache-2.0 dedicated fire/smoke, PPE, and fall ONNX weights.
+- **Source**: Item 3 backend remediation

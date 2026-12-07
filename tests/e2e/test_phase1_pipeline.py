@@ -15,7 +15,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_phase1_five_feed_e2e_pipeline(tmp_path: Path) -> None:
-    settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock")
+    settings = ArgusSettings(
+        ARGUS_DEVICE="cpu",
+        ARGUS_VLM_PROVIDER="mock",
+        ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
+        ARGUS_DISABLE_ONNX_FOR_TESTS=True,
+    )
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "e2e_data", settings=settings)
 
     site = SiteConfig(site_id="site-e2e", name="E2E Warehouse")

@@ -27,6 +27,8 @@ class ArgusSettings(BaseSettings):
     vlm_endpoint: str = Field(default="http://127.0.0.1:11434/v1", alias="ARGUS_VLM_ENDPOINT")
     vlm_model: str = Field(default="moondream:v2", alias="ARGUS_VLM_MODEL")
     allow_cloud_vlm: bool = Field(default=False, alias="ARGUS_ALLOW_CLOUD_VLM")
+    allow_heuristic_fallback: bool = Field(default=False, alias="ARGUS_ALLOW_HEURISTIC_FALLBACK")
+    disable_onnx_for_tests: bool = Field(default=False, alias="ARGUS_DISABLE_ONNX_FOR_TESTS")
     reid_opt_in: bool = Field(default=False, alias="ARGUS_REID_OPT_IN")
     license_policy: Literal["permissive_or_copyleft", "commercial_only"] = Field(
         default="permissive_or_copyleft", alias="ARGUS_LICENSE_POLICY"

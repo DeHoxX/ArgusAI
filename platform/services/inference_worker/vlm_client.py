@@ -215,13 +215,16 @@ class MockVLMProvider(VLMProvider):
         trigger_confidence: float,
     ) -> dict[str, Any]:
         del prompt_text
-        confirmed = trigger_confidence >= 0.55 or len(frame_jpegs) > 0
         return {
-            "confirmed": confirmed,
+            "confirmed": False,
+            "verification_status": "unverified (mock VLM)",
             "claim_kind": "detection",
-            "confidence": round(min(0.96, max(trigger_confidence, 0.78)), 3),
-            "observed_summary": f"MockVLM verified observable {trigger_event_type} across {len(frame_jpegs)} keyframe(s).",
-            "observable_indicators": [trigger_event_type, "motion_trajectory"],
+            "confidence": round(min(0.85, max(trigger_confidence, 0.50)), 3),
+            "observed_summary": (
+                f"unverified (mock VLM): {trigger_event_type} observed across {len(frame_jpegs)} keyframe(s); "
+                "real vision-language verification is offline."
+            ),
+            "observable_indicators": [trigger_event_type],
         }
 
     def answer_nl_query(
