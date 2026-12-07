@@ -1,0 +1,130 @@
+schema_version: "1.0"
+note: "Labeled multi-clip evaluation manifest for Level 1/Level 2 domain classification. Held-out clips were frozen before threshold selection."
+clips:
+  # --- DEV SPLIT (calibration) ---
+  - filename: "8MP-4K-Dahua-SnapYT.App.mp4"
+    split: dev
+    source: "User-provided real clip (evals/real_clips)"
+    license_spdx: "user-provided"
+    expected_domain: home_residential
+    expected_sub_type: driveway
+    acceptable_domains: ["home_residential", "general"]
+    visual_notes: "640x360 night-IR grayscale house driveway with parked car and one walking person."
+
+  - filename: "tareno-media.mp4"
+    split: dev
+    source: "User-provided real clip (evals/real_clips)"
+    license_spdx: "user-provided"
+    expected_domain: office_corporate
+    expected_sub_type: open_office
+    acceptable_domains: ["office_corporate"]
+    visual_notes: "1280x720 overhead open-office cubicles with monitors, chairs, and seated/walking staff."
+
+  - filename: "vidssave.com Example of Hi-Definition Video Surveillance of a Factory Floor - by CCTVDOC.COM 1080P.mp4"
+    split: dev
+    source: "User-provided real clip (evals/real_clips)"
+    license_spdx: "user-provided"
+    expected_domain: manufacturing_industrial
+    expected_sub_type: packaging
+    acceptable_domains: ["manufacturing_industrial", "warehouse_logistics"]
+    visual_notes: "1920x1080 industrial packaging/sorting floor with numbered bay doors, pallet jack, boxes, hi-vis workers."
+
+  - filename: "VID00003-20100701-2204.avi"
+    split: dev
+    source: "User-provided real clip (evals/real_clips)"
+    license_spdx: "user-provided"
+    expected_domain: general
+    expected_sub_type: general_scene
+    acceptable_domains: ["general"]
+    visual_notes: "480x352 night fireworks bursting in black sky; deliberately outside all 15 facility domains."
+
+  - filename: "nsf-basketball-game.webm"
+    split: dev
+    source: "Wikimedia Commons (US Navy / Defense Visual Information Service)"
+    license_spdx: "CC0-1.0"
+    expected_domain: sports
+    expected_sub_type: court_sports
+    acceptable_domains: ["sports"]
+    visual_notes: "1920x1080 indoor gymnasium basketball game with basketball hoop, scoreboard, jerseyed players, ball."
+
+  - filename: "car-detection.mp4"
+    split: dev
+    source: "github.com/intel-iot-devkit/sample-videos"
+    license_spdx: "CC-BY-4.0"
+    expected_domain: parking_lot
+    expected_sub_type: surface_lot
+    acceptable_domains: ["parking_lot"]
+    visual_notes: "768x432 overhead surface parking lot with white painted diagonal stall lines and moving/parked cars."
+
+  - filename: "store-aisle-detection.mp4"
+    split: dev
+    source: "github.com/intel-iot-devkit/sample-videos"
+    license_spdx: "CC-BY-4.0"
+    expected_domain: retail_store
+    expected_sub_type: aisle
+    acceptable_domains: ["retail_store"]
+    visual_notes: "720x404 indoor retail dinnerware aisle with stocked shelves and shoppers."
+
+  # --- HELD-OUT SPLIT (frozen prior to tuning) ---
+  - filename: "highway-traffic.webm"
+    split: held_out
+    source: "Wikimedia Commons (File:Multiple cars rear-end collision on highway.webm)"
+    license_spdx: "CC0-1.0"
+    expected_domain: traffic_road
+    expected_sub_type: highway
+    acceptable_domains: ["traffic_road"]
+    visual_notes: "Multi-lane highway overhead/dash traffic with moving/stopped vehicles."
+
+  - filename: "person-bicycle-car-detection.mp4"
+    split: held_out
+    source: "github.com/intel-iot-devkit/sample-videos"
+    license_spdx: "CC-BY-4.0"
+    expected_domain: parking_lot
+    expected_sub_type: surface_lot
+    acceptable_domains: ["parking_lot", "traffic_road"]
+    visual_notes: "768x432 overhead asphalt lot with painted stall markings, person walking bicycle, and car."
+
+  - filename: "classroom.mp4"
+    split: held_out
+    source: "github.com/intel-iot-devkit/sample-videos"
+    license_spdx: "CC-BY-4.0"
+    expected_domain: education_campus
+    expected_sub_type: classroom
+    acceptable_domains: ["education_campus"]
+    visual_notes: "1920x1080 classroom with seated students at white desks, blue chairs, and flipchart."
+
+  - filename: "worker-zone-detection.mp4"
+    split: held_out
+    source: "github.com/intel-iot-devkit/sample-videos"
+    license_spdx: "CC-BY-4.0"
+    expected_domain: warehouse_logistics
+    expected_sub_type: aisle_racking
+    acceptable_domains: ["warehouse_logistics", "manufacturing_industrial", "construction_site"]
+    visual_notes: "1920x1080 concrete hall with red floor boundary markings and two workers wearing yellow hardhats and orange vests."
+
+  - filename: "vtest.avi"
+    split: held_out
+    source: "github.com/opencv/opencv (samples/data/vtest.avi)"
+    license_spdx: "Apache-2.0"
+    expected_domain: traffic_road
+    expected_sub_type: urban_street
+    acceptable_domains: ["traffic_road", "public_transport", "general"]
+    visual_notes: "768x576 outdoor urban courtyard/walkway beside parked cars and walking pedestrians."
+
+  - filename: "bottle-detection.mp4"
+    split: held_out
+    source: "github.com/intel-iot-devkit/sample-videos"
+    license_spdx: "CC-BY-4.0"
+    expected_domain: general
+    expected_sub_type: general_scene
+    acceptable_domains: ["general"]
+    visual_notes: "640x360 plain white tabletop plastic water bottle close-up; outside facility domains."
+
+  - filename: "tree.avi"
+    split: held_out
+    source: "github.com/opencv/opencv (samples/data/tree.avi)"
+    license_spdx: "Apache-2.0"
+    expected_domain: general
+    expected_sub_type: outdoor_open
+    acceptable_domains: ["general"]
+    visual_notes: "320x240 outdoor trees blowing in wind with zero actors."

@@ -26,6 +26,7 @@ dependencies = [
     "psutil>=6.0,<8.0",
     "sqlite-vec>=0.1.6,<1.0",
     "argon2-cffi>=23.1,<26.0",
+    "tokenizers>=0.20,<1.0",
 ]
 
 [project.optional-dependencies]

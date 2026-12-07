@@ -1,0 +1,522 @@
+﻿{
+  "note": "Indicative evaluation only due to small sample size (14 clips across 9 domains).",
+  "peak_rss_mb": 435.4,
+  "dev_summary": {
+    "count": 7,
+    "strict_correct": 5,
+    "strict_acc": 0.714,
+    "acceptable_correct": 6,
+    "acceptable_acc": 0.857
+  },
+  "held_out_summary": {
+    "count": 7,
+    "strict_correct": 4,
+    "strict_acc": 0.571,
+    "acceptable_correct": 4,
+    "acceptable_acc": 0.571
+  },
+  "overall_summary": {
+    "count": 14,
+    "strict_correct": 9,
+    "strict_acc": 0.643,
+    "acceptable_correct": 10,
+    "acceptable_acc": 0.714
+  },
+  "confusion_matrix": [
+    {
+      "expected": "education_campus",
+      "predicted": "general",
+      "count": 1
+    },
+    {
+      "expected": "general",
+      "predicted": "general",
+      "count": 3
+    },
+    {
+      "expected": "home_residential",
+      "predicted": "home_residential",
+      "count": 1
+    },
+    {
+      "expected": "manufacturing_industrial",
+      "predicted": "warehouse_logistics",
+      "count": 1
+    },
+    {
+      "expected": "office_corporate",
+      "predicted": "office_corporate",
+      "count": 1
+    },
+    {
+      "expected": "parking_lot",
+      "predicted": "general",
+      "count": 1
+    },
+    {
+      "expected": "parking_lot",
+      "predicted": "parking_lot",
+      "count": 1
+    },
+    {
+      "expected": "retail_store",
+      "predicted": "retail_store",
+      "count": 1
+    },
+    {
+      "expected": "sports",
+      "predicted": "sports",
+      "count": 1
+    },
+    {
+      "expected": "traffic_road",
+      "predicted": "parking_lot",
+      "count": 1
+    },
+    {
+      "expected": "traffic_road",
+      "predicted": "traffic_road",
+      "count": 1
+    },
+    {
+      "expected": "warehouse_logistics",
+      "predicted": "general",
+      "count": 1
+    }
+  ],
+  "rows": [
+    {
+      "filename": "8MP-4K-Dahua-SnapYT.App.mp4",
+      "split": "dev",
+      "expected": "home_residential",
+      "expected_sub": "driveway",
+      "acceptable": [
+        "home_residential",
+        "general"
+      ],
+      "pred_domain": "home_residential",
+      "pred_sub": "backyard",
+      "confidence": 0.65,
+      "fallback_used": false,
+      "top2": [
+        [
+          "home_residential",
+          0.65
+        ],
+        [
+          "perimeter_infrastructure",
+          0.394
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: home_residential (0.104 cosine -> 0.39 score) vs #2 perimeter_infrastructure (0.074 cosine -> 0.29)",
+        "Detector classes across clip: 1 person, 1 car (parked vehicle + 1 person in night_ir_grayscale lighting)",
+        "Scene cues: static camera, outdoor, night ir grayscale (luma=44.8, sat=0.0, flow=0.0px)"
+      ]
+    },
+    {
+      "filename": "tareno-media.mp4",
+      "split": "dev",
+      "expected": "office_corporate",
+      "expected_sub": "open_office",
+      "acceptable": [
+        "office_corporate"
+      ],
+      "pred_domain": "office_corporate",
+      "pred_sub": "open_office",
+      "confidence": 0.58,
+      "fallback_used": false,
+      "top2": [
+        [
+          "office_corporate",
+          0.58
+        ],
+        [
+          "hospital_healthcare",
+          0.323
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: office_corporate (0.114 cosine -> 0.38 score) vs #2 hospital_healthcare (0.068 cosine -> 0.26)",
+        "Detector classes across clip: 8 chair, 5 person (8 seated workstations/chairs)",
+        "Scene cues: static camera, indoor, day color (luma=104.5, sat=46.1, flow=0.17px)"
+      ]
+    },
+    {
+      "filename": "vidssave.com Example of Hi-Definition Video Surveillance of a Factory Floor - by CCTVDOC.COM 1080P.mp4",
+      "split": "dev",
+      "expected": "manufacturing_industrial",
+      "expected_sub": "packaging",
+      "acceptable": [
+        "manufacturing_industrial",
+        "warehouse_logistics"
+      ],
+      "pred_domain": "warehouse_logistics",
+      "pred_sub": "sorting",
+      "confidence": 0.476,
+      "fallback_used": false,
+      "top2": [
+        [
+          "warehouse_logistics",
+          0.476
+        ],
+        [
+          "traffic_road",
+          0.407
+        ]
+      ],
+      "strict_match": false,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: warehouse_logistics (0.138 cosine -> 0.42 score) vs #2 traffic_road (0.021 cosine -> 0.17)",
+        "Detector classes across clip: 8 truck, 5 person, 1 suitcase",
+        "Scene cues: static camera, indoor, day color (luma=120.5, sat=40.1, flow=0.01px)"
+      ]
+    },
+    {
+      "filename": "VID00003-20100701-2204.avi",
+      "split": "dev",
+      "expected": "general",
+      "expected_sub": "general_scene",
+      "acceptable": [
+        "general"
+      ],
+      "pred_domain": "general",
+      "pred_sub": "outdoor_open",
+      "confidence": 0.586,
+      "fallback_used": true,
+      "top2": [
+        [
+          "home_residential",
+          0.267
+        ],
+        [
+          "traffic_road",
+          0.254
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: home_residential (0.000 cosine -> 0.17 score) vs #2 traffic_road (-0.005 cosine -> 0.15)",
+        "Detector classes across clip: 2 umbrella",
+        "Scene cues: moving camera, outdoor, low light night (luma=12.1, sat=27.8, flow=17.06px)",
+        "Fallback to General: Scene resembles generic/out-of-domain imagery more strongly than specialized facilities (ood_siglip=0.093 > top_domain=0.000) with weak domain-specific objects."
+      ]
+    },
+    {
+      "filename": "nsf-basketball-game.webm",
+      "split": "dev",
+      "expected": "sports",
+      "expected_sub": "court_sports",
+      "acceptable": [
+        "sports"
+      ],
+      "pred_domain": "sports",
+      "pred_sub": "court_sports",
+      "confidence": 0.378,
+      "fallback_used": false,
+      "top2": [
+        [
+          "sports",
+          0.378
+        ],
+        [
+          "education_campus",
+          0.184
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: sports (0.037 cosine -> 0.28 score) vs #2 education_campus (-0.018 cosine -> 0.12)",
+        "Detector classes across clip: 11 person (11 active people without indoor desks/vehicles)",
+        "Scene cues: moving camera, indoor, day color (luma=103.5, sat=57.9, flow=43.0px)"
+      ]
+    },
+    {
+      "filename": "car-detection.mp4",
+      "split": "dev",
+      "expected": "parking_lot",
+      "expected_sub": "surface_lot",
+      "acceptable": [
+        "parking_lot"
+      ],
+      "pred_domain": "general",
+      "pred_sub": "outdoor_open",
+      "confidence": 0.5,
+      "fallback_used": true,
+      "top2": [
+        [
+          "traffic_road",
+          0.536
+        ],
+        [
+          "parking_lot",
+          0.52
+        ]
+      ],
+      "strict_match": false,
+      "acceptable_match": false,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: traffic_road (0.083 cosine -> 0.32 score) vs #2 parking_lot (0.077 cosine -> 0.30)",
+        "Detector classes across clip: 4 cell phone, 3 car (3 un-tracked vehicle detections)",
+        "Scene cues: static camera, outdoor, day color (luma=113.0, sat=7.3, flow=1.32px)",
+        "Fallback to General: Top-2 domains too close (traffic_road=0.54 vs parking_lot=0.52, margin=0.02 < 0.04)."
+      ]
+    },
+    {
+      "filename": "store-aisle-detection.mp4",
+      "split": "dev",
+      "expected": "retail_store",
+      "expected_sub": "aisle",
+      "acceptable": [
+        "retail_store"
+      ],
+      "pred_domain": "retail_store",
+      "pred_sub": "aisle",
+      "confidence": 0.409,
+      "fallback_used": false,
+      "top2": [
+        [
+          "retail_store",
+          0.409
+        ],
+        [
+          "warehouse_logistics",
+          0.318
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: retail_store (0.090 cosine -> 0.35 score) vs #2 warehouse_logistics (0.058 cosine -> 0.26)",
+        "Detector classes across clip: 10 person",
+        "Scene cues: static camera, indoor, day color (luma=141.8, sat=39.3, flow=0.09px)"
+      ]
+    },
+    {
+      "filename": "highway-traffic.webm",
+      "split": "held_out",
+      "expected": "traffic_road",
+      "expected_sub": "highway",
+      "acceptable": [
+        "traffic_road"
+      ],
+      "pred_domain": "traffic_road",
+      "pred_sub": "highway",
+      "confidence": 0.704,
+      "fallback_used": false,
+      "top2": [
+        [
+          "traffic_road",
+          0.704
+        ],
+        [
+          "perimeter_infrastructure",
+          0.296
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: traffic_road (0.097 cosine -> 0.38 score) vs #2 perimeter_infrastructure (0.047 cosine -> 0.24)",
+        "Detector classes across clip: 6 car (5 moving vehicle(s))",
+        "Scene cues: moving camera, outdoor, day color (luma=121.3, sat=112.7, flow=14.62px)"
+      ]
+    },
+    {
+      "filename": "person-bicycle-car-detection.mp4",
+      "split": "held_out",
+      "expected": "parking_lot",
+      "expected_sub": "surface_lot",
+      "acceptable": [
+        "parking_lot",
+        "traffic_road"
+      ],
+      "pred_domain": "parking_lot",
+      "pred_sub": "surface_lot",
+      "confidence": 0.552,
+      "fallback_used": false,
+      "top2": [
+        [
+          "parking_lot",
+          0.552
+        ],
+        [
+          "traffic_road",
+          0.459
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: parking_lot (0.098 cosine -> 0.33 score) vs #2 traffic_road (0.056 cosine -> 0.24)",
+        "Detector classes across clip: 5 person, 2 car, 2 bicycle (4 un-tracked vehicle detections)",
+        "Scene cues: static camera, outdoor, day color (luma=139.3, sat=7.1, flow=2.39px)"
+      ]
+    },
+    {
+      "filename": "classroom.mp4",
+      "split": "held_out",
+      "expected": "education_campus",
+      "expected_sub": "classroom",
+      "acceptable": [
+        "education_campus"
+      ],
+      "pred_domain": "general",
+      "pred_sub": "indoor_mixed",
+      "confidence": 0.5,
+      "fallback_used": true,
+      "top2": [
+        [
+          "office_corporate",
+          0.545
+        ],
+        [
+          "education_campus",
+          0.543
+        ]
+      ],
+      "strict_match": false,
+      "acceptable_match": false,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: office_corporate (0.095 cosine -> 0.32 score) vs #2 education_campus (0.086 cosine -> 0.30)",
+        "Detector classes across clip: 10 chair, 4 person, 2 dining table (10 chairs + 2 table(s))",
+        "Scene cues: static camera, indoor, day color (luma=140.8, sat=65.1, flow=0.04px)",
+        "Fallback to General: Top-2 domains too close (office_corporate=0.54 vs education_campus=0.54, margin=0.00 < 0.04)."
+      ]
+    },
+    {
+      "filename": "worker-zone-detection.mp4",
+      "split": "held_out",
+      "expected": "warehouse_logistics",
+      "expected_sub": "aisle_racking",
+      "acceptable": [
+        "warehouse_logistics",
+        "manufacturing_industrial",
+        "construction_site"
+      ],
+      "pred_domain": "general",
+      "pred_sub": "indoor_mixed",
+      "confidence": 0.5,
+      "fallback_used": true,
+      "top2": [
+        [
+          "parking_lot",
+          0.374
+        ],
+        [
+          "manufacturing_industrial",
+          0.339
+        ]
+      ],
+      "strict_match": false,
+      "acceptable_match": false,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: parking_lot (0.099 cosine -> 0.35 score) vs #2 manufacturing_industrial (0.071 cosine -> 0.28)",
+        "Detector classes across clip: 4 person",
+        "Scene cues: static camera, indoor, day color (luma=110.3, sat=43.1, flow=2.27px)",
+        "Fallback to General: Top-2 domains too close (parking_lot=0.37 vs manufacturing_industrial=0.34, margin=0.04 < 0.04)."
+      ]
+    },
+    {
+      "filename": "vtest.avi",
+      "split": "held_out",
+      "expected": "traffic_road",
+      "expected_sub": "urban_street",
+      "acceptable": [
+        "traffic_road",
+        "public_transport",
+        "general"
+      ],
+      "pred_domain": "parking_lot",
+      "pred_sub": "entry_exit",
+      "confidence": 0.541,
+      "fallback_used": false,
+      "top2": [
+        [
+          "parking_lot",
+          0.541
+        ],
+        [
+          "traffic_road",
+          0.386
+        ]
+      ],
+      "strict_match": false,
+      "acceptable_match": false,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: parking_lot (0.073 cosine -> 0.26 score) vs #2 traffic_road (0.106 cosine -> 0.33)",
+        "Detector classes across clip: 13 person, 2 bird, 1 car, 1 truck (2 stationary parked vehicle(s))",
+        "Scene cues: static camera, outdoor, day color (luma=130.7, sat=107.2, flow=0.04px)"
+      ]
+    },
+    {
+      "filename": "bottle-detection.mp4",
+      "split": "held_out",
+      "expected": "general",
+      "expected_sub": "general_scene",
+      "acceptable": [
+        "general"
+      ],
+      "pred_domain": "general",
+      "pred_sub": "general_scene",
+      "confidence": 0.549,
+      "fallback_used": true,
+      "top2": [
+        [
+          "manufacturing_industrial",
+          0.342
+        ],
+        [
+          "hospitality",
+          0.19
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 6 frames: manufacturing_industrial (0.057 cosine -> 0.32 score) vs #2 hospitality (0.008 cosine -> 0.17)",
+        "Detector classes across clip: 3 bottle, 1 person",
+        "Scene cues: static camera, mixed, day color (luma=156.7, sat=31.8, flow=0.28px)",
+        "Fallback to General: Top domain score (0.34 for manufacturing_industrial) fell below threshold (0.35)."
+      ]
+    },
+    {
+      "filename": "tree.avi",
+      "split": "held_out",
+      "expected": "general",
+      "expected_sub": "outdoor_open",
+      "acceptable": [
+        "general"
+      ],
+      "pred_domain": "general",
+      "pred_sub": "outdoor_open",
+      "confidence": 0.563,
+      "fallback_used": true,
+      "top2": [
+        [
+          "home_residential",
+          0.314
+        ],
+        [
+          "perimeter_infrastructure",
+          0.234
+        ]
+      ],
+      "strict_match": true,
+      "acceptable_match": true,
+      "reasons": [
+        "Visual SigLIP ONNX match over 3 frames: home_residential (0.042 cosine -> 0.25 score) vs #2 perimeter_infrastructure (0.011 cosine -> 0.17)",
+        "Detector observed 0 tracked objects above threshold",
+        "Scene cues: static camera, outdoor, day color (luma=171.0, sat=38.8, flow=0.31px)",
+        "Fallback to General: Scene resembles generic/out-of-domain imagery more strongly than specialized facilities (ood_siglip=0.063 > top_domain=0.042) with weak domain-specific objects."
+      ]
+    }
+  ]
+}
