@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -53,6 +54,7 @@ from services.inference_worker.vlm_client import (
     MockVLMProvider,
     ResilientVLMProvider,
     VLMProvider,
+    detect_hardware_and_recommend_vlm,
 )
 from services.inference_worker.worker import InferencePipelineWorker
 from services.ingest.pipeline import (
@@ -86,6 +88,76 @@ class CreateFeedRequest(BaseModel):
 class AlertFeedbackRequest(BaseModel):
     status: str = Field(pattern="^(acknowledged|false_positive|open)$")
     actor_id: str = "operator-1"
+
+
+class VLMConfigRequest(BaseModel):
+    provider_mode: str = Field(pattern="^(none|local_ollama|local_llama_cpp|cloud_openai_compatible|local_http)$")
+    endpoint: str = ""
+    model_id: str = ""
+    allow_cloud_vlm: bool = False
+    api_key: str = ""
+
+
+def _build_vlm_from_config(
+    cfg: ArgusSettings,
+    store: StateStore,
+    cipher: CredentialCipher,
+) -> tuple[VLMProvider, dict[str, Any]]:
+    """Build active VLM provider from runtime env settings or persisted DB UI config (never mock unless legacy)."""
+    raw_saved = store.get_app_setting("vlm_config")
+    saved: dict[str, Any] = {}
+    if raw_saved:
+        try:
+            loaded = json.loads(raw_saved)
+            if isinstance(loaded, dict):
+                saved = loaded
+        except json.JSONDecodeError:
+            saved = {}
+
+    if cfg.vlm_provider != "none":
+        provider_mode = cfg.vlm_provider
+        endpoint = cfg.vlm_endpoint
+        model_id = cfg.vlm_model
+        allow_cloud = cfg.allow_cloud_vlm
+        api_key = os.getenv("ARGUS_VLM_API_KEY", "")
+    elif saved and saved.get("provider_mode") not in (None, "", "none"):
+        provider_mode = str(saved.get("provider_mode", "none"))
+        endpoint = str(saved.get("endpoint", cfg.vlm_endpoint))
+        model_id = str(saved.get("model_id", cfg.vlm_model))
+        allow_cloud = bool(saved.get("allow_cloud_vlm", False))
+        enc_key = str(saved.get("api_key_enc", ""))
+        api_key = cipher.decrypt_uri(enc_key) if enc_key else os.getenv("ARGUS_VLM_API_KEY", "")
+    else:
+        provider_mode = "none"
+        endpoint = cfg.vlm_endpoint
+        model_id = cfg.vlm_model
+        allow_cloud = cfg.allow_cloud_vlm
+        api_key = ""
+
+    meta = {
+        "provider_mode": provider_mode,
+        "endpoint": endpoint,
+        "model_id": model_id,
+        "allow_cloud_vlm": allow_cloud,
+        "has_api_key": bool(api_key),
+    }
+    if provider_mode == "none":
+        return DisabledVLMProvider(), meta
+    if provider_mode == "mock":
+        return ResilientVLMProvider(primary=None, fallback=MockVLMProvider(), configured_mode="mock"), meta
+
+    try:
+        primary_vlm = HttpVLMProvider(
+            endpoint=endpoint,
+            model_id=model_id,
+            allow_cloud_vlm=allow_cloud,
+            api_key=api_key,
+            is_cloud=(provider_mode == "cloud_openai_compatible"),
+        )
+    except PermissionError:
+        return ResilientVLMProvider(primary=None, fallback=DisabledVLMProvider(), configured_mode=provider_mode), meta
+    fb_vlm: VLMProvider = MockVLMProvider() if cfg.legacy_agent_mode else DisabledVLMProvider()
+    return ResilientVLMProvider(primary=primary_vlm, fallback=fb_vlm, configured_mode=provider_mode), meta
 
 
 class LoginRequest(BaseModel):
@@ -157,21 +229,7 @@ def build_runtime(
     rate_limiter = LoginRateLimiter(max_attempts=5, window_sec=60.0)
     cipher = CredentialCipher(key_env=cfg.encryption_key, key_path=runtime_dir / ".enc_key")
 
-    if cfg.vlm_provider == "none":
-        vlm: VLMProvider = DisabledVLMProvider()
-    elif cfg.vlm_provider == "mock":
-        vlm = ResilientVLMProvider(primary=None, fallback=MockVLMProvider(), configured_mode="mock")
-    else:
-        primary_vlm = HttpVLMProvider(
-            endpoint=cfg.vlm_endpoint,
-            model_id=cfg.vlm_model,
-            allow_cloud_vlm=cfg.allow_cloud_vlm,
-            api_key=os.getenv("ARGUS_VLM_API_KEY", ""),
-        )
-        fb_vlm: VLMProvider = MockVLMProvider() if cfg.legacy_agent_mode else DisabledVLMProvider()
-        vlm = ResilientVLMProvider(
-            primary=primary_vlm, fallback=fb_vlm, configured_mode=cfg.vlm_provider
-        )
+    vlm, _vlm_meta = _build_vlm_from_config(cfg, store, cipher)
 
     catalog_dir = root / "catalog"
     sync_catalog(catalog_dir, store, license_policy=cfg.license_policy)
@@ -248,8 +306,9 @@ def run_feed_pipeline(
     job_id: str | None = None,
     run_id: str | None = None,
     is_demo: bool = False,
+    force_analysis_only: bool = False,
 ) -> dict[str, Any]:
-    """Execute video analysis pipeline (analysis-only default, or legacy agent pipeline when opted in)."""
+    """Execute video analysis pipeline (analysis-only default/UI jobs, or legacy agent pipeline when opted in)."""
     decrypted_uri = rt.cipher.decrypt_uri(feed.source_uri)
     video_path = Path(decrypted_uri)
     if not video_path.is_absolute():
@@ -261,11 +320,25 @@ def run_feed_pipeline(
     plain_feed = feed.model_copy(update={"source_uri": decrypted_uri, "status": "active"})
     encrypted_feed = plain_feed.model_copy(update={"source_uri": rt.cipher.encrypt_uri(decrypted_uri)})
 
-    if not rt.settings.legacy_agent_mode:
-        # Analysis-Only Default Pipeline: Video -> Sampling -> Detector -> ByteKalmanTracker -> Relationship Graph
+    if force_analysis_only or not rt.settings.legacy_agent_mode:
+        # Analysis-Only Default Pipeline: Video -> Sampling -> Detector -> ByteKalmanTracker -> Relationship Graph (+ optional real VLM)
         rt.store.upsert_feed(encrypted_feed)
         effective_fps = max(float(plain_feed.target_fps), float(rt.settings.default_analysis_fps))
-        _update_job(rt, job_id, "reading_frames", 25, "Decoding video frames for continuous tracking...")
+        import cv2
+
+        cap_probe = cv2.VideoCapture(str(video_path))
+        if cap_probe.isOpened():
+            src_total = float(cap_probe.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+            src_fps = float(cap_probe.get(cv2.CAP_PROP_FPS) or 15.0) or 15.0
+            cap_probe.release()
+            est_dur = src_total / max(src_fps, 1.0)
+            max_frames_budget = 180
+            if est_dur > 0 and (est_dur * effective_fps) > max_frames_budget:
+                effective_fps = max(1.0, round(max_frames_budget / est_dur, 2))
+        else:
+            cap_probe.release()
+
+        _update_job(rt, job_id, "reading_frames", 20, f"Decoding video frames @ {effective_fps:.1f} fps...")
         ring = ClipRingBuffer(max_frames=600, fps=effective_fps)
         samples = read_video_samples(
             video_path=video_path,
@@ -279,12 +352,19 @@ def run_feed_pipeline(
             rt,
             job_id,
             "detecting",
-            55,
+            35,
             f"Running {rt.worker.detector.active_model_id} + ByteKalman tracker on {len(samples)} frames...",
         )
-        analysis = rt.worker.run_video_analysis(active_run_id, site, plain_feed, samples, ring)
+        analysis = rt.worker.run_video_analysis(
+            active_run_id,
+            site,
+            plain_feed,
+            samples,
+            ring,
+            progress_cb=lambda pct, msg: _update_job(rt, job_id, "detecting", pct, msg),
+        )
 
-        _update_job(rt, job_id, "building_graph", 82, "Computing spatial/kinematic relationships & summary...")
+        _update_job(rt, job_id, "building_graph", 90, "Computing spatial/kinematic relationships & summary...")
         for node in analysis["nodes"]:
             rt.graph_store.upsert_node(node)
         for edge in analysis["edges"]:
@@ -292,9 +372,10 @@ def run_feed_pipeline(
 
         annotated_clip_uri = analysis["annotated_clip_uri"]
         if annotated_clip_uri:
-            _update_job(rt, job_id, "encoding_video", 92, "Encoding annotated H.264 playback video...")
+            _update_job(rt, job_id, "encoding_video", 95, "Encoding annotated H.264 playback video...")
             rt.clip_encoder.wait_for_uri(annotated_clip_uri, timeout=20.0)
 
+        vlm_st = rt.vlm.status()
         run_rec = AnalysisRunRecord(
             run_id=active_run_id,
             feed_id=plain_feed.feed_id,
@@ -305,8 +386,11 @@ def run_feed_pipeline(
             frames_analyzed=len(samples),
             is_grayscale_ir=analysis["is_grayscale_ir"],
             detector_model=analysis["detector_model"],
-            vlm_mode=rt.vlm.status().get("mode", "none"),
+            vlm_mode=vlm_st.get("mode", "none"),
+            vlm_model_id=str(analysis.get("vlm_model_id", vlm_st.get("model_id", "none"))),
             summary_text=analysis["summary_text"],
+            vlm_summary=str(analysis.get("vlm_summary", "")),
+            scene_captions=list(analysis.get("scene_captions", [])),
             timeline_items=analysis["timeline_items"],
             annotated_clip_uri=annotated_clip_uri,
             raw_clip_uri=analysis["raw_clip_uri"],
@@ -499,7 +583,16 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    app.include_router(create_query_router(rt.store, rt.graph_store, rt.vlm, require_auth=_auth_dep))
+    app.include_router(
+        create_query_router(
+            rt.store,
+            rt.graph_store,
+            rt.vlm,
+            require_auth=_auth_dep,
+            legacy_agent_mode=rt.settings.legacy_agent_mode,
+            vlm_getter=lambda: rt.vlm,
+        )
+    )
 
     @app.get("/api/v1/auth/status")
     def auth_status() -> dict[str, Any]:
@@ -685,11 +778,144 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     def get_vlm_status(_caller: AuthCaller) -> dict[str, Any]:
         return rt.vlm.status()
 
+    @app.get("/api/v1/vlm/config")
+    def get_vlm_config(_caller: AuthCaller) -> dict[str, Any]:
+        raw_saved = rt.store.get_app_setting("vlm_config")
+        saved: dict[str, Any] = {}
+        if raw_saved:
+            try:
+                loaded = json.loads(raw_saved)
+                if isinstance(loaded, dict):
+                    saved = loaded
+            except json.JSONDecodeError:
+                saved = {}
+        return {
+            "provider_mode": saved.get("provider_mode", rt.settings.vlm_provider),
+            "endpoint": saved.get("endpoint", rt.settings.vlm_endpoint),
+            "model_id": saved.get("model_id", rt.settings.vlm_model),
+            "allow_cloud_vlm": bool(saved.get("allow_cloud_vlm", rt.settings.allow_cloud_vlm)),
+            "has_api_key": bool(saved.get("api_key_enc") or os.getenv("ARGUS_VLM_API_KEY")),
+            "status": rt.vlm.status(),
+            "hardware": detect_hardware_and_recommend_vlm().to_dict(),
+        }
+
+    @app.post("/api/v1/vlm/config")
+    def update_vlm_config(req: VLMConfigRequest, caller: AuthCaller) -> dict[str, Any]:
+        _ensure_roles(rt, caller, "admin", "operator")
+        mode = req.provider_mode
+        endpoint = req.endpoint.strip()
+        model_id = req.model_id.strip()
+        if mode == "local_ollama":
+            endpoint = endpoint or "http://127.0.0.1:11434/v1"
+            model_id = model_id or "moondream:v2"
+        elif mode == "local_llama_cpp":
+            endpoint = endpoint or "http://127.0.0.1:8080/v1"
+            model_id = model_id or "moondream:v2"
+        elif mode == "cloud_openai_compatible":
+            if not req.allow_cloud_vlm:
+                raise HTTPException(status_code=400, detail="Cloud VLM requires explicit opt-in checkbox (allow_cloud_vlm=true).")
+            if not endpoint:
+                raise HTTPException(status_code=400, detail="Cloud VLM endpoint URL is required.")
+            model_id = model_id or "gpt-4o-mini"
+
+        # Preserve prior encrypted key if user leaves api_key blank when updating URL/model
+        prev_enc = ""
+        raw_prev = rt.store.get_app_setting("vlm_config")
+        if raw_prev:
+            try:
+                prev_enc = str(json.loads(raw_prev).get("api_key_enc", ""))
+            except (json.JSONDecodeError, ValueError):
+                prev_enc = ""
+        api_key_plain = req.api_key.strip()
+        if api_key_plain:
+            api_key_enc = rt.cipher.encrypt_uri(api_key_plain)
+        elif mode == "none":
+            api_key_enc = ""
+        else:
+            api_key_enc = prev_enc
+
+        if mode == "cloud_openai_compatible" and not api_key_enc and not os.getenv("ARGUS_VLM_API_KEY"):
+            raise HTTPException(status_code=400, detail="Cloud VLM requires an API key.")
+
+        payload = {
+            "provider_mode": mode,
+            "endpoint": endpoint,
+            "model_id": model_id,
+            "allow_cloud_vlm": bool(req.allow_cloud_vlm),
+            "api_key_enc": api_key_enc,
+        }
+        rt.store.set_app_setting("vlm_config", json.dumps(payload))
+
+        if mode == "none":
+            new_vlm: VLMProvider = DisabledVLMProvider()
+        else:
+            decrypted_key = rt.cipher.decrypt_uri(api_key_enc) if api_key_enc else os.getenv("ARGUS_VLM_API_KEY", "")
+            primary = HttpVLMProvider(
+                endpoint=endpoint,
+                model_id=model_id,
+                allow_cloud_vlm=bool(req.allow_cloud_vlm),
+                api_key=decrypted_key,
+                is_cloud=(mode == "cloud_openai_compatible"),
+            )
+            new_vlm = ResilientVLMProvider(primary=primary, fallback=DisabledVLMProvider(), configured_mode=mode)
+
+        rt.vlm = new_vlm
+        rt.worker.vlm = new_vlm
+        rt.profiler.vlm = new_vlm
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "admin")),
+                action="vlm_config_updated",
+                resource_type="vlm",
+                resource_id=mode,
+                details={"endpoint": endpoint, "model_id": model_id, "allow_cloud_vlm": req.allow_cloud_vlm},
+            )
+        )
+        hw = detect_hardware_and_recommend_vlm()
+        st = rt.vlm.status()
+        endpoint_ok = st.get("mode") == "real" and bool(st.get("healthy"))
+        ram_ok = hw.fits_with_headroom or (st.get("is_cloud") is True)
+        return {
+            "ok": endpoint_ok and ram_ok,
+            "endpoint_ok": endpoint_ok,
+            "ram_ok": ram_ok,
+            "status": st,
+            "hardware": hw.to_dict(),
+            "guidance": [],
+        }
+
+    @app.post("/api/v1/vlm/test")
+    def test_vlm_connection(_caller: AuthCaller) -> dict[str, Any]:
+        hw = detect_hardware_and_recommend_vlm()
+        st = rt.vlm.status()
+        ok = st.get("mode") == "real" and bool(st.get("healthy"))
+        ram_ok = hw.fits_with_headroom or (st.get("is_cloud") is True)
+        guidance: list[str] = []
+        if not st.get("is_cloud"):
+            if not hw.ollama_running:
+                guidance.append("Start Ollama locally (`ollama serve`) or launch llama.cpp `llama-server --port 8080`.")
+            if hw.ollama_running and not hw.ollama_models:
+                guidance.append(f"Pull an Apache-2.0 vision model: `ollama pull {hw.recommended_model or 'moondream:v2'}`")
+            if not hw.fits_with_headroom:
+                guidance.append(
+                    f"Free RAM is {hw.ram_available_gb} GB (< {hw.recommended_min_free_gb} GB needed for local VLM). "
+                    "Close background apps to free RAM, or configure an explicit cloud API key."
+                )
+        return {
+            "ok": ok and ram_ok,
+            "endpoint_ok": ok,
+            "ram_ok": ram_ok,
+            "status": st,
+            "hardware": hw.to_dict(),
+            "guidance": guidance,
+        }
+
     @app.get("/api/v1/capabilities")
     def get_capabilities(_caller: AuthCaller) -> dict[str, Any]:
         return {
             "legacy_agent_mode": rt.settings.legacy_agent_mode,
             "vlm": rt.vlm.status(),
+            "hardware_vlm": detect_hardware_and_recommend_vlm().to_dict(),
             "detector_model": rt.worker.detector.active_model_id,
             "default_analysis_fps": rt.settings.default_analysis_fps,
         }
@@ -783,7 +1009,15 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
 
         def _worker_thread() -> None:
             try:
-                run_feed_pipeline(rt, site, feed, job_id=job_id, run_id=run_id, is_demo=req.is_demo)
+                run_feed_pipeline(
+                    rt,
+                    site,
+                    feed,
+                    job_id=job_id,
+                    run_id=run_id,
+                    is_demo=req.is_demo,
+                    force_analysis_only=True,
+                )
             except (FileNotFoundError, RuntimeError, ValueError, OSError) as exc:
                 _update_job(rt, job_id, "failed", 100, str(exc), status="failed", error=str(exc))
 
@@ -801,6 +1035,24 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     @app.get("/api/v1/runs")
     def list_runs(_caller: AuthCaller, include_demo: bool = False) -> list[dict[str, Any]]:
         return [r.model_dump(mode="json") for r in rt.store.list_analysis_runs(include_demo=include_demo)]
+
+    @app.delete("/api/v1/runs/{run_id}")
+    def delete_run(run_id: str, caller: AuthCaller) -> dict[str, Any]:
+        _ensure_roles(rt, caller, "operator", "admin")
+        deleted_run = rt.store.delete_analysis_run(run_id)
+        deleted_graph = rt.graph_store.delete_run(run_id)
+        if not deleted_run and deleted_graph == 0:
+            raise HTTPException(status_code=404, detail="Analysis run not found")
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "operator")),
+                action="run_deleted",
+                resource_type="analysis_run",
+                resource_id=run_id,
+                details={"graph_items_removed": deleted_graph},
+            )
+        )
+        return {"deleted": True, "run_id": run_id, "graph_items_removed": deleted_graph}
 
     @app.get("/api/v1/runs/{run_id}/results")
     def get_run_results(run_id: str, _caller: AuthCaller) -> dict[str, Any]:

@@ -33,13 +33,38 @@ interface AnalysisRun {
   is_grayscale_ir: boolean;
   detector_model: string;
   vlm_mode: string;
+  vlm_model_id?: string;
   summary_text: string;
+  vlm_summary?: string;
+  scene_captions?: { timestamp_sec: number; caption: string; confidence: number; model_id: string }[];
   timeline_items: TimelineItem[];
   annotated_clip_uri: string;
   raw_clip_uri: string;
   entity_count: number;
   edge_count: number;
   is_demo: boolean;
+}
+
+interface HardwareVLM {
+  ram_total_gb: number;
+  ram_available_gb: number;
+  ollama_path: string | null;
+  llama_server_path: string | null;
+  ollama_running: boolean;
+  ollama_models: string[];
+  recommended_model: string | null;
+  recommended_min_free_gb: number;
+  fits_with_headroom: boolean;
+  recommendation_reason: string;
+}
+
+interface VLMTestResult {
+  ok: boolean;
+  endpoint_ok: boolean;
+  ram_ok: boolean;
+  status: { mode: string; model_id: string; reason?: string; last_latency_ms?: number };
+  hardware: HardwareVLM;
+  guidance: string[];
 }
 
 interface RunResultsPayload {
@@ -85,7 +110,18 @@ export default function App() {
 
   // System & Run-Isolated Graph state
   const [legacyMode, setLegacyMode] = useState(false);
-  const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; reason?: string } | null>(null);
+  const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; reason?: string; is_cloud?: boolean } | null>(null);
+  const [hardwareVlm, setHardwareVlm] = useState<HardwareVLM | null>(null);
+  const [showVlmModal, setShowVlmModal] = useState(false);
+  const [vlmProviderMode, setVlmProviderMode] = useState("none");
+  const [vlmEndpoint, setVlmEndpoint] = useState("http://127.0.0.1:11434/v1");
+  const [vlmModelId, setVlmModelId] = useState("moondream:v2");
+  const [vlmAllowCloud, setVlmAllowCloud] = useState(false);
+  const [vlmApiKey, setVlmApiKey] = useState("");
+  const [vlmHasSavedKey, setVlmHasSavedKey] = useState(false);
+  const [vlmTestResult, setVlmTestResult] = useState<VLMTestResult | null>(null);
+  const [vlmBusy, setVlmBusy] = useState(false);
+  const [showDemoData, setShowDemoData] = useState(false);
   const [availableVideos, setAvailableVideos] = useState<AvailableVideo[]>([]);
   const [runs, setRuns] = useState<AnalysisRun[]>([]);
   const [activeRunId, setActiveRunId] = useState("");
@@ -185,7 +221,13 @@ export default function App() {
   async function loadRunResults(runId: string) {
     if (!runId || !authToken) return;
     const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/results`, { headers: authHeaders });
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      setRunResults(null);
+      setNodes([]);
+      setEdges([]);
+      setCommunities([]);
+      return;
+    }
     const data: RunResultsPayload = await resp.json();
     setActiveRunId(runId);
     setRunResults(data);
@@ -193,25 +235,121 @@ export default function App() {
     setEdges(data.graph?.edges || []);
     setCommunities(data.graph?.communities || []);
     setVideoTimeSec(0);
+    setNlResult(null);
   }
 
-  async function loadAll(preferredRunId?: string) {
+  async function deleteSelectedRun(runId: string) {
+    if (!runId || !authToken) return;
+    const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}`, {
+      method: "DELETE",
+      headers: authHeaders,
+    });
+    if (!resp.ok) return;
+    const nextRuns = runs.filter((r) => r.run_id !== runId);
+    setRuns(nextRuns);
+    if (nextRuns.length > 0) {
+      await loadRunResults(nextRuns[0].run_id);
+    } else {
+      setActiveRunId("");
+      setRunResults(null);
+      setNodes([]);
+      setEdges([]);
+      setCommunities([]);
+    }
+  }
+
+  async function loadVlmConfig() {
     if (!authToken) return;
-    const [capResp, avResp, runsResp] = await Promise.all([
+    const resp = await fetch("/api/v1/vlm/config", { headers: authHeaders });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    setVlmProviderMode(data.provider_mode || "none");
+    setVlmEndpoint(data.endpoint || "http://127.0.0.1:11434/v1");
+    setVlmModelId(data.model_id || "moondream:v2");
+    setVlmAllowCloud(Boolean(data.allow_cloud_vlm));
+    setVlmHasSavedKey(Boolean(data.has_api_key));
+    if (data.status) setVlmStatus(data.status);
+    if (data.hardware) setHardwareVlm(data.hardware);
+  }
+
+  async function saveVlmConfig(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    setVlmBusy(true);
+    const resp = await fetch("/api/v1/vlm/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        provider_mode: vlmProviderMode,
+        endpoint: vlmEndpoint,
+        model_id: vlmModelId,
+        allow_cloud_vlm: vlmAllowCloud,
+        api_key: vlmApiKey,
+      }),
+    });
+    const body = await resp.json();
+    setVlmBusy(false);
+    if (!resp.ok) {
+      setVlmTestResult({
+        ok: false,
+        endpoint_ok: false,
+        ram_ok: true,
+        status: { mode: "none", model_id: "none", reason: body.detail || "Configuration error" },
+        hardware: hardwareVlm as HardwareVLM,
+        guidance: [body.detail || "Check VLM settings and try again."],
+      });
+      return;
+    }
+    setVlmApiKey("");
+    setVlmHasSavedKey(vlmProviderMode === "cloud_openai_compatible");
+    if (body.status) setVlmStatus(body.status);
+    if (body.hardware) setHardwareVlm(body.hardware);
+    setVlmTestResult({
+      ok: Boolean(body.ok),
+      endpoint_ok: Boolean(body.endpoint_ok),
+      ram_ok: Boolean(body.ram_ok),
+      status: body.status,
+      hardware: body.hardware,
+      guidance: Array.isArray(body.guidance) ? body.guidance : [],
+    });
+  }
+
+  async function testVlmConnection() {
+    setVlmBusy(true);
+    const resp = await fetch("/api/v1/vlm/test", { method: "POST", headers: authHeaders });
+    setVlmBusy(false);
+    if (!resp.ok) return;
+    const data: VLMTestResult = await resp.json();
+    setVlmTestResult(data);
+    setVlmStatus(data.status);
+    setHardwareVlm(data.hardware);
+  }
+
+  async function loadAll(preferredRunId?: string, includeDemoOverride?: boolean) {
+    if (!authToken) return;
+    const useDemo = includeDemoOverride !== undefined ? includeDemoOverride : showDemoData;
+    const [capResp, avResp, runsResp, vlmResp] = await Promise.all([
       fetch("/api/v1/capabilities", { headers: authHeaders }),
       fetch("/api/v1/videos/available", { headers: authHeaders }),
-      fetch("/api/v1/runs", { headers: authHeaders }),
+      fetch(`/api/v1/runs?include_demo=${useDemo ? "true" : "false"}`, { headers: authHeaders }),
+      fetch("/api/v1/vlm/config", { headers: authHeaders }),
     ]);
     if (capResp.status === 401) {
       await signOut();
       return;
     }
-    let isLegacy = false;
     if (capResp.ok) {
       const cap = await capResp.json();
-      isLegacy = Boolean(cap.legacy_agent_mode);
-      setLegacyMode(isLegacy);
+      setLegacyMode(Boolean(cap.legacy_agent_mode));
       setVlmStatus(cap.vlm || { mode: "none", model_id: "none" });
+      if (cap.hardware_vlm) setHardwareVlm(cap.hardware_vlm);
+    }
+    if (vlmResp.ok) {
+      const vc = await vlmResp.json();
+      setVlmProviderMode(vc.provider_mode || "none");
+      setVlmEndpoint(vc.endpoint || "http://127.0.0.1:11434/v1");
+      setVlmModelId(vc.model_id || "moondream:v2");
+      setVlmAllowCloud(Boolean(vc.allow_cloud_vlm));
+      setVlmHasSavedKey(Boolean(vc.has_api_key));
     }
     if (avResp.ok) {
       const vids: AvailableVideo[] = await avResp.json();
@@ -223,18 +361,12 @@ export default function App() {
     if (runsResp.ok) {
       const runList: AnalysisRun[] = await runsResp.json();
       setRuns(runList);
-      const targetRunId = preferredRunId || activeRunId || runList[0]?.run_id || "";
+      const targetRunId = preferredRunId || (runList.some((r) => r.run_id === activeRunId) ? activeRunId : "") || runList[0]?.run_id || "";
       if (targetRunId) {
         await loadRunResults(targetRunId);
-      } else if (isLegacy) {
-        const gResp = await fetch("/api/v1/graph/subgraph?limit=400", { headers: authHeaders });
-        if (gResp.ok) {
-          const g = await gResp.json();
-          setNodes(g.nodes || []);
-          setEdges(g.edges || []);
-          setCommunities(g.communities || []);
-        }
       } else {
+        setActiveRunId("");
+        setRunResults(null);
         setNodes([]);
         setEdges([]);
         setCommunities([]);
@@ -456,19 +588,181 @@ export default function App() {
         </div>
       </header>
 
-      {/* Honest VLM Status Banner (never displays mock output in real analysis) */}
+      {/* Honest VLM Status Banner (never displays mock output or implies incomplete analysis when VLM is off) */}
       <div className={`vlm-banner ${vlmMode === "real" ? "real" : ""}`} data-testid="vlm-status-pill">
-        <span>
-          {vlmMode === "real"
-            ? `VLM: ${vlmStatus?.model_id} — Local vision model active.`
-            : "VLM: no VLM active — Using ONNX object detection, ByteKalman tracking, and geometric relationships only."}
-        </span>
-        {runs.length > 0 && tab === "analyze" && flowStep !== 3 && (
-          <button className="ghost" style={{ fontSize: 12 }} onClick={() => setFlowStep(3)}>
-            View Latest Results ({runs.length} run{runs.length === 1 ? "" : "s"})
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span>
+            {vlmMode === "real"
+              ? `VLM: ${vlmStatus?.model_id} active`
+              : "VLM: off"}
+          </span>
+          <button
+            data-testid="enable-vlm-btn"
+            className="ghost"
+            style={{ fontSize: 12 }}
+            onClick={() => setShowVlmModal((v) => !v)}
+          >
+            {vlmMode === "real" ? "VLM Settings" : "Enable VLM"}
           </button>
-        )}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <label style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
+            <input
+              type="checkbox"
+              checked={showDemoData}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setShowDemoData(next);
+                void loadAll(undefined, next);
+              }}
+            />
+            DEMO
+          </label>
+          {runs.length > 0 && tab === "analyze" && flowStep !== 3 && (
+            <button className="ghost" style={{ fontSize: 12 }} onClick={() => setFlowStep(3)}>
+              View Latest Results ({runs.length} run{runs.length === 1 ? "" : "s"})
+            </button>
+          )}
+        </div>
       </div>
+
+      {showVlmModal && (
+        <div className="container" style={{ paddingBottom: 0 }}>
+          <div className="card" data-testid="vlm-setup-panel" style={{ marginBottom: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <strong>Optional Real VLM Setup (Local-First or Opt-In Cloud — Never Mock)</strong>
+              <button className="ghost" onClick={() => setShowVlmModal(false)}>Close</button>
+            </div>
+            {hardwareVlm && (
+              <p className="help-hint" style={{ marginBottom: 10 }}>
+                Host RAM: <strong>{hardwareVlm.ram_available_gb} GB free</strong> / {hardwareVlm.ram_total_gb} GB total ·{" "}
+                Recommended: <code>{hardwareVlm.recommended_model || "moondream:v2"}</code> (Apache-2.0) ·{" "}
+                {hardwareVlm.ollama_running
+                  ? `Ollama online (${hardwareVlm.ollama_models.length ? hardwareVlm.ollama_models.join(", ") : "no models pulled yet"})`
+                  : "Ollama server offline"}
+                <br />
+                {hardwareVlm.recommendation_reason}
+              </p>
+            )}
+            <form onSubmit={(e) => void saveVlmConfig(e)} style={{ display: "grid", gap: 10 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "220px 1fr 220px", gap: 10 }}>
+                <label style={{ fontSize: 12 }}>
+                  Provider Mode
+                  <select
+                    data-testid="vlm-provider-select"
+                    value={vlmProviderMode}
+                    onChange={(e) => {
+                      const m = e.target.value;
+                      setVlmProviderMode(m);
+                      if (m === "local_ollama") {
+                        setVlmEndpoint("http://127.0.0.1:11434/v1");
+                        setVlmModelId("moondream:v2");
+                        setVlmAllowCloud(false);
+                      } else if (m === "local_llama_cpp") {
+                        setVlmEndpoint("http://127.0.0.1:8080/v1");
+                        setVlmModelId("moondream:v2");
+                        setVlmAllowCloud(false);
+                      } else if (m === "cloud_openai_compatible") {
+                        setVlmEndpoint("https://api.openai.com/v1");
+                        setVlmModelId("gpt-4o-mini");
+                      }
+                    }}
+                    style={{ width: "100%", marginTop: 4 }}
+                  >
+                    <option value="none">No VLM (OFF — Geometry + ONNX only)</option>
+                    <option value="local_ollama">Local Ollama (Sequential Load/Unload)</option>
+                    <option value="local_llama_cpp">Local llama.cpp OpenAI Server</option>
+                    <option value="cloud_openai_compatible">Cloud OpenAI-Compatible (Opt-In)</option>
+                  </select>
+                </label>
+                <label style={{ fontSize: 12 }}>
+                  OpenAI-Compatible Endpoint URL
+                  <input
+                    data-testid="vlm-endpoint-input"
+                    value={vlmEndpoint}
+                    onChange={(e) => setVlmEndpoint(e.target.value)}
+                    disabled={vlmProviderMode === "none"}
+                    style={{ width: "100%", marginTop: 4 }}
+                  />
+                </label>
+                <label style={{ fontSize: 12 }}>
+                  Model ID
+                  <input
+                    data-testid="vlm-model-input"
+                    value={vlmModelId}
+                    onChange={(e) => setVlmModelId(e.target.value)}
+                    disabled={vlmProviderMode === "none"}
+                    style={{ width: "100%", marginTop: 4 }}
+                  />
+                </label>
+              </div>
+              {vlmProviderMode === "local_ollama" && (
+                <div className="help-hint" style={{ margin: 0 }}>
+                  Setup commands: <code>ollama serve</code> then <code>ollama pull moondream:v2</code> (requires ~2.8 GB free RAM; loads only for queued keyframes &amp; face-blurred crops, then unloads).
+                </div>
+              )}
+              {vlmProviderMode === "cloud_openai_compatible" && (
+                <div style={{ display: "grid", gap: 8 }}>
+                  <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
+                    <input
+                      data-testid="vlm-cloud-optin"
+                      type="checkbox"
+                      checked={vlmAllowCloud}
+                      onChange={(e) => setVlmAllowCloud(e.target.checked)}
+                    />
+                    I explicitly opt in to sending face-blurred crops &amp; keyframes to this remote endpoint.
+                  </label>
+                  <input
+                    data-testid="vlm-api-key-input"
+                    type="password"
+                    value={vlmApiKey}
+                    onChange={(e) => setVlmApiKey(e.target.value)}
+                    placeholder={vlmHasSavedKey ? "API key saved (enter new key to replace)" : "Enter cloud API key"}
+                  />
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <button data-testid="save-vlm-btn" className="primary" type="submit" disabled={vlmBusy}>
+                  Save VLM Config
+                </button>
+                <button
+                  data-testid="test-vlm-btn"
+                  type="button"
+                  className="ghost"
+                  disabled={vlmBusy}
+                  onClick={() => void testVlmConnection()}
+                >
+                  Test VLM
+                </button>
+              </div>
+            </form>
+            {vlmTestResult && (
+              <div
+                data-testid="vlm-test-output"
+                style={{
+                  marginTop: 10,
+                  padding: 10,
+                  borderRadius: 6,
+                  background: "var(--panel-elev)",
+                  fontSize: 12,
+                }}
+              >
+                <strong>
+                  {vlmTestResult.ok ? "VLM Ready" : "VLM Offline / Skipped"}:
+                </strong>{" "}
+                {vlmTestResult.status.reason}
+                {vlmTestResult.guidance.length > 0 && (
+                  <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+                    {vlmTestResult.guidance.map((g, idx) => (
+                      <li key={idx}>{g}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <main className="container">
         {/* ==================== TAB 1: 3-STEP VIDEO ANALYSIS ==================== */}
@@ -632,15 +926,25 @@ export default function App() {
                       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                         <strong style={{ fontSize: 14 }}>Analysis Run:</strong>
                         <select
+                          data-testid="run-selector"
                           value={activeRunId}
                           onChange={(e) => void loadRunResults(e.target.value)}
                         >
                           {runs.map((r) => (
                             <option key={r.run_id} value={r.run_id}>
-                              {r.source_name} · {r.entity_count} entities / {r.edge_count} edges ({r.run_id})
+                              {r.source_name} · {new Date(r.created_at).toLocaleString()} · {r.entity_count} entities / {r.edge_count} edges ({r.run_id})
                             </option>
                           ))}
                         </select>
+                        <button
+                          data-testid="delete-run-btn"
+                          type="button"
+                          className="ghost"
+                          style={{ fontSize: 12, color: "var(--danger)" }}
+                          onClick={() => void deleteSelectedRun(activeRunId)}
+                        >
+                          Delete Run
+                        </button>
                         <span className="badge">Detector: {runResults.run.detector_model}</span>
                         {runResults.run.is_grayscale_ir && <span className="badge">Night / IR Grayscale</span>}
                       </div>
@@ -703,6 +1007,21 @@ export default function App() {
                           <p style={{ margin: "0 0 12px 0", fontSize: 13, lineHeight: 1.5 }}>
                             {runResults.run.summary_text}
                           </p>
+                          {runResults.run.vlm_summary && (
+                            <div
+                              data-testid="vlm-summary-box"
+                              style={{
+                                margin: "0 0 12px 0",
+                                padding: 10,
+                                borderRadius: 6,
+                                background: "var(--panel-elev)",
+                                border: "1px dashed var(--gold)",
+                                fontSize: 12.5,
+                              }}
+                            >
+                              <strong>{runResults.run.vlm_summary}</strong>
+                            </div>
+                          )}
 
                           {runResults.run.timeline_items.length > 0 && (
                             <div className="alert-list">
@@ -761,13 +1080,23 @@ export default function App() {
                 Showing entities &amp; relationships exclusively for the active analysis run. Click a node for its flash card or click a connection to watch its evidence clip.
               </p>
               {runs.length > 0 && (
-                <select value={activeRunId} onChange={(e) => void loadRunResults(e.target.value)}>
-                  {runs.map((r) => (
-                    <option key={r.run_id} value={r.run_id}>
-                      {r.source_name} ({r.run_id})
-                    </option>
-                  ))}
-                </select>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <select value={activeRunId} onChange={(e) => void loadRunResults(e.target.value)}>
+                    {runs.map((r) => (
+                      <option key={r.run_id} value={r.run_id}>
+                        {r.source_name} · {new Date(r.created_at).toLocaleString()} · {r.entity_count}N/{r.edge_count}E ({r.run_id})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="ghost"
+                    style={{ fontSize: 12, color: "var(--danger)" }}
+                    onClick={() => void deleteSelectedRun(activeRunId)}
+                  >
+                    Delete Run
+                  </button>
+                </div>
               )}
             </div>
             <NetworkGraphClone

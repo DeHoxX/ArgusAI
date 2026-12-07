@@ -90,6 +90,8 @@ def run_demo(data_dir: Path | None = None, serve: bool = False) -> dict[str, obj
     if serve:
         import uvicorn
 
+        # Keep interactive UI clean in analysis-only mode while synthetic demo feeds are explicitly isolated as is_demo
+        rt.settings = rt.settings.model_copy(update={"legacy_agent_mode": False})
         app = create_app(rt)
         uvicorn.run(app, host=settings.gateway_host, port=settings.gateway_port)
 

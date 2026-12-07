@@ -95,7 +95,7 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
                 "() => document.body.innerText.includes('Network Graph (') && !document.body.innerText.includes('Network Graph (0)')"
             )
             banner_txt = page.inner_text("[data-testid='vlm-status-pill']").lower()
-            assert "no vlm" in banner_txt
+            assert "vlm: off" in banner_txt or "no vlm" in banner_txt
             assert "mock" not in banner_txt
             nav_txt = page.inner_text("header.topbar").lower()
             for hidden_word in ("alerts", "catalog", "sankey", "agents"):

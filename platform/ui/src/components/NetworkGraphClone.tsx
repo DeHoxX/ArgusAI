@@ -419,12 +419,15 @@ export default function NetworkGraphClone({
       .attr("stroke", (d) =>
         pathResult?.edges.has(d.raw.edge_id)
           ? "#d4a64a"
-          : colorBy === "relationship"
-            ? REL_COLORS[d.raw.rel_type] || edgeStrokeColor(d.raw.confidence)
-            : activeTimeSec != null && isEdgeActiveAtTime(d.raw)
-              ? "#d4a64a"
-              : edgeStrokeColor(d.raw.confidence)
+          : d.raw.basis_type === "semantic"
+            ? "#f59e0b"
+            : colorBy === "relationship"
+              ? REL_COLORS[d.raw.rel_type] || edgeStrokeColor(d.raw.confidence)
+              : activeTimeSec != null && isEdgeActiveAtTime(d.raw)
+                ? "#d4a64a"
+                : edgeStrokeColor(d.raw.confidence)
       )
+      .attr("stroke-dasharray", (d) => (d.raw.basis_type === "semantic" ? "5,4" : null))
       .attr("stroke-width", (d) => {
         if (selectedEdge?.edge_id === d.raw.edge_id || pathResult?.edges.has(d.raw.edge_id)) return 3.8;
         if (activeTimeSec != null && isEdgeActiveAtTime(d.raw)) return 3.0;
@@ -475,6 +478,8 @@ export default function NetworkGraphClone({
       .selectAll<SVGCircleElement, SimNode>("circle")
       .data(simNodes)
       .join("circle")
+      .attr("data-testid", "graph-node")
+      .attr("data-node-id", (d) => d.node_id)
       .attr("r", (d) => nodeRadius(d))
       .attr("fill", (d) => nodeFill(d))
       .attr("stroke", (d) =>
@@ -977,6 +982,20 @@ export default function NetworkGraphClone({
                   <br />
                   Privacy crop (head blurred)
                 </div>
+              </div>
+            )}
+
+            {(typeof props.vlm_description === "string" || typeof props.vlm_action === "string") && (
+              <div className="card" style={{ padding: 10, background: "var(--panel-elev)", fontSize: 12 }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                  VLM-described ({String(props.vlm_model || "vlm")} · t={typeof props.vlm_timestamp_sec === "number" ? fmtMmSs(props.vlm_timestamp_sec) : "0:00"})
+                </div>
+                {typeof props.vlm_action === "string" && props.vlm_action && (
+                  <div>Action: <strong>{props.vlm_action}</strong></div>
+                )}
+                {typeof props.vlm_description === "string" && props.vlm_description && (
+                  <div style={{ color: "var(--muted)", marginTop: 2 }}>{props.vlm_description}</div>
+                )}
               </div>
             )}
 

@@ -161,7 +161,7 @@ def test_upload_analyze_job_and_louvain_communities_endpoints(tmp_path: Path) ->
     assert res["vlm_status"]["mode"] == "mock"
     assert all(a["verification_status"] == "unverified (mock VLM)" for a in res["alerts"])
 
-    sub = client.get("/api/v1/graph/subgraph?min_confidence=0.0", headers=hdr).json()
+    sub = client.get(f"/api/v1/graph/subgraph?run_id={job['run_id']}&min_confidence=0.0", headers=hdr).json()
     assert "communities" in sub
     if sub["nodes"]:
         assert "community_id" in sub["nodes"][0]

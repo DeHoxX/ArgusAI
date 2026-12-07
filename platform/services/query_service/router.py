@@ -74,6 +74,8 @@ def create_query_router(
     graph_store: GraphStore,
     vlm: VLMProvider | None = None,
     require_auth: Any = None,
+    legacy_agent_mode: bool = False,
+    vlm_getter: Any = None,
 ) -> APIRouter:
     """Create Query Service router mounted by Gateway or standalone service."""
     deps = [Depends(require_auth)] if require_auth is not None else []
@@ -89,6 +91,7 @@ def create_query_router(
         window_start: datetime | None = None,
         window_end: datetime | None = None,
         include_reid: bool = False,
+        include_demo: bool = False,
         limit: int = Query(default=250, ge=1, le=1000),
     ) -> dict[str, Any]:
         caller = getattr(request.state, "caller", {"role": "admin", "sub": "local"})
@@ -98,6 +101,8 @@ def create_query_router(
                 status_code=403,
                 detail="Cross-camera Re-ID identity links require 'analyst_reid' or 'admin' role.",
             )
+        if not legacy_agent_mode and not run_id and not include_demo:
+            return {"nodes": [], "edges": [], "communities": []}
         sub = graph_store.query_subgraph(
             site_id=site_id,
             feed_id=feed_id,
@@ -197,8 +202,9 @@ def create_query_router(
         runs = store.list_analysis_runs(include_demo=False, limit=10)
         run_rec = next((r for r in runs if (req.run_id and r.run_id == req.run_id) or (req.feed_id and r.feed_id == req.feed_id)), runs[0] if runs else None)
 
-        if vlm is not None and vlm.status().get("mode") != "none":
-            answer = vlm.answer_nl_query(req.question, detections, predictions, matched_edges)
+        active_vlm = vlm_getter() if vlm_getter is not None else vlm
+        if active_vlm is not None and active_vlm.status().get("mode") != "none":
+            answer = active_vlm.answer_nl_query(req.question, detections, predictions, matched_edges)
         elif run_rec is not None and not detections:
             answer = (
                 f"{run_rec.summary_text} Matched {len(matched_nodes)} entity node(s) and "

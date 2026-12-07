@@ -25,6 +25,7 @@ from argus_common.schemas import (
     GraphNode,
     SiteConfig,
     SiteProfilingAuditRecord,
+    utc_now,
 )
 
 
@@ -120,6 +121,11 @@ class GraphStore(ABC):
         del node_id, hops
         return {"nodes": [], "edges": []}
 
+    def delete_run(self, run_id: str) -> int:
+        """Delete all nodes and edges belonging to a specific run_id."""
+        del run_id
+        return 0
+
 
 class InMemoryGraphStore(GraphStore):
     """Ephemeral in-memory graph store for isolated unit tests."""
@@ -210,6 +216,16 @@ class InMemoryGraphStore(GraphStore):
                 "nodes": [n.model_dump(mode="json") for n in list(matched_nodes.values())[:limit]],
                 "edges": [e.model_dump(mode="json") for e in matched_edges],
             }
+
+    def delete_run(self, run_id: str) -> int:
+        with self._lock:
+            n_del = [nid for nid, n in self._nodes.items() if n.run_id == run_id]
+            e_del = [eid for eid, e in self._edges.items() if e.run_id == run_id]
+            for eid in e_del:
+                self._edges.pop(eid, None)
+            for nid in n_del:
+                self._nodes.pop(nid, None)
+            return len(n_del) + len(e_del)
 
 
 class EmbeddedGraphStore(GraphStore):
@@ -412,6 +428,22 @@ class EmbeddedGraphStore(GraphStore):
                 if e.src_id in node_ids and e.dst_id in node_ids
             ]
             return {"nodes": nodes, "edges": edges}
+
+    def delete_run(self, run_id: str) -> int:
+        with self._lock, self._conn:
+            n_del = [nid for nid, n in self._nodes.items() if n.run_id == run_id]
+            e_del = [eid for eid, e in self._edges.items() if e.run_id == run_id]
+            for eid in e_del:
+                edge = self._edges.pop(eid, None)
+                if edge is not None and self._nx.has_edge(edge.src_id, edge.dst_id, key=eid):
+                    self._nx.remove_edge(edge.src_id, edge.dst_id, key=eid)
+                self._conn.execute("DELETE FROM graph_edges WHERE edge_id=?", (eid,))
+            for nid in n_del:
+                self._nodes.pop(nid, None)
+                if nid in self._nx:
+                    self._nx.remove_node(nid)
+                self._conn.execute("DELETE FROM graph_nodes WHERE node_id=?", (nid,))
+            return len(n_del) + len(e_del)
 
     def stats(self) -> dict[str, int]:
         with self._lock:
@@ -648,6 +680,15 @@ class StateStore:
                     created_at TEXT NOT NULL,
                     is_demo INTEGER NOT NULL DEFAULT 0,
                     payload_json TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 )
                 """
             )
@@ -1060,6 +1101,27 @@ class StateStore:
             sql += " ORDER BY created_at DESC LIMIT ?"
             rows = self._conn.execute(sql, (limit,)).fetchall()
             return [AnalysisRunRecord.model_validate_json(r["payload_json"]) for r in rows]
+
+    def delete_analysis_run(self, run_id: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM analysis_runs WHERE run_id=?", (run_id,))
+            return cur.rowcount > 0
+
+    def get_app_setting(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM app_settings WHERE key=?", (key,)).fetchone()
+            return str(row["value"]) if row else None
+
+    def set_app_setting(self, key: str, value: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (key, value, utc_now().isoformat()),
+            )
 
     def append_audit_log(self, entry: AuditLogRecord) -> None:
         with self._lock, self._conn:
