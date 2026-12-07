@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 import time
-from datetime import datetime
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from argus_common.schemas import (
     EventV1,
     EvidenceRef,
     FeedConfig,
+    GraphEdge,
     SiteConfig,
     ZonePolygon,
 )
@@ -31,7 +33,7 @@ from services.inference_worker.detectors import (
 from services.inference_worker.prompt_builder import render_prompt_template
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
-from services.inference_worker.vlm_client import VLMProvider
+from services.inference_worker.vlm_client import VLMProvider, blur_person_heads_jpeg
 from services.ingest.pipeline import (
     AsyncClipEncoderPool,
     ClipRingBuffer,
@@ -115,8 +117,9 @@ class InferencePipelineWorker:
         feed: FeedConfig,
         sampled_frames: list[SampledFrame],
         ring_buffer: ClipRingBuffer,
+        progress_cb: Callable[[int, str], None] | None = None,
     ) -> dict[str, Any]:
-        """Analysis-only default pipeline: detector -> ByteKalmanTracker -> relationships -> annotated MP4 (no alerts/mock)."""
+        """Analysis-only default pipeline: detector -> ByteKalmanTracker -> relationships -> annotated MP4 (+ optional real sequential VLM)."""
         if not sampled_frames:
             return {
                 "run_id": run_id,
@@ -124,7 +127,10 @@ class InferencePipelineWorker:
                 "edges": [],
                 "tracks": [],
                 "timeline_items": [],
+                "scene_captions": [],
                 "summary_text": "No video frames decoded.",
+                "vlm_summary": "",
+                "vlm_model_id": "none",
                 "annotated_clip_uri": "",
                 "raw_clip_uri": "",
                 "is_grayscale_ir": False,
@@ -148,7 +154,8 @@ class InferencePipelineWorker:
         grayscale_flag = is_ir_grayscale(sampled_frames[0].image_bgr)
         per_frame_detections: list[dict[str, Any]] = []
 
-        for sf in sampled_frames:
+        total_frames = len(sampled_frames)
+        for frame_pos, sf in enumerate(sampled_frames, start=1):
             t_start = time.perf_counter()
             t_sec = max(0.0, (sf.frame_index - sampled_frames[0].frame_index) / fps_src)
             FRAMES_PROCESSED.labels(feed_id=feed.feed_id, tier="1").inc()
@@ -171,6 +178,9 @@ class InferencePipelineWorker:
                     ],
                 }
             )
+            if progress_cb is not None and (frame_pos == total_frames or frame_pos % 8 == 0):
+                pct = 35 + int(42 * frame_pos / max(total_frames, 1))
+                progress_cb(pct, f"Detecting & tracking ({frame_pos}/{total_frames} frames)...")
 
         tracks = self.byte_tracker.finalize_and_merge_tracks(feed.feed_id)
         rec_by_id = {
@@ -235,13 +245,143 @@ class InferencePipelineWorker:
             zones=feed.zones,
         )
 
+        # Optional real VLM sequential lazy batching (never mock, never on every frame)
+        scene_captions: list[dict[str, Any]] = []
+        vlm_summary = ""
+        active_vlm_model = "none"
+        vlm_st = self.vlm.status() if hasattr(self.vlm, "status") else {"mode": "none"}
+        if vlm_st.get("mode") == "real":
+            active_vlm_model = str(vlm_st.get("model_id", "vlm"))
+            if progress_cb is not None:
+                progress_cb(86, f"Running sequential VLM ({active_vlm_model}) on keyframes & entity crops...")
+            try:
+                # Job 1: Scene captions across <= 3 evenly spaced keyframes (with faces blurred!)
+                kf_indices = sorted({0, len(sampled_frames) // 2, max(0, len(sampled_frames) - 1)})
+                dets_by_frame = {d["frame_index"]: d["detections"] for d in per_frame_detections}
+                for kf_idx in kf_indices[:3]:
+                    sf = sampled_frames[kf_idx]
+                    t_sec = max(0.0, (sf.frame_index - sampled_frames[0].frame_index) / fps_src)
+                    person_bbs = [
+                        det["bbox_norm"]
+                        for det in dets_by_frame.get(sf.frame_index, [])
+                        if det.get("label") == "person"
+                    ]
+                    kf_jpg = blur_person_heads_jpeg(sf.image_bgr, person_bbs)
+                    if kf_jpg:
+                        cap = self.vlm.describe_scene_keyframe(kf_jpg, t_sec, feed.name)
+                        if cap and cap.get("caption"):
+                            scene_captions.append(cap)
+
+                # Job 2 & 3: Entity crop descriptions + action labels + semantic edges
+                node_by_track = {n.track_id: n for n in graph_data["nodes"] if n.track_id}
+                entity_nodes = [n for n in graph_data["nodes"] if n.node_kind == "Entity"]
+                for trk in tracks[:5]:
+                    crop_jpg = b""
+                    if trk.thumbnail_uri:
+                        try:
+                            crop_jpg = self.object_store.get_bytes(trk.thumbnail_uri)
+                        except FileNotFoundError:
+                            crop_jpg = b""
+                    if not crop_jpg:
+                        rec = rec_by_id.get(trk.track_id)
+                        if rec is not None and rec.best_image_bgr is not None:
+                            pboxes = [trk.best_bbox_norm] if trk.label == "person" else []
+                            crop_jpg = blur_person_heads_jpeg(rec.best_image_bgr, pboxes, max_dim=480)
+                    if not crop_jpg:
+                        continue
+                    v_res = self.vlm.describe_entity_crop(
+                        crop_jpg,
+                        label=trk.label,
+                        track_id=trk.track_id,
+                        time_range_sec=f"{trk.first_seen_sec:.1f}s-{trk.last_seen_sec:.1f}s",
+                    )
+                    if not v_res:
+                        continue
+                    node = node_by_track.get(trk.track_id)
+                    if node is not None:
+                        if v_res.get("description"):
+                            node.properties["vlm_description"] = (
+                                f"VLM-described ({active_vlm_model}): {v_res['description']}"
+                            )
+                        if v_res.get("action_label"):
+                            node.properties["vlm_action"] = str(v_res["action_label"])
+                        node.properties["vlm_model"] = active_vlm_model
+                        node.properties["vlm_timestamp_sec"] = round(trk.first_seen_sec, 2)
+                        for srel in v_res.get("relationships", [])[:2]:
+                            hint = str(srel.get("target_hint", "")).lower()
+                            rel_t = str(srel.get("rel_type", "")).upper()
+                            conf_v = float(srel.get("confidence", 0.65))
+                            if not hint or not rel_t:
+                                continue
+                            dst = next(
+                                (
+                                    cand
+                                    for cand in entity_nodes
+                                    if cand.node_id != node.node_id
+                                    and (
+                                        hint in cand.label.lower()
+                                        or hint in str(cand.entity_type or "").lower()
+                                    )
+                                ),
+                                None,
+                            )
+                            if dst is None:
+                                continue
+                            edge_id = f"edge:{run_id}:vlm:{node.track_id}:{rel_t}:{dst.track_id}"
+                            sem_basis = f"VLM-described ({active_vlm_model}): {node.label} {rel_t.lower().replace('_', ' ')} {dst.label}"
+                            t_a = t0_ts + timedelta(seconds=trk.first_seen_sec)
+                            t_b = t0_ts + timedelta(seconds=trk.last_seen_sec)
+                            graph_data["edges"].append(
+                                GraphEdge(
+                                    edge_id=edge_id,
+                                    run_id=run_id,
+                                    src_id=node.node_id,
+                                    dst_id=dst.node_id,
+                                    rel_type=rel_t,
+                                    relation=rel_t,
+                                    t_start=t_a,
+                                    t_end=t_b,
+                                    duration_sec=round(trk.duration_sec, 2),
+                                    observation_count=1,
+                                    time_ranges=[[round(trk.first_seen_sec, 2), round(trk.last_seen_sec, 2)]],
+                                    confidence=round(min(0.95, max(0.3, conf_v)), 3),
+                                    observed_or_inferred="inferred",
+                                    basis_type="semantic",
+                                    basis=sem_basis,
+                                    source_system=f"vlm:{active_vlm_model}",
+                                    clip_uri=annotated_clip_uri or "s3://argus-evidence/none.mp4",
+                                    frame_offset_ms=int(trk.first_seen_sec * 1000),
+                                )
+                            )
+                            graph_data["timeline_items"].append(
+                                {
+                                    "t_start_sec": round(trk.first_seen_sec, 2),
+                                    "t_end_sec": round(trk.last_seen_sec, 2),
+                                    "rel_type": rel_t,
+                                    "src_label": node.label,
+                                    "dst_label": dst.label,
+                                    "edge_id": edge_id,
+                                    "text": sem_basis,
+                                }
+                            )
+                if scene_captions:
+                    vlm_summary = (
+                        f"VLM-described ({active_vlm_model}): "
+                        + " | ".join(f"[{c['timestamp_sec']:.1f}s] {c['caption']}" for c in scene_captions)
+                    )
+            finally:
+                self.vlm.unload_model()
+
         return {
             "run_id": run_id,
             "nodes": graph_data["nodes"],
             "edges": graph_data["edges"],
             "tracks": tracks,
             "timeline_items": graph_data["timeline_items"],
+            "scene_captions": scene_captions,
             "summary_text": graph_data["summary_text"],
+            "vlm_summary": vlm_summary,
+            "vlm_model_id": active_vlm_model,
             "annotated_clip_uri": annotated_clip_uri,
             "raw_clip_uri": base_clip_uri,
             "is_grayscale_ir": grayscale_flag,

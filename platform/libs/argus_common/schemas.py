@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 ClaimKind = Literal["detection", "prediction"]
 Severity = Literal["info", "low", "medium", "high", "critical"]
-BasisType = Literal["spatial", "temporal", "kinematic", "interaction", "agent_output", "identity"]
+BasisType = Literal["spatial", "temporal", "kinematic", "semantic", "interaction", "agent_output", "identity"]
 ObservedOrInferred = Literal["observed", "inferred"]
 
 
@@ -137,7 +137,10 @@ class AnalysisRunRecord(BaseModel):
     is_grayscale_ir: bool = False
     detector_model: str = "yolox-s-coco"
     vlm_mode: str = "none"
+    vlm_model_id: str = "none"
     summary_text: str = ""
+    vlm_summary: str = ""
+    scene_captions: list[dict[str, Any]] = Field(default_factory=list)
     timeline_items: list[dict[str, Any]] = Field(default_factory=list)
     annotated_clip_uri: str = ""
     raw_clip_uri: str = ""

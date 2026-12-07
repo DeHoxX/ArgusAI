@@ -31,6 +31,8 @@ class HardwareVLMProfile:
     ram_available_gb: float
     ollama_path: str | None
     llama_server_path: str | None
+    ollama_running: bool
+    ollama_models: list[str]
     recommended_model: str | None
     recommended_license_spdx: str | None
     recommended_min_free_gb: float
@@ -39,6 +41,61 @@ class HardwareVLMProfile:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+_BLOCKED_TRAIT_RE = re.compile(
+    r"\b(?:caucasian|hispanic|latino|asian|african|indian|arab|race|ethnicity|ethnic|"
+    r"male|female|man|woman|boy|girl|gender|elderly|teenager|middle-aged|"
+    r"happy|sad|angry|furious|fearful|anxious|scared|nervous|smiling|crying|emotion)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def sanitize_vlm_text(text: str) -> str:
+    """Enforce observable-only VLM output by neutralizing protected-trait, age, gender, or emotion terms."""
+    cleaned = _BLOCKED_TRAIT_RE.sub("person", str(text or "")).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    return cleaned[:280]
+
+
+def blur_person_heads_jpeg(image_bgr: Any, bboxes_norm: list[list[float]] | None = None, *, max_dim: int = 640) -> bytes:
+    """Blur upper head regions of detected people before JPEG encoding for local or cloud VLM calls."""
+    import cv2
+
+    img = image_bgr.copy()
+    h, w = img.shape[:2]
+    for bb in bboxes_norm or []:
+        if len(bb) != 4:
+            continue
+        x1 = max(0, min(w - 1, int(bb[0] * w)))
+        y1 = max(0, min(h - 1, int(bb[1] * h)))
+        x2 = max(x1 + 2, min(w, int(bb[2] * w)))
+        y2 = max(y1 + 2, min(h, int(bb[3] * h)))
+        head_y2 = min(y2, y1 + max(8, int((y2 - y1) * 0.28)))
+        roi = img[y1:head_y2, x1:x2]
+        if roi.size > 0:
+            k = max(9, (min(roi.shape[0], roi.shape[1]) // 2) | 1)
+            img[y1:head_y2, x1:x2] = cv2.GaussianBlur(roi, (k, k), 10)
+    if max(h, w) > max_dim:
+        scale = max_dim / float(max(h, w))
+        img = cv2.resize(img, (max(32, int(w * scale)), max(32, int(h * scale))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+    return buf.tobytes() if ok else b""
+
+
+def probe_local_ollama_models(base_url: str = "http://127.0.0.1:11434") -> tuple[bool, list[str]]:
+    """Probe local Ollama HTTP server for installed models without modifying system state."""
+    root = base_url.rstrip("/")
+    root = root.removesuffix("/v1")
+    try:
+        with httpx.Client(timeout=1.5) as client:
+            resp = client.get(f"{root}/api/tags")
+            resp.raise_for_status()
+            data = resp.json()
+            names = [str(m.get("name", "")) for m in data.get("models", []) if m.get("name")]
+            return True, names
+    except (httpx.HTTPError, ValueError):
+        return False, []
 
 
 def detect_hardware_and_recommend_vlm() -> HardwareVLMProfile:
@@ -50,11 +107,11 @@ def detect_hardware_and_recommend_vlm() -> HardwareVLMProfile:
     logi = psutil.cpu_count(logical=True) or phys
     ollama_bin = shutil.which("ollama")
     llama_bin = shutil.which("llama-server")
+    ollama_ok, ollama_models = probe_local_ollama_models()
 
     # Verified Apache-2.0 OpenAI-compatible local vision models:
     # - qwen2.5vl:3b (~3.2 GB Q4_K_M, needs ~6.0 GB free RAM)
     # - moondream:v2 (~1.7 GB weight, needs ~2.8 GB free RAM with context headroom)
-    # - smolvlm2 / smolvlm (~1.1 GB weight, needs ~2.4 GB free RAM with context headroom)
     if total_gb >= 12.0 and avail_gb >= 6.0:
         rec_model: str | None = "qwen2.5vl:3b"
         min_free = 6.0
@@ -70,8 +127,8 @@ def detect_hardware_and_recommend_vlm() -> HardwareVLMProfile:
         min_free = 2.8
         fits = False
         reason = (
-            f"Only {avail_gb} GB RAM currently free ({total_gb} GB total); running even a 1.7 GB local VLM "
-            "leaves insufficient headroom (<2.8 GB). Keeping MockVLMProvider as default."
+            f"Only {avail_gb} GB RAM currently free ({total_gb} GB total); local moondream:v2 (~1.7 GB) requires "
+            ">= 2.8 GB free RAM to run safely. Close heavy apps to free RAM, or configure an explicit cloud API key."
         )
 
     return HardwareVLMProfile(
@@ -82,6 +139,8 @@ def detect_hardware_and_recommend_vlm() -> HardwareVLMProfile:
         ram_available_gb=avail_gb,
         ollama_path=ollama_bin,
         llama_server_path=llama_bin,
+        ollama_running=ollama_ok,
+        ollama_models=ollama_models,
         recommended_model=rec_model,
         recommended_license_spdx="Apache-2.0" if rec_model else None,
         recommended_min_free_gb=min_free,
@@ -159,6 +218,31 @@ class VLMProvider(ABC):
         """Synthesize a grounded answer from cited detections, predictions, and graph edges."""
         del question, detections, predictions, graph_edges
         return ""
+
+    def describe_scene_keyframe(
+        self,
+        frame_jpeg: bytes,
+        timestamp_sec: float,
+        feed_name: str,
+    ) -> dict[str, Any] | None:
+        """Describe observable scene context from a face-blurred keyframe."""
+        del frame_jpeg, timestamp_sec, feed_name
+        return None
+
+    def describe_entity_crop(
+        self,
+        crop_jpeg_blurred: bytes,
+        label: str,
+        track_id: str,
+        time_range_sec: str,
+    ) -> dict[str, Any] | None:
+        """Describe observable clothing/objects/action from a face-blurred entity crop."""
+        del crop_jpeg_blurred, label, track_id, time_range_sec
+        return None
+
+    def unload_model(self) -> None:
+        """Best-effort hook to unload local VLM weights from RAM after sequential jobs."""
+        return
 
 
 class DisabledVLMProvider(VLMProvider):
@@ -293,6 +377,7 @@ class HttpVLMProvider(VLMProvider):
         allow_cloud_vlm: bool = False,
         api_key: str = "",
         timeout_sec: float = 20.0,
+        is_cloud: bool | None = None,
     ) -> None:
         parsed = urlparse(endpoint)
         host = (parsed.hostname or "").lower()
@@ -302,6 +387,8 @@ class HttpVLMProvider(VLMProvider):
             )
         self.endpoint = endpoint.rstrip("/")
         self.model_id = model_id
+        self.allow_cloud_vlm = allow_cloud_vlm
+        self.is_local = (not is_cloud) if is_cloud is not None else (host in self.LOCAL_HOSTS and not allow_cloud_vlm)
         self.api_key = api_key
         self.timeout_sec = timeout_sec
         self.last_latency_ms = 0.0
@@ -309,8 +396,10 @@ class HttpVLMProvider(VLMProvider):
     def status(self) -> dict[str, Any]:
         ok, lat, detail = self.health_check()
         return {
-            "mode": "real" if ok else "mock",
-            "model_id": self.model_id,
+            "mode": "real" if ok else "none",
+            "model_id": self.model_id if ok else "none",
+            "configured_model": self.model_id,
+            "is_cloud": not self.is_local,
             "endpoint": self.endpoint,
             "healthy": ok,
             "fallback_active": not ok,
@@ -321,8 +410,10 @@ class HttpVLMProvider(VLMProvider):
     def health_check(self) -> tuple[bool, float, str]:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         t0 = time.perf_counter()
+        if not self.is_local and not (self.allow_cloud_vlm and self.api_key.strip()):
+            return False, 0.0, "Cloud VLM requires explicit opt-in and a valid API key."
         try:
-            with httpx.Client(timeout=2.0) as client:
+            with httpx.Client(timeout=2.5) as client:
                 resp = client.get(f"{self.endpoint}/models", headers=headers)
                 resp.raise_for_status()
             lat = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -334,9 +425,18 @@ class HttpVLMProvider(VLMProvider):
             return False, lat, f"Endpoint unavailable: {exc}"
 
     def _chat(self, prompt_text: str, frame_jpegs: list[bytes]) -> str:
+        if self.is_local:
+            avail_gb = psutil.virtual_memory().available / (1024**3)
+            min_gb = 2.6 if "3b" in self.model_id.lower() else 1.5
+            if avail_gb < min_gb:
+                raise RuntimeError(
+                    f"Insufficient free RAM ({avail_gb:.2f} GB free, need >= {min_gb:.1f} GB) to load {self.model_id}."
+                )
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         content: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
         for jpg in frame_jpegs[:4]:
+            if not jpg:
+                continue
             b64 = base64.b64encode(jpg).decode("ascii")
             content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
         payload = {
@@ -354,6 +454,100 @@ class HttpVLMProvider(VLMProvider):
             msg = body["choices"][0].get("message", {})
             return str(msg.get("content", ""))
         return json.dumps(body)
+
+    def unload_model(self) -> None:
+        """Ask local Ollama runtime to unload model weights immediately after sequential VLM jobs."""
+        if not self.is_local:
+            return
+        root = self.endpoint.removesuffix("/v1")
+        try:
+            with httpx.Client(timeout=1.5) as client:
+                client.post(f"{root}/api/generate", json={"model": self.model_id, "keep_alive": 0})
+        except (httpx.HTTPError, ValueError):
+            pass
+
+    def describe_scene_keyframe(
+        self,
+        frame_jpeg: bytes,
+        timestamp_sec: float,
+        feed_name: str,
+    ) -> dict[str, Any] | None:
+        prompt = (
+            f"Describe only observable scene details in this video frame from '{feed_name}' at t={timestamp_sec:.1f}s. "
+            "Do NOT guess or mention any person's identity, name, race, ethnicity, age, gender, or emotion. "
+            "Faces are blurred. Respond strictly in JSON: "
+            "{\"caption\": \"short plain description\", \"confidence\": 0.0-1.0}."
+        )
+        raw = self._chat(prompt, [frame_jpeg])
+        parsed = _extract_json_dict(raw)
+        if parsed and parsed.get("caption"):
+            return {
+                "timestamp_sec": round(timestamp_sec, 2),
+                "caption": sanitize_vlm_text(str(parsed["caption"])),
+                "confidence": round(min(1.0, max(0.0, float(parsed.get("confidence", 0.75)))), 3),
+                "model_id": self.model_id,
+            }
+        text = sanitize_vlm_text(raw)
+        return (
+            {
+                "timestamp_sec": round(timestamp_sec, 2),
+                "caption": text,
+                "confidence": 0.65,
+                "model_id": self.model_id,
+            }
+            if text
+            else None
+        )
+
+    def describe_entity_crop(
+        self,
+        crop_jpeg_blurred: bytes,
+        label: str,
+        track_id: str,
+        time_range_sec: str,
+    ) -> dict[str, Any] | None:
+        prompt = (
+            f"Inspect this privacy-blurred crop for tracked {label} '{track_id}' ({time_range_sec}). "
+            "Describe ONLY observable attributes (clothing colors/type, objects carried, vehicle color/type) and plain action "
+            "(walking, standing, entering vehicle, carrying object, stationary). "
+            "STRICT GUARDRAIL: Do NOT mention identity, name, race, ethnicity, age, gender, or emotion. "
+            "Respond strictly in JSON: "
+            "{\"description\": \"...\", \"action_label\": \"walking|standing|...\", "
+            "\"relationships\": [{\"target_hint\": \"bag|car|...\", \"rel_type\": \"CARRYING|OPENING_DOOR|NEAR\", \"confidence\": 0.0-1.0}], "
+            "\"confidence\": 0.0-1.0}."
+        )
+        raw = self._chat(prompt, [crop_jpeg_blurred])
+        parsed = _extract_json_dict(raw)
+        if parsed:
+            rels = []
+            for r in parsed.get("relationships", []) or []:
+                if isinstance(r, dict) and r.get("rel_type"):
+                    rels.append(
+                        {
+                            "target_hint": sanitize_vlm_text(str(r.get("target_hint", ""))),
+                            "rel_type": re.sub(r"[^A-Z0-9_]", "_", str(r["rel_type"]).upper())[:32],
+                            "confidence": round(min(1.0, max(0.0, float(r.get("confidence", 0.7)))), 3),
+                        }
+                    )
+            return {
+                "track_id": track_id,
+                "description": sanitize_vlm_text(str(parsed.get("description", ""))),
+                "action_label": sanitize_vlm_text(str(parsed.get("action_label", ""))),
+                "relationships": rels,
+                "confidence": round(min(1.0, max(0.0, float(parsed.get("confidence", 0.75)))), 3),
+                "model_id": self.model_id,
+            }
+        text = sanitize_vlm_text(raw)
+        if not text:
+            return None
+        return {
+            "track_id": track_id,
+            "description": text,
+            "action_label": "",
+            "relationships": [],
+            "confidence": 0.65,
+            "model_id": self.model_id,
+        }
 
     def classify_site_feed(
         self,
@@ -426,11 +620,11 @@ class ResilientVLMProvider(VLMProvider):
     def __init__(
         self,
         primary: HttpVLMProvider | None,
-        fallback: MockVLMProvider | None = None,
-        configured_mode: str = "mock",
+        fallback: VLMProvider | None = None,
+        configured_mode: str = "none",
     ) -> None:
         self.primary = primary
-        self.fallback = fallback or MockVLMProvider()
+        self.fallback: VLMProvider = fallback or DisabledVLMProvider()
         self.configured_mode = configured_mode
         self._fallback_active = primary is None
         self._last_error = "" if primary is not None else f"ARGUS_VLM_PROVIDER={configured_mode}"
@@ -439,37 +633,76 @@ class ResilientVLMProvider(VLMProvider):
     def health_check(self) -> tuple[bool, float, str]:
         if self.primary is None:
             self._fallback_active = True
-            return False, 0.0, self._last_error or "Mock mode configured"
+            return False, 0.0, self._last_error or self.fallback.status().get("reason", "VLM disabled")
         ok, lat, detail = self.primary.health_check()
         self._fallback_active = not ok
         self._last_error = "" if ok else detail
         return ok, lat, detail
 
     def status(self) -> dict[str, Any]:
+        fb_status = self.fallback.status()
+        fb_mode = str(fb_status.get("mode", "none"))
         if self.primary is None:
             return {
-                "mode": "mock",
+                "mode": fb_mode,
                 "configured_provider": self.configured_mode,
                 "model_id": self.fallback.model_id,
+                "configured_model": self.fallback.model_id,
                 "endpoint": "in-process",
-                "healthy": True,
+                "healthy": fb_mode != "none",
                 "fallback_active": False,
                 "last_latency_ms": 0.0,
-                "reason": self._last_error or "MockVLMProvider configured",
+                "reason": self._last_error or fb_status.get("reason", "No VLM configured"),
             }
         ok, lat, detail = self.primary.health_check()
         self._fallback_active = not ok
         self._last_error = "" if ok else detail
         return {
-            "mode": "real" if ok else "mock",
+            "mode": "real" if ok else fb_mode,
             "configured_provider": self.configured_mode,
             "model_id": self.primary.model_id if ok else self.fallback.model_id,
+            "configured_model": self.primary.model_id,
+            "is_cloud": self.primary.is_local is False,
             "endpoint": self.primary.endpoint,
             "healthy": ok,
             "fallback_active": not ok,
             "last_latency_ms": lat,
             "reason": detail,
         }
+
+    def describe_scene_keyframe(
+        self, frame_jpeg: bytes, timestamp_sec: float, feed_name: str
+    ) -> dict[str, Any] | None:
+        if self.primary is not None:
+            try:
+                res = self.primary.describe_scene_keyframe(frame_jpeg, timestamp_sec, feed_name)
+                self._fallback_active = False
+                self._last_error = ""
+                return res
+            except (httpx.HTTPError, RuntimeError, ValueError, TimeoutError) as exc:
+                self._fallback_active = True
+                self._last_error = f"VLM keyframe job skipped: {exc}"
+                logger.warning(self._last_error)
+        return None
+
+    def describe_entity_crop(
+        self, crop_jpeg_blurred: bytes, label: str, track_id: str, time_range_sec: str
+    ) -> dict[str, Any] | None:
+        if self.primary is not None:
+            try:
+                res = self.primary.describe_entity_crop(crop_jpeg_blurred, label, track_id, time_range_sec)
+                self._fallback_active = False
+                self._last_error = ""
+                return res
+            except (httpx.HTTPError, RuntimeError, ValueError, TimeoutError) as exc:
+                self._fallback_active = True
+                self._last_error = f"VLM entity crop job skipped: {exc}"
+                logger.warning(self._last_error)
+        return None
+
+    def unload_model(self) -> None:
+        if self.primary is not None:
+            self.primary.unload_model()
 
     def classify_site_feed(
         self,
