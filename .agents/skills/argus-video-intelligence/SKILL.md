@@ -6,28 +6,28 @@ license: Apache-2.0
 compatibility: Local Python 3.11+ (uv), Node.js 20+, CPU-only (optional local Ollama OpenAI endpoint)
 metadata:
   author: Project Argus Maintainers
-  version: "0.3.1"
+  version: "0.4.0"
 ---
 
 # Project Argus Control-Plane Skill
 
-Project Argus turns raw video feeds into real-time alerts, grounded natural-language answers, and provenance-backed entity-relationship graphs where every edge carries a system-generated `basis` and H.264 clip link.
+Project Argus analyzes local video feeds on CPU (no Docker, no mock output) and produces an annotated H.264 playback video, continuous entity tracks with face-blurred thumbnails, a data-built chronological summary, and a provenance-backed entity-relationship network graph.
 
-## Architecture Split (Skill vs. Platform — D-001 / D-037)
+## Architecture Split (Skill vs. Platform — D-001 / D-037 / D-047)
 
+- **Default Pipeline (Analysis-Only — `D-047`)**: `video -> frame sampling (higher tracking FPS, IR grayscale aware) -> ONNX YOLOX-S (COCO-80) -> ByteKalmanTracker (tracklet merge) -> deterministic kinematic/spatial relationships -> annotated H.264 MP4 + run-isolated D3 graph`. Legacy alert/catalog/profiler features stay disabled unless `ARGUS_LEGACY_AGENT_MODE=true`.
 - **This Skill** (`.agents/skills/argus-video-intelligence/`): Portable agent instructions, schemas, templates, examples, and validator/scaffolding scripts loaded progressively on demand.
-- **Argus Platform** (`platform/`, `catalog/`, `evals/`, `scripts/`): Long-running FastAPI/React service, SQLite WAL + DuckDB + NetworkX stores, `AsyncClipEncoderPool`, and CPU ONNX inference pipelines.
+- **Argus Platform** (`platform/`, `catalog/`, `evals/`, `scripts/`): FastAPI/React service, SQLite WAL + DuckDB + NetworkX stores, `AsyncClipEncoderPool`, `ByteKalmanTracker`, and CPU ONNX pipelines.
 - **Install / Update Flow**: Workspace clones auto-discover `.agents/skills/argus-video-intelligence/`; standalone copies can also be installed into `~/.gemini/config/` (or `~/.claude/skills/argus-video-intelligence/`) using only relative paths and bundled `schemas/` & `templates/`.
 
 ## Honest Capability Status & Hardware Reality
 
 | Component | Status | Notes & Verified Limits |
 | :--- | :--- | :--- |
-| Core person / vehicle / zone / near-miss / abandoned object (`5` agents) | **Real (`real_detector`)** | Runs Apache-2.0 `yolox-s-coco` ONNX (CPU) + `IoUTracker` + spatial geometry. |
-| Fire, smoke, PPE, fall, OCR & Tier 2 review (`14` agents) | **VLM-dependent (`vlm_dependent`)** | Use color/aspect pre-triggers or stub OCR + VLM verification (`VLM: mock` fallback when Ollama/llama.cpp offline). |
-| Domain-specialized YAML specs (`41` agents) | **Experimental (`experimental`)** | Prompt/schema specs **disabled by default** until real weights and real-clip evals exist. |
-| Local VLM | **Configurable / Auto-Fallback** | Uses `MockVLMProvider` when free RAM < 2.8 GB (`moondream:v2`) or server offline; UI displays `VLM: mock` / `VLM: real`. |
-| 42-Feed CPU Throughput | **5.56 aggregate FPS** | `0.132` effective FPS/feed across 42 simultaneous feeds on 4-core/8-thread CPU (capped by sequential YOLOX-S CPU ONNX ~6.3 FPS; H.264 `ffmpeg` is async). |
+| Object Detection (`yolox-s-coco`) | **Real (`Apache-2.0`)** | OpenCV Zoo YOLOX-S COCO-80 ONNX (CPU, ~`35.8 MB`, ~`256 MB` RAM) with IR 3-channel normalization and per-class confidence tiers. |
+| Tracking (`ByteKalmanTracker`) | **Real (`ByteTrack` + Kalman)** | 8-state Kalman predictor, two-stage high (`0.32`) / low (`0.18`) confidence association, `18`-frame buffer, motion + appearance tracklet merger (`D-049`). |
+| Relationships & Summary | **Deterministic Geometry** | `NEAR`, `STAYS_NEAR`, `MOVES_TOWARD`, `MOVES_AWAY`, `OVERLAPS`, `CROSSES_PATH`, `ENTERS_FRAME`, `LEAVES_FRAME`, plus timeline summary built strictly from track data. |
+| Open-Vocabulary / VLM | **Disabled by Default (`no VLM`)** | `OWL-ViT`/`OWLv2` (`1.5–3 GB` RAM) & `GroundingDINO-Tiny` (`2–4 GB`) exceed low-RAM CPUs (`<1 GB` free headroom on host); `YOLO-World` is `GPL-3.0`. Local HTTP VLM optional; zero mock output in real runs. |
 | Local Auth | **Real (Argon2id)** | Local users, CLI bootstrap (`scripts/init_admin.py`), rate-limited login, refresh rotation, AES-256-GCM feed URIs. |
 
 ## Core Workflows

@@ -1,6 +1,8 @@
-# Project Argus — Multi-Agent Video Intelligence Platform
+# Project Argus — Local Video Analysis & Relationship Graph Tool
 
-Argus is an industry-agnostic, multi-agent video intelligence platform that runs **100% locally on Windows/Linux CPU** with **no Docker and no external services**. It infers site context, schedules tiered AI agents, emits deduplicated alerts, answers natural-language queries with cited clips, and constructs an explainable network graph where every edge states its system-generated **basis** and links to a browser-playable evidence clip.
+Argus is an open-source, **100% local CPU video analysis and entity-relationship graph tool** (no Docker, no cloud requirement, no mock/synthetic output on real videos). Upload or pick a video clip and Argus detects and tracks people, vehicles, and everyday COCO-80 objects using Apache-2.0 ONNX inference (`yolox-s-coco`) and a `ByteKalmanTracker`, computes deterministic spatial/kinematic relationships (`NEAR`, `STAYS_NEAR`, `MOVES_TOWARD`, `MOVES_AWAY`, `OVERLAPS`, `CROSSES_PATH`, `ENTERS_FRAME`, `LEAVES_FRAME`) with exact `basis` explanations, builds a chronological timeline summary from the data, and renders an interactive D3 network graph synchronized with annotated H.264 video playback.
+
+*(Optional legacy multi-agent alerting, 60-agent catalog, Sankey reuse, and site profiling are disabled by default and kept behind `ARGUS_LEGACY_AGENT_MODE=true`.)*
 
 > **Architecture & Decisions**: See [`docs/plan/`](docs/plan/00-summary.md) and [`docs/decisions.md`](docs/decisions.md).
 
@@ -72,18 +74,18 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 
 ---
 
-## Honest Status & Known Limits (`v0.3.1`)
+## Honest Status & Known Limits (`v0.4.0`)
 
 | Area | Current Status | Details & Evidence |
 | :--- | :--- | :--- |
-| **Agent Catalog (`60` YAMLs)** | **`5 real_detector`** / **`14 vlm_dependent`** / **`41 experimental`** | Only `real_detector` (`person-tracker-core`, `vehicle-tracker-core`, `intrusion-zone-breach`, `forklift-person-near-miss`, `abandoned-object-detector`) and `vlm_dependent` run by default; all `41 experimental` scaffolds set `enabled_by_default: false`. |
-| **CPU Vision Runtime** | **Real ONNX (`Apache-2.0`)** | When `yolox_s.onnx` is present, detection runs **exclusively** on OpenCV Zoo YOLOX-S ONNX (~6.3 FPS single-thread CPU) mapped honestly (`person`, `car`, `motorcycle`, `bus`, `truck`, `object`) with zero synthetic heuristic fallback unless explicitly opted in (`ARGUS_ALLOW_HEURISTIC_FALLBACK=true`); async `AsyncClipEncoderPool` draws bounding boxes/IDs and encodes browser-playable H.264 MP4s (`imageio-ffmpeg`). |
-| **UI & D3 Network Graph** | **3-Step Flow + D3 Graph Clone** | Beginner 3-step workflow (`1. Upload or Choose Video` -> `2. Analysis Progress` -> `3. Results`) with annotated MP4 playback, timestamp-synced alerts, clickable edge evidence video clips, Louvain community detection, and D3 force-directed graph (`G-01`–`G-21` in [`docs/graph-clone-spec.md`](docs/graph-clone-spec.md)). |
-| **Local VLM (`Tier 2` & NL Query)** | **Configurable Real (`Ollama`/`llama.cpp`) with Honest Mock Flag** | OpenAI-compatible `HttpVLMProvider` + `ResilientVLMProvider` auto-falls back to `MockVLMProvider` when endpoint is offline or free RAM `< 2.6 GB`. Mock alerts are strictly marked **`unverified (mock VLM)`**, never confirmed, and never escalated to `critical`. |
-| **Authentication & RBAC** | **Real Local Accounts** | Argon2id password hashing, first-run interactive setup (`init_admin.py` / UI bootstrap), `429` brute-force lockouts, rotating refresh tokens, and AES-256-GCM feed secret encryption. |
-| **42-Feed Local CPU Soak** | **Real Measured Benchmark** | Verified 42 concurrent feeds (`0` dropped clips, `0` unacked bus backlog, `301.96 MB` RSS) at **`5.56` aggregate FPS** (`0.132` effective FPS/feed, alert p95 `1930.85 ms`, query p95 `7.49 ms`). YOLOX-S CPU throughput is the primary scaling limit on single-process CPU hosts. |
-| **Real-Footage Behavior & Limits** | **Empirically Observed (Unscored Ground Truth)** | Tested locally on three Apache-2.0 OpenCV videos (`tree.avi` swaying foliage -> `0` detections; `VID00003-20100701-2204.avi` night fireworks -> `0` detections; `vtest.avi` pedestrian CCTV -> real `person`/`car`/`truck` boxes and `0` false forklifts/fires/PPE alarms, with `IoUTracker` ID fragmentation across 0.5s sample steps). Real-world precision/recall requires user-marked `review_sheet.csv` ground truth. |
-| **Cross-Camera Re-ID** | **Disabled by Default (`reid_opt_in=false`)** | Scaffold/opt-in contract only; anonymous per-camera track IDs are enforced by default. |
+| **Default Pipeline** | **Analysis-Only (`run_id` isolated)** | `video -> continuous frame sampling (default 10 fps) -> yolox-s-coco ONNX -> ByteKalmanTracker (tracklet merge) -> deterministic relationships -> annotated H.264 MP4 + data summary + D3 graph`. Legacy alert/agent/Sankey/profiler subsystems default **OFF** (`ARGUS_LEGACY_AGENT_MODE=false`). |
+| **CPU Object Detector (`Apache-2.0`)** | **YOLOX-S COCO-80 (`35.8 MB` ONNX)** | Maps all 80 COCO classes with 3-channel night-IR grayscale support and per-class confidence tiers (`0.18` candidate sensitivity for core actors/vehicles with temporal confirmation to filter 1–2 frame glare; `0.35–0.78` for cluttered background classes). No heuristic blobs unless explicitly opted in. |
+| **Open-Vocabulary Evaluation** | **Evaluated — Deferred on Low-RAM CPU** | Measured `0.63 GB` free RAM (`7.84 GB` total). `YOLO-World` is `GPL-3.0` (excluded by default policy); `OWLv2` (`1.5–3 GB` RAM) and `GroundingDINO-Tiny` (`2–4 GB` RAM) exceed CPU headroom. Argus uses COCO-80 cleanly and states this class scope honestly (`D-048`). |
+| **Multi-Object Tracker** | **ByteKalman + Tracklet Merger** | 8-state `[cx, cy, w, h, vx, vy, vw, vh]` Kalman predictor, high/low confidence two-stage association, `18`-frame lost buffer, motion+appearance tracklet merging, coarse vehicle class unification (`car`/`truck`/`bus`), and face-blurred thumbnail crops. |
+| **UI & Synchronized D3 Graph** | **Video + Time Slider + Flash Cards** | 3-step analysis flow with run-ID isolation, synchronized video/graph time scrubber, data-built timeline chips, interactive D3 network graph, entity flash cards (class, first/last seen, duration, face-blurred crop, connections with `basis` + `Play Clip`), and no mock labels. |
+| **Local VLM (`Tier 2` / NL)** | **`no VLM` by default (Optional HTTP)** | Defaults to `ARGUS_VLM_PROVIDER=none` (`"no VLM active"`). Never emits `"mock"` output on real runs. Real local `Ollama`/`llama.cpp` endpoints are opt-in when hardware RAM allows. |
+| **Real-Footage Observed Behavior** | **Verified on Real Clips (No Bundled Ground-Truth Dataset)** | Verified end-to-end on user's night-IR `640x360` 15fps driveway clip (`8MP-4K-Dahua-SnapYT.App.mp4`, `11.9s`): **1 continuous moving person (`Person-1`), 1 static parked car (`Car-1`), `3` graph nodes total (`<= 6`), `6–7` geometric/kinematic edges with exact basis strings, `0` fake forklifts/trailers/PPE/fire/alert nodes**. Also verified on OpenCV `vtest.avi`, `tree.avi`, and `VID00003-20100701-2204.avi`. Ground-truth precision/recall metrics require labeled local clips via `review_sheet.csv`. |
+| **Authentication & Security** | **Real Local Accounts (`Argon2id`)** | Argon2id password hashing, first-run admin bootstrap, `429` brute-force lockouts, rotating refresh tokens, and AES-256-GCM feed secret encryption. |
 
 ---
 
@@ -96,8 +98,8 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 - **Contribution CLI & Guardrails**: Scaffold new agents, capability skills, industries, and prompts via `scripts/argus_cli.py`, and read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/clip-privacy-rules.md`](docs/clip-privacy-rules.md).
 - **Governance, Security & Release Verification**:
   - [`GOVERNANCE.md`](GOVERNANCE.md) | [`SECURITY.md`](SECURITY.md) | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | [`NOTICE`](NOTICE) | [`CHANGELOG.md`](CHANGELOG.md)
-  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.3.1.cdx.json`](docs/sbom-0.3.1.cdx.json)
-  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.3.1-manifest.json`
+  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.4.0.cdx.json`](docs/sbom-0.4.0.cdx.json)
+  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.4.0-manifest.json`
 
 > **Trademark & Naming Note**: Before launching commercial offerings, hosted services, or public brand domains under the name **"Argus"** / **"Project Argus"**, maintainers or adopters should independently verify trademark registrations and domain availability in their target jurisdictions.
 

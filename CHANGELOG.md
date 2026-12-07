@@ -2,6 +2,16 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.4.0] - 2026-12-07 (Analysis-Only Video Relationship Engine, ByteKalman Tracker & Night-IR Verification)
+
+### Added & Changed
+- **Analysis-Only Default Pipeline (`D-047`)**: Replaced multi-agent/alert/mock startup defaults with `video -> continuous frame sampling -> yolox-s-coco ONNX -> ByteKalmanTracker -> deterministic geometric relationships -> annotated H.264 MP4 + data summary + run-isolated D3 graph`. Gated legacy multi-agent alerts, 60-agent catalog, Sankey, site profiler, and mock VLM behind `ARGUS_LEGACY_AGENT_MODE=true` (OFF by default). Default `ARGUS_VLM_PROVIDER=none` (`no VLM active`).
+- **Strict `run_id` Isolation**: Added `AnalysisRunRecord`, SQLite `analysis_runs` table, `/api/v1/runs`, `/api/v1/runs/{run_id}/results`, `/api/v1/capabilities`, and `run_id` filtering on `/api/v1/graph/subgraph` so demo or previous videos never leak into an active analysis.
+- **ByteTrack + 8-State Kalman Tracker & Privacy Crops (`D-049`)**: Implemented `ByteKalmanTracker` (`platform/services/inference_worker/tracker.py`) with high/low confidence two-stage association, `18`-frame lost track buffer, vehicle class unification (`car`/`truck`/`bus`), motion+appearance tracklet merging, temporal glare filtering, and face-blurred entity thumbnails (`save_privacy_crop`).
+- **Night-IR Grayscale & COCO-80 (`D-048`, `D-049`)**: Added 3-channel grayscale IR preprocessing, per-class confidence tiers across all 80 COCO classes, and evaluated open-vocabulary CPU options (`OWL-ViT`/`GroundingDINO` exceed low-RAM CPU budget; `YOLO-World` is `GPL-3.0`).
+- **Deterministic Relationship Engine & Data Summary (`D-049`)**: Implemented `build_entity_relationship_graph` (`NEAR`, `STAYS_NEAR`, `MOVES_TOWARD`, `MOVES_AWAY`, `OVERLAPS`, `CROSSES_PATH`, `ENTERS_FRAME`, `LEAVES_FRAME`) merging repeated edges per pair with counts, `time_ranges`, `duration_sec`, `basis`, and chronological summary text without LLM calls or `Event` nodes.
+- **UI Synchronized Video-Graph Experience & Entity Flash Cards (`D-050`)**: Removed `Alerts`, `Catalog`, `Sankey`, and `Agents` from main nav; added synchronized video+graph time slider, multi-edge curve separation, entity flash cards (class, first/last seen, duration, motion state, blurred crop, `Play Clip` on connections), and end-to-end Playwright verification on user's night-IR `8MP-4K-Dahua-SnapYT.App.mp4`.
+
 ## [0.3.1] - 2026-12-07 (D3 Network Graph Clone, 3-Step Beginner UI & Real-Footage Hardening)
 
 ### Changed & Fixed
