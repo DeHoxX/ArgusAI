@@ -1,0 +1,161 @@
+schema_version: '1.0'
+agents:
+- id: construction-equipment-person-proximity
+  name: Vehicle-Worker Proximity
+  description: Emits WORKS_NEAR_EQUIPMENT edges when ground crew work near trucks/vehicles.
+  domains:
+  - construction_site
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - truck
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - WORKS_NEAR_EQUIPMENT
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:crew_to_vehicle_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: construction-site-entry-flow
+  name: Site Entry Flow
+  description: Measures inward vs outward transit of people and trucks at site boundaries.
+  domains:
+  - construction_site
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - truck
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - site_entry_flow
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:boundary_transit_counts
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: construction-static-machinery-dwell
+  name: Static Vehicle Dwell
+  description: Quantifies stationary vs active heavy vehicle time on site.
+  domains:
+  - construction_site
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - truck
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - static_truck_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:stationary_truck_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: construction-crew-clustering
+  name: Crew Spatial Clustering
+  description: Links co-working ground crew operating within close radius (WORKS_WITH).
+  domains:
+  - construction_site
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - WORKS_WITH
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:crew_pair_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: construction-ppe-hardhat-custom
+  name: Hard-Hat & Vest Compliance
+  description: Requires dedicated construction PPE ONNX detector.
+  domains:
+  - construction_site
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - hard_hat
+    - hi_vis_vest
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: ppe-vest-helmet-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - hardhat_rate
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:ppe_hardhat_onnx
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: construction-crane-swing-vlm
+  name: Crane & Excavation VLM
+  description: Describes heavy machinery/scaffolding activity via active VLM.
+  domains:
+  - construction_site
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_construction_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_site_scene
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

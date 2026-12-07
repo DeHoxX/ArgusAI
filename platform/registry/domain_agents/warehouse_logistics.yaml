@@ -1,0 +1,165 @@
+schema_version: '1.0'
+agents:
+- id: warehouse-bay-vehicle-dwell
+  name: Loading Bay Vehicle Dwell
+  description: Measures truck and vehicle dwell duration inside bays and yards.
+  domains:
+  - warehouse_logistics
+  sub_types:
+  - loading_dock
+  - yard
+  requires:
+    detector_classes:
+    - truck
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - bay_vehicle_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:stationary_freight_vehicle_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: warehouse-aisle-throughput-flow
+  name: Aisle Worker Throughput
+  description: Counts moving workers and measures aisle traversal speeds.
+  domains:
+  - warehouse_logistics
+  sub_types:
+  - aisle_racking
+  - sorting
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - aisle_moving_workers
+    - mean_aisle_speed
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:worker_aisle_velocity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: warehouse-crew-vehicle-proximity
+  name: Crew-Vehicle Proximity
+  description: Links workers moving or standing near freight trucks/vehicles (WORKS_NEAR_VEHICLE).
+  domains:
+  - warehouse_logistics
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - truck
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - WORKS_NEAR_VEHICLE
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:worker_vehicle_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: warehouse-staging-congestion
+  name: Staging Zone Clustering
+  description: Detects co-located workers around sorting/packing benches (CO_STAGING).
+  domains:
+  - warehouse_logistics
+  sub_types:
+  - sorting
+  - loading_dock
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - CO_STAGING
+    metrics:
+    - staging_cluster_peak
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:worker_cluster_centroid
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: warehouse-forklift-safety-custom
+  name: Forklift & Pallet Proximity
+  description: Tracks industrial forklifts via dedicated non-COCO forklift ONNX weights.
+  domains:
+  - warehouse_logistics
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - forklift
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: forklift-onnx-v1
+  outputs:
+    node_attributes: []
+    edge_types:
+    - FORKLIFT_NEAR_PERSON
+    metrics: []
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:forklift_detector_geometry
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: warehouse-pallet-inventory-vlm
+  name: Pallet & Carton Context VLM
+  description: Describes pallet stacking and loading bay status via active VLM.
+  domains:
+  - warehouse_logistics
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_warehouse_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_bay_scene
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

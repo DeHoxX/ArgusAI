@@ -1,0 +1,165 @@
+schema_version: '1.0'
+agents:
+- id: transit-concourse-flow-directions
+  name: Concourse Bidirectional Flow
+  description: Splits commuter traffic into dominant directional streams.
+  domains:
+  - public_transport
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - bidirectional_commuter_split
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:commuter_heading_clusters
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: transit-platform-dwell-density
+  name: Platform Wait Density
+  description: Separates stationary waiting passengers from boarding movers.
+  domains:
+  - public_transport
+  sub_types:
+  - station_platform
+  - bus_stop
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - waiting_vs_moving_ratio
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:platform_stationary_share
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: transit-vehicle-boarding-proximity
+  name: Transit Boarding Proximity
+  description: Connects passengers approaching stopped buses or trains (BOARDS_TRANSIT).
+  domains:
+  - public_transport
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - bus
+    - train
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - BOARDS_TRANSIT
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:commuter_transit_vehicle_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: transit-luggage-accompaniment
+  name: Luggage Accompaniment
+  description: Links travelers to moving suitcases/backpacks (CARRIES_LUGGAGE).
+  domains:
+  - public_transport
+  sub_types:
+  - airport
+  - concourse
+  - station_platform
+  requires:
+    detector_classes:
+    - person
+    - suitcase
+    - backpack
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - CARRIES_LUGGAGE
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:person_bag_co_travel
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: transit-unattended-bag-custom
+  name: Unattended Bag Association
+  description: Requires custom long-horizon bag-owner persistence detector.
+  domains:
+  - public_transport
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - suitcase
+    - backpack
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: luggage-ownership-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - unaccompanied_bags
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:bag_ownership_tracker
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: transit-crowd-bottleneck-vlm
+  name: Terminal Crowd Context VLM
+  description: Describes terminal gate bottlenecks via active VLM.
+  domains:
+  - public_transport
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_transit_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_terminal_scene
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

@@ -1,0 +1,167 @@
+schema_version: '1.0'
+agents:
+- id: parking-static-vehicle-dwell
+  name: Static Vehicle Dwell
+  description: Measures parked duration per vehicle and separates long-stay stalls.
+  domains:
+  - parking_lot
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - car
+    - truck
+    - bus
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - parked_dwell_sec
+    edge_types: []
+    metrics:
+    - parked_vehicle_count
+    - mean_parked_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:stationary_vehicle_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: parking-entry-exit-balance
+  name: Lot Entry/Exit Flow
+  description: Tracks moving vehicles entering/exiting across frame halves.
+  domains:
+  - parking_lot
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - car
+    - truck
+    - bus
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - circulating_vehicles
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:moving_vehicle_headings
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: parking-pedestrian-vehicle-proximity
+  name: Pedestrian-Vehicle Proximity
+  description: Links pedestrians walking past parked or moving vehicles (WALKS_NEAR_VEHICLE).
+  domains:
+  - parking_lot
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - car
+    - truck
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - WALKS_NEAR_VEHICLE
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:pedestrian_to_car_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: parking-moving-vs-parked-ratio
+  name: Parked vs Circulating Ratio
+  description: Computes parked-to-moving vehicle ratio across the clip.
+  domains:
+  - parking_lot
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - car
+    - truck
+    - bus
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - parked_vs_moving_ratio
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:vehicle_motion_partition
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: parking-plate-ocr-custom
+  name: Lot Plate Reader OCR
+  description: Requires custom ANPR license-plate OCR ONNX weights.
+  domains:
+  - parking_lot
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - license_plate
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: anpr-plate-ocr-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - plate_events
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: ocr:parking_anpr_crop
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: parking-stall-violation-vlm
+  name: Stall Alignment Context VLM
+  description: Assesses painted bay alignment via active VLM.
+  domains:
+  - parking_lot
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_parking_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_parking_lot
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

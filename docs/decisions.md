@@ -871,3 +871,24 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: User Hierarchical Domain Specialization spec (Item 2)
 
 
+## D-056 — Hierarchical Domain Agent Framework, Honest Requirement Gating, Real Agent Suite & Sankey Registry Sync
+- **Date**: 2026-12-07
+- **Phase**: v0.5.0 Hierarchical Domain Specialization (Item 3)
+- **Status**: accepted
+- **Context**: Needed a declarative, non-alert domain-agent framework running on top of detected tracks, geometry, `pose_mp.onnx`, and HSV torso clothing histograms—strictly selecting `selected_domain + general` agents, skipping unmet dependencies cleanly without fake outputs, enforcing strict privacy/ethics guardrails, and serving real registry counts in Sankey.
+- **Decision**:
+  - **Declarative Domain Agent Packs (`platform/registry/domain_agents/*.yaml`, `catalog/schemas/domain-agent.schema.json`)**: Declared **`101`** total domain/general agents across all 16 packs: **`71 real`** (`7 general` + `4–5 real` per each of the 15 domains), **`16 needs_vlm`**, **`13 needs_custom_model`** (for forklift, hardhat/vest PPE, shopping cart, parcel box, hand hygiene, scoreboard/ANPR OCR, unattended bag, badge reader, food gloves, thermal anomaly), and **`1 planned`** (`banking-door-sensor-planned`). Zero agents emit alerts.
+  - **Requirement-Gated Scheduler & Executors (`platform/services/inference_worker/domain_agents.py`)**:
+    - Evaluates `detector_classes` against active COCO-80 classes, `pose` against `models_cache/pose_mp.onnx`, `vlm` against live VLM availability (never mock), and `custom_model` against loaded custom weights; skips missing capabilities cleanly with `"skipped: needs ..."`.
+    - Agents from unselected domains/sub-types stay in `not_applicable`.
+    - Implemented real deterministic executors across all `71` `real` specs (`general` counts/dwell/flow/density/co-movement/lighting; `sports` player-ball proximity, `PASSES_TO`, torso clothing HSV `SAME_TEAM` grouping, speed/thirds; `traffic_road` directional counts, `FOLLOWS`, stopped dwell, counter-flow check, VRU proximity; `hospital_healthcare` `AT_BED`, `SEATED_AT`, `ATTENDS_BEDSIDE`, lazy `pose_mp.onnx` horizontal/upright geometry; plus real spatial/kinematic agents across all remaining 12 domains) plus pair-level edge aggregation (`aggregate_pair_edges`).
+  - **Strict Ethics Guardrails & Sankey Sync**: Updated `argus_common.contrib_cli` (`validate-contribution`) so domain agent packs validate against `domain-agent.schema.json`, reject race/ethnicity/nationality/religion/health-condition/age/gender/emotion/biometric-identity inference, and reject marking non-COCO custom classes as `maturity: real`. Updated `/api/v1/catalog/sankey` (`?scope=domains` + `domain_sankey` key) and added `/api/v1/domains` serving real registry counts (off main navigation, under Advanced).
+- **Alternatives considered**: Putting all 101 new YAML files into legacy `catalog/agents/`; rejected because legacy Phase 1–3 tests explicitly assert `len(agents) == 60` and schema `"1.0"` maturity names (`real_detector`, `vlm_dependent`, `experimental`), so separating `platform/registry/domain_agents/` preserves zero regression while allowing rich domain taxonomy.
+- **Reasoning**: Makes agent maturity, skipped capabilities, and privacy compliance machine-verified rather than documentation promises.
+- **Code/files affected**: `catalog/schemas/domain-agent.schema.json`, `platform/registry/domain_agents/*.yaml` (16 packs), `platform/services/inference_worker/domain_agents.py`, `platform/libs/argus_common/contrib_cli.py`, `platform/services/gateway/app.py`, `tests/unit/test_domain_agents.py`, `docs/decisions.md`.
+- **Consequences and risks**: Domains without bundled real clips (`hospital_healthcare`, `banking_atm`, `construction_site`, `hospitality`, `public_transport`, `perimeter_infrastructure`) were verified via deterministic synthetic track fixtures + real `pose_mp.onnx` rather than domain-specific raw camera feeds, and are clearly reported as synthetic-fixture verified.
+- **Revisit trigger**: Addition of real open-licensed footage for the remaining 6 domains or Apache-2.0 custom weights for PPE/forklift/OCR.
+- **Source**: User Hierarchical Domain Specialization spec (Item 3)
+
+
+

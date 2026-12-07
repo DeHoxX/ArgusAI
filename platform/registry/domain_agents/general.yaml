@@ -1,0 +1,219 @@
+schema_version: '1.0'
+agents:
+- id: general-entity-counts-by-class
+  name: Entity Counts by Class
+  description: Computes verified track counts grouped by COCO class and moving vs
+    stationary status.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - entity_counts_by_class
+    - moving_count
+    - static_count
+  maturity: real
+  license: Apache-2.0
+  basis_template: detector:yolox_s_coco+ByteKalmanTracker
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: general-track-dwell-time
+  name: Track Dwell Time
+  description: Measures first-to-last frame persistence and dwell bucket per tracked
+    node.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - dwell_sec
+    - dwell_bucket
+    edge_types: []
+    metrics:
+    - mean_dwell_sec
+    - max_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:track_span_seconds
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: general-dominant-flow-direction
+  name: Dominant Flow Direction
+  description: Computes net vector, 8-way compass direction, and average speed for
+    moving entities.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - flow_direction
+    - net_displacement
+    - mean_speed_norm_s
+    edge_types: []
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:start_end_centroid_vector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: general-spatial-density-profile
+  name: Spatial Density Profile
+  description: Computes peak concurrent tracked objects and spatial spread across
+    clip duration.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - peak_concurrent_entities
+    - spatial_spread_norm
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:synchronized_frame_occupancy
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: general-pair-interaction-summary
+  name: Pair Interaction Summary
+  description: Aggregates non-trivial proximity, approach, and crossing pairs across
+    entities.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - active_pair_count
+    - interaction_density
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:pairwise_trajectory_intervals
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: general-co-movement-grouping
+  name: Co-Movement Grouping
+  description: Creates CO_MOVES_WITH edges for moving tracks maintaining close gap
+    and aligned velocity.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - CO_MOVES_WITH
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:parallel_velocity(cos_sim,dist)
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: general-scene-lighting-profile
+  name: Scene Lighting Profile
+  description: Records clip lighting mode, night-IR grayscale flag, and camera ego-motion.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: false
+    geometry: false
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - lighting_mode
+    - camera_motion
+    - environment
+  maturity: real
+  license: Apache-2.0
+  basis_template: image_stats:hsv_luma_optical_flow
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: general-vlm-scene-narrative
+  name: VLM Scene Narrative
+  description: Generates natural-language scene synthesis when a real VLM is active.
+  domains:
+  - general
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: false
+    geometry: false
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_narrative
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_keyframe_inference
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

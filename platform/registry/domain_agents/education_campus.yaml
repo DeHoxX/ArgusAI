@@ -1,0 +1,168 @@
+schema_version: '1.0'
+agents:
+- id: education-classroom-seating-occupancy
+  name: Classroom Seating Occupancy
+  description: Associates students with chairs/desks (SEATED_AT) strictly anonymously.
+  domains:
+  - education_campus
+  sub_types:
+  - classroom
+  requires:
+    detector_classes:
+    - person
+    - chair
+    - dining table
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - SEATED_AT
+    metrics:
+    - seated_count
+    - chair_count
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_chair_desk_overlap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: education-hallway-transition-surge
+  name: Hallway Flow Surge
+  description: Measures corridor walking flow volume and speed balance between rooms.
+  domains:
+  - education_campus
+  sub_types:
+  - corridor
+  - campus_road
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - peak_corridor_flow
+    - mean_speed
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:hallway_flow_density
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: education-desk-device-cooccurrence
+  name: Desk Device Co-Occurrence
+  description: Links occupants near laptops/books (USES_MATERIAL).
+  domains:
+  - education_campus
+  sub_types:
+  - classroom
+  requires:
+    detector_classes:
+    - person
+    - laptop
+    - book
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - USES_MATERIAL
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_device_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: education-campus-path-vru-mix
+  name: Campus Path VRU Mix
+  description: Tracks pedestrian-bicycle/car co-presence on campus paths (SHARES_PATH).
+  domains:
+  - education_campus
+  sub_types:
+  - campus_road
+  - playground
+  requires:
+    detector_classes:
+    - person
+    - bicycle
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - SHARES_PATH
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:campus_vru_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: education-playground-activity-balance
+  name: Recreation Activity Balance
+  description: Quantifies moving vs stationary ratio across outdoor campus yards.
+  domains:
+  - education_campus
+  sub_types:
+  - playground
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - moving_share
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:moving_vs_static_ratio
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: education-classroom-presentation-vlm
+  name: Classroom Activity Context VLM
+  description: Describes room layout and whiteboard setup via active VLM.
+  domains:
+  - education_campus
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_campus_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_classroom_frame
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

@@ -1330,9 +1330,30 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             )
         return out
 
+    @app.get("/api/v1/domains")
+    def list_domains_registry(_caller: AuthCaller) -> dict[str, Any]:
+        """Return declarative 16-domain taxonomy, sub-types, and agent summary counts."""
+        from services.inference_worker.domain_agents import build_domain_sankey_data
+        from services.inference_worker.domain_classifier import load_domain_registry
+
+        domains_yaml = rt.repo_root / "platform" / "registry" / "domains.yaml"
+        agents_dir = rt.repo_root / "platform" / "registry" / "domain_agents"
+        return {
+            "domains": load_domain_registry(domains_yaml),
+            "sankey": build_domain_sankey_data(domains_yaml, agents_dir),
+        }
+
     @app.get("/api/v1/catalog/sankey")
-    def catalog_sankey(_caller: AuthCaller) -> dict[str, Any]:
-        """Compute cross-industry reuse Sankey nodes and links (Industries -> Categories -> Agents)."""
+    def catalog_sankey(_caller: AuthCaller, scope: str = "legacy") -> dict[str, Any]:
+        """Compute cross-industry/domain reuse Sankey nodes and links from declarative registries."""
+        from services.inference_worker.domain_agents import build_domain_sankey_data
+
+        domains_yaml = rt.repo_root / "platform" / "registry" / "domains.yaml"
+        agents_dir = rt.repo_root / "platform" / "registry" / "domain_agents"
+        domain_sankey = build_domain_sankey_data(domains_yaml, agents_dir)
+        if scope == "domains":
+            return domain_sankey
+
         agents = rt.store.list_agents(approved_only=True)
         industries = [
             i["industry_id"] for i in rt.store.list_industries() if i["industry_id"] != "generic-fallback"
@@ -1383,7 +1404,13 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             for (cat, aid), val in sorted(cat_agent_counts.items())
             if aid in set(top_agents)
         ]
-        return {"nodes": nodes, "links": links, "reuse_summary": reuse_rows, "maturity_counts": maturity_counts}
+        return {
+            "nodes": nodes,
+            "links": links,
+            "reuse_summary": reuse_rows,
+            "maturity_counts": maturity_counts,
+            "domain_sankey": domain_sankey,
+        }
 
     @app.get("/api/v1/alerts")
     def list_alerts(

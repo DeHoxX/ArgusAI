@@ -1,0 +1,200 @@
+schema_version: '1.0'
+agents:
+- id: hospital-bed-occupancy-dwell
+  name: Bed Occupancy & Dwell
+  description: Associates people near or overlapping detected beds with AT_BED edges
+    and dwell times.
+  domains:
+  - hospital_healthcare
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - bed
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - AT_BED
+    metrics:
+    - occupied_bed_count
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_bed_iou_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospital-lying-posture-pose
+  name: Lying Posture Geometry (Pose)
+  description: Uses Apache-2.0 BlazePose torso vector + bbox aspect ratio to measure
+    upright vs horizontal geometry only.
+  domains:
+  - hospital_healthcare
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: true
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - posture_geometry
+    - pose_confidence
+    edge_types: []
+    metrics:
+    - horizontal_posture_tracks
+  maturity: real
+  license: Apache-2.0
+  basis_template: pose:mediapipe_shoulder_hip_angle+aspect_ratio
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospital-corridor-flow-metrics
+  name: Corridor Flow Metrics
+  description: Measures hallway foot-traffic counts, directional balance, and transit
+    speeds.
+  domains:
+  - hospital_healthcare
+  sub_types:
+  - corridor
+  - reception
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - corridor_flow_split
+    - mean_walk_speed
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:corridor_heading_histogram
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospital-seating-waiting-density
+  name: Waiting Area Seating Density
+  description: Links seated people to chairs (SEATED_AT) and reports chair utilization.
+  domains:
+  - hospital_healthcare
+  sub_types:
+  - waiting_area
+  - reception
+  - ward
+  requires:
+    detector_classes:
+    - person
+    - chair
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - SEATED_AT
+    metrics:
+    - seated_ratio
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_chair_overlap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospital-bedside-care-proximity
+  name: Bedside Care Proximity
+  description: Detects moving persons approaching stationary bedside occupants (ATTENDS_BEDSIDE).
+  domains:
+  - hospital_healthcare
+  sub_types:
+  - ward
+  - icu_nursing_station
+  requires:
+    detector_classes:
+    - person
+    - bed
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - ATTENDS_BEDSIDE
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: interaction:moving_person_to_bedside
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospital-hand-hygiene-custom
+  name: Hand Hygiene Dispenser Use
+  description: Detects wall dispenser interactions requiring custom dispenser/hand
+    ONNX weights.
+  domains:
+  - hospital_healthcare
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - sanitizer_dispenser
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: hand-hygiene-dispenser-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - dispenser_visits
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:dispenser_action_detector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospital-clinical-equipment-vlm
+  name: Clinical Scene VLM Summary
+  description: Adds high-level spatial layout description via an active vision-language
+    model.
+  domains:
+  - hospital_healthcare
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - clinical_room_layout
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_non_diagnostic_layout
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

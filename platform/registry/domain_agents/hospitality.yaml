@@ -1,0 +1,168 @@
+schema_version: '1.0'
+agents:
+- id: hospitality-table-seating-occupancy
+  name: Table Seating & Dining Groups
+  description: Pairs seated guests with dining tables/chairs (SHARES_TABLE) anonymously.
+  domains:
+  - hospitality
+  sub_types:
+  - restaurant
+  - hotel_lobby
+  requires:
+    detector_classes:
+    - person
+    - chair
+    - dining table
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - SHARES_TABLE
+    metrics:
+    - table_groups
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:table_proximity_grouping
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospitality-luggage-person-pairing
+  name: Guest-Luggage Pairing
+  description: Connects travelers with suitcases/backpacks (CARRIES_LUGGAGE).
+  domains:
+  - hospitality
+  sub_types:
+  - hotel_lobby
+  - corridor
+  requires:
+    detector_classes:
+    - person
+    - suitcase
+    - backpack
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - CARRIES_LUGGAGE
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:co_moving_luggage_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospitality-lobby-corridor-flow
+  name: Lobby & Corridor Flow
+  description: Tracks guest directional arrivals and dwell in hotel lobbies.
+  domains:
+  - hospitality
+  sub_types:
+  - hotel_lobby
+  - corridor
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - lobby_flow_balance
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:lobby_centroid_heading
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospitality-station-dwell-balance
+  name: Kitchen/Service Dwell
+  description: Measures stationary station dwell near cups/bottles/appliances.
+  domains:
+  - hospitality
+  sub_types:
+  - kitchen
+  - restaurant
+  requires:
+    detector_classes:
+    - person
+    - cup
+    - bottle
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - service_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:station_dwell_summary
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospitality-hygiene-gloves-custom
+  name: Kitchen Glove Check
+  description: Requires custom kitchen hygiene glove detector weights.
+  domains:
+  - hospitality
+  sub_types:
+  - kitchen
+  requires:
+    detector_classes:
+    - gloves
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: food-gloves-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - glove_rate
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:glove_onnx_detector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: hospitality-service-bottleneck-vlm
+  name: Service Floor Bottleneck VLM
+  description: Summarizes dining/lobby queue layout when real VLM is active.
+  domains:
+  - hospitality
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_hospitality_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_dining_scene
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

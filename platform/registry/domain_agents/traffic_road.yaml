@@ -1,0 +1,208 @@
+schema_version: '1.0'
+agents:
+- id: traffic-directional-vehicle-count
+  name: Directional Vehicle Count
+  description: Counts vehicles grouped by 8-way travel heading along the roadway.
+  domains:
+  - traffic_road
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - car
+    - truck
+    - bus
+    - motorcycle
+    - bicycle
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - travel_heading
+    edge_types: []
+    metrics:
+    - vehicle_counts_by_heading
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:vehicle_net_vector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: traffic-following-distance-gap
+  name: Vehicle Following Gap
+  description: Emits FOLLOWS edges for vehicles moving in aligned lanes within bounded
+    separation.
+  domains:
+  - traffic_road
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - car
+    - truck
+    - bus
+    - motorcycle
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - FOLLOWS
+    metrics:
+    - mean_headway_gap_norm
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:aligned_heading_longitudinal_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: traffic-stopped-vehicle-dwell
+  name: Stopped Vehicle Dwell
+  description: Identifies stationary or queued vehicles on roads and records dwell
+    seconds.
+  domains:
+  - traffic_road
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - car
+    - truck
+    - bus
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - stopped_dwell_sec
+    edge_types: []
+    metrics:
+    - stopped_vehicle_count
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:near_zero_displacement_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: traffic-wrong-way-flow-check
+  name: Counter-Flow Trajectory Check
+  description: Flags tracks moving opposite to the consensus directional axis when
+    >=2 vehicles establish flow.
+  domains:
+  - traffic_road
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - car
+    - truck
+    - bus
+    - motorcycle
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - against_dominant_flow
+    edge_types: []
+    metrics:
+    - counter_flow_tracks
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:dot_product_vs_consensus_flow
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: traffic-vru-crosswalk-proximity
+  name: VRU Vehicle Proximity
+  description: Links pedestrians and cyclists coming near active road vehicles (VRU_NEAR_VEHICLE).
+  domains:
+  - traffic_road
+  sub_types:
+  - intersection
+  - urban_street
+  requires:
+    detector_classes:
+    - person
+    - bicycle
+    - motorcycle
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - VRU_NEAR_VEHICLE
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:vru_to_vehicle_min_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: traffic-plate-read-custom
+  name: ANPR License Plate OCR
+  description: Reads plate strings via custom ANPR weights (disabled in privacy-default
+    CPU mode).
+  domains:
+  - traffic_road
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - license_plate
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: anpr-plate-ocr-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - plate_reads
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: ocr:custom_anpr_pipeline
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: traffic-lane-violation-vlm
+  name: Intersection Context VLM
+  description: Summarizes road lane geometry and traffic congestion context with active
+    VLM.
+  domains:
+  - traffic_road
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_traffic_context
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_road_layout
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

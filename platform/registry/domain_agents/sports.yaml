@@ -1,0 +1,197 @@
+schema_version: '1.0'
+agents:
+- id: sports-player-ball-proximity
+  name: Player-Ball Proximity
+  description: Connects athletes to tracked sports balls when within spatial contact
+    radius.
+  domains:
+  - sports
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - sports ball
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - PLAYS_WITH_BALL
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:player_ball_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: sports-possession-pass-links
+  name: Possession Pass Links
+  description: Links sequential athletes who approach the same sports ball within
+    short transition windows.
+  domains:
+  - sports
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - sports ball
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - PASSES_TO
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:sequential_ball_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: sports-jersey-color-team-grouping
+  name: Jersey Color Team Grouping
+  description: Groups athletes by torso clothing HSV histogram into anonymous teams
+    with SAME_TEAM edges.
+  domains:
+  - sports
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - jersey_color_group
+    edge_types:
+    - SAME_TEAM
+    metrics:
+    - clothing_color_groups
+  maturity: real
+  license: Apache-2.0
+  basis_template: appearance_hsv:torso_clothing_histogram
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: sports-player-speed-spacing
+  name: Player Speed & Spacing
+  description: Measures per-player sprint peak velocity and mean nearest-player distance.
+  domains:
+  - sports
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - peak_speed_norm_s
+    - nearest_player_gap
+    edge_types: []
+    metrics:
+    - mean_player_spacing
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:player_velocity_and_nn_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: sports-court-zone-presence
+  name: Court Zone Presence
+  description: Summarizes left/center/right play-area presence balance across athlete
+    tracks.
+  domains:
+  - sports
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - dominant_court_third
+    edge_types: []
+    metrics:
+    - left_center_right_ratio
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:normalized_x_thirds_dwell
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: sports-referee-action-vlm
+  name: Referee Gesture & Play VLM
+  description: Describes referee signals and play phase using an active vision-language
+    model.
+  domains:
+  - sports
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_play_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_sports_frame
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: sports-scoreboard-ocr-custom
+  name: Scoreboard OCR Reader
+  description: Reads numeric game clock and score displays via a dedicated scoreboard
+    OCR model.
+  domains:
+  - sports
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - scoreboard
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: scoreboard-ocr-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - score_clock
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: ocr:scoreboard_digit_crop
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

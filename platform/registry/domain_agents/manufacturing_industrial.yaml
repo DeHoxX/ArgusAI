@@ -1,0 +1,167 @@
+schema_version: '1.0'
+agents:
+- id: manufacturing-station-dwell-balance
+  name: Station Dwell Balance
+  description: Measures static vs moving worker time share across plant workstations.
+  domains:
+  - manufacturing_industrial
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - station_dwell_sec
+    edge_types: []
+    metrics:
+    - static_worker_share
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:low_displacement_station_dwell
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: manufacturing-walkway-flow-direction
+  name: Walkway Flow Direction
+  description: Tracks plant corridor/aisle pedestrian flow directions and transit
+    speeds.
+  domains:
+  - manufacturing_industrial
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - walkway_direction_counts
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:worker_trajectory_heading
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: manufacturing-item-count-conveyor
+  name: Packaging Item Count
+  description: Counts detected bottles/containers and links workers handling items
+    (HANDLES_ITEM).
+  domains:
+  - manufacturing_industrial
+  sub_types:
+  - packaging
+  - production_line
+  requires:
+    detector_classes:
+    - person
+    - bottle
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - HANDLES_ITEM
+    metrics:
+    - detected_package_items
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_item_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: manufacturing-worker-clustering
+  name: Worker Team Clustering
+  description: Emits WORKS_NEAR edges when two workers operate within close station
+    spacing.
+  domains:
+  - manufacturing_industrial
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - WORKS_NEAR
+    metrics:
+    - co_working_pairs
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:worker_pair_station_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: manufacturing-ppe-compliance-custom
+  name: PPE Vest & Hardhat Detector
+  description: Checks hi-vis vest and hard-hat presence using custom PPE ONNX weights.
+  domains:
+  - manufacturing_industrial
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - hard_hat
+    - hi_vis_vest
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: ppe-vest-helmet-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - ppe_coverage
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:ppe_class_detector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: manufacturing-machine-state-vlm
+  name: Machine Cell State VLM
+  description: Interprets equipment status lights and line obstructions via active
+    VLM.
+  domains:
+  - manufacturing_industrial
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_machine_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_machine_crop
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

@@ -43,8 +43,19 @@ SECRET_RE = re.compile(
     r"(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|"
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|rtsp://[^:\s/]+:[^@\s/]+@)"
 )
-ALLOWED_BASIS_TYPES = {"spatial", "temporal", "interaction", "agent_output", "identity"}
+ALLOWED_BASIS_TYPES = {"spatial", "temporal", "kinematic", "semantic", "interaction", "agent_output", "identity"}
 ALLOWED_CLIP_PRIVACY = {"synthetic_no_pii", "cc0_blurred"}
+COCO_80_CLASSES = {
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
+    "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
+    "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
+    "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard",
+    "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+    "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
+    "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard",
+    "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase",
+    "scissors", "teddy bear", "hair drier", "toothbrush",
+}
 
 
 def _safe_slug(slug: str) -> str:
@@ -156,6 +167,18 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
     if not domains_schema_path.exists():
         domains_schema_path = REPO_ROOT / "catalog" / "schemas" / "domains.schema.json"
     domains_schema = json.loads(domains_schema_path.read_text(encoding="utf-8")) if domains_schema_path.exists() else None
+    dom_agent_schema_path = root / "catalog" / "schemas" / "domain-agent.schema.json"
+    if not dom_agent_schema_path.exists():
+        dom_agent_schema_path = REPO_ROOT / "catalog" / "schemas" / "domain-agent.schema.json"
+    dom_agent_schema = json.loads(dom_agent_schema_path.read_text(encoding="utf-8")) if dom_agent_schema_path.exists() else None
+    domains_yaml_path = root / "platform" / "registry" / "domains.yaml"
+    if not domains_yaml_path.exists():
+        domains_yaml_path = REPO_ROOT / "platform" / "registry" / "domains.yaml"
+    valid_domain_ids = (
+        {str(d["id"]) for d in (yaml.safe_load(domains_yaml_path.read_text(encoding="utf-8")) or {}).get("domains", [])}
+        if domains_yaml_path.exists()
+        else set()
+    )
     models_doc = yaml.safe_load((root / "catalog" / "models" / "models.yaml").read_text(encoding="utf-8"))
     models_by_id = {m["model_id"]: m for m in models_doc.get("models", [])}
     manifest_doc = yaml.safe_load((root / "evals" / "fixtures" / "clips_manifest.yaml").read_text(encoding="utf-8"))
@@ -198,7 +221,39 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
             errors.append(f"Expected YAML mapping root in '{fpath.name}'")
             continue
 
-        # Detect kind: Domain Registry, Capability Skill, Industry, or Agent
+        # Detect kind: Domain Agent Pack (or single Domain Agent), Domain Registry, Capability Skill, Industry, or legacy Agent
+        if "agents" in doc or ("id" in doc and "requires" in doc and "maturity" in doc):
+            pack = doc if "agents" in doc else {"schema_version": doc.get("schema_version", "1.0"), "agents": [doc]}
+            if dom_agent_schema is not None:
+                try:
+                    jsonschema.validate(instance=pack, schema=dom_agent_schema)
+                except jsonschema.ValidationError as exc:
+                    errors.append(f"[{fpath.name}] DomainAgent schema error: {exc.message}")
+            for ag in pack.get("agents", []):
+                if not isinstance(ag, dict):
+                    continue
+                aid = str(ag.get("id", "?"))
+                ag_json = json.dumps(ag)
+                if PROHIBITED_TRAIT_RE.search(ag_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in agent '{aid}': prohibited trait inference (race/ethnicity/religion/health/age/gender/identity)")
+                if EMOTION_RE.search(ag_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in agent '{aid}': emotion/expression inference forbidden")
+                if valid_domain_ids:
+                    for dom in ag.get("domains", []):
+                        if dom not in valid_domain_ids:
+                            errors.append(f"[{fpath.name}] Agent '{aid}' references unknown domain '{dom}'")
+                req = ag.get("requires", {})
+                mat = ag.get("maturity", "")
+                if mat == "real":
+                    if req.get("vlm"):
+                        errors.append(f"[{fpath.name}] Agent '{aid}' with requires.vlm=true must use maturity='needs_vlm'")
+                    if req.get("custom_model"):
+                        errors.append(f"[{fpath.name}] Agent '{aid}' requiring custom_model must use maturity='needs_custom_model'")
+                    for cls_name in req.get("detector_classes", []):
+                        if cls_name not in COCO_80_CLASSES:
+                            errors.append(f"[{fpath.name}] Agent '{aid}' uses non-COCO class '{cls_name}' and cannot declare maturity='real'")
+            continue
+
         if "domains" in doc:
             if domains_schema is not None:
                 try:

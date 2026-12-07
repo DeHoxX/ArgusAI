@@ -1,0 +1,163 @@
+schema_version: '1.0'
+agents:
+- id: banking-terminal-dwell-duration
+  name: Terminal Dwell Duration
+  description: Measures stationary standing duration per visitor in ATM/teller zones.
+  domains:
+  - banking_atm
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - terminal_dwell_sec
+    edge_types: []
+    metrics:
+    - max_terminal_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:stationary_visitor_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: banking-vestibule-single-occupancy
+  name: Vestibule Concurrency Check
+  description: Reports peak simultaneous visitors vs single-occupancy frames.
+  domains:
+  - banking_atm
+  sub_types:
+  - atm
+  - vault_corridor
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - peak_vestibule_occupancy
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:concurrent_visitor_count
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: banking-teller-queue-spacing
+  name: Queue Separation Check
+  description: Links queued visitors (QUEUED_WITH) and measures minimum inter-person
+    spacing.
+  domains:
+  - banking_atm
+  sub_types:
+  - branch_floor
+  - atm
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - QUEUED_WITH
+    metrics:
+    - min_queue_gap
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:stationary_queue_distance
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: banking-corridor-direction-check
+  name: Vestibule Flow Direction
+  description: Measures entry vs exit headings along lobby/corridor feeds.
+  domains:
+  - banking_atm
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vestibule_direction_split
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:visitor_heading_balance
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: banking-atm-tampering-vlm
+  name: ATM Enclosure Context VLM
+  description: Inspects terminal surroundings and enclosure activity visually via
+    active VLM.
+  domains:
+  - banking_atm
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_atm_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_kiosk_frame
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: banking-door-sensor-planned
+  name: Vault Door State Integration
+  description: Planned integration for door-contact telemetry paired with corridor
+    video.
+  domains:
+  - banking_atm
+  sub_types:
+  - vault_corridor
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: door-state-sensor
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - door_open_cycles
+  maturity: planned
+  license: Unassigned
+  basis_template: telemetry:door_sensor_sync
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

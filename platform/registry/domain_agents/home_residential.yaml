@@ -1,0 +1,166 @@
+schema_version: '1.0'
+agents:
+- id: home-driveway-vehicle-approach
+  name: Driveway Vehicle Approach
+  description: Detects persons approaching or pausing beside parked cars (APPROACHES_VEHICLE).
+  domains:
+  - home_residential
+  sub_types:
+  - driveway
+  - entrance
+  requires:
+    detector_classes:
+    - person
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - APPROACHES_VEHICLE
+    metrics:
+    - vehicle_approach_count
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:person_converging_to_parked_car
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: home-porch-dwell-departure
+  name: Entry Dwell & Departure
+  description: Summarizes visitor dwell duration and arrival/departure vector.
+  domains:
+  - home_residential
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - visit_dwell_sec
+    - entry_vector
+    edge_types: []
+    metrics:
+    - mean_visit_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:visitor_dwell_and_heading
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: home-pet-person-cooccurrence
+  name: Pet-Person Co-Occurrence
+  description: Links domestic pets (dog/cat) co-moving or staying near people (ACCOMPANIES_PET).
+  domains:
+  - home_residential
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - dog
+    - cat
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - ACCOMPANIES_PET
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_pet_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: home-night-ir-motion-profile
+  name: Night-IR Motion Profile
+  description: Records night-IR illumination continuity and track stability on residential
+    feeds.
+  domains:
+  - home_residential
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - night_ir_mode
+    - track_continuity
+  maturity: real
+  license: Apache-2.0
+  basis_template: image_stats:ir_grayscale_track_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: home-package-delivery-custom
+  name: Delivery Parcel Detector
+  description: Detects doorstep boxes/parcels via custom non-COCO package ONNX model.
+  domains:
+  - home_residential
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - delivery_package
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: parcel-box-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - parcel_present
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:parcel_onnx_detector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: home-visitor-context-vlm
+  name: Residential Context VLM
+  description: Generates plain-English doorway/yard context when real VLM is active.
+  domains:
+  - home_residential
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_home_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_residential_frame
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

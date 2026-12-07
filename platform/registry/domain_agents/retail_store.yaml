@@ -1,0 +1,165 @@
+schema_version: '1.0'
+agents:
+- id: retail-aisle-stop-dwell
+  name: Aisle Browse & Stop Dwell
+  description: Segments shoppers into pass-through vs stationary browsing pauses.
+  domains:
+  - retail_store
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - browsing_pause_sec
+    edge_types: []
+    metrics:
+    - browsing_shopper_count
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:low_speed_aisle_pause
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: retail-queue-clustering-density
+  name: Checkout Queue Clustering
+  description: Emits QUEUED_WITH edges for stationary shoppers spaced along a line.
+  domains:
+  - retail_store
+  sub_types:
+  - checkout
+  - aisle
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - QUEUED_WITH
+    metrics:
+    - queue_cluster_size
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:stationary_line_spacing
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: retail-entry-exit-balance
+  name: Store Entry/Exit Balance
+  description: Estimates left/right or vertical doorway flow directions across shopper
+    tracks.
+  domains:
+  - retail_store
+  sub_types:
+  - entrance
+  - aisle
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - inbound_vs_outbound_flow
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:doorway_vector_balance
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: retail-shelf-item-interaction
+  name: Shelf Item Interaction
+  description: Links shoppers close to detected bottles/bags/items (INTERACTS_WITH_ITEM).
+  domains:
+  - retail_store
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - bottle
+    - handbag
+    - backpack
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - INTERACTS_WITH_ITEM
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:shopper_item_gap
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: retail-pos-activity-vlm
+  name: Point-of-Sale Context VLM
+  description: Summarizes register/shelf replenishment scene context via active VLM.
+  domains:
+  - retail_store
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_retail_summary
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_store_scene
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: retail-cart-tracking-custom
+  name: Shopping Cart Tracker
+  description: Tracks shopping carts using custom non-COCO retail cart weights.
+  domains:
+  - retail_store
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - shopping_cart
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: retail-cart-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - active_carts
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:cart_onnx_detector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

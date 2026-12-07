@@ -1,0 +1,169 @@
+schema_version: '1.0'
+agents:
+- id: office-seating-utilization
+  name: Workstation Seating Utilization
+  description: Links seated occupants to detected chairs (OCCUPIES_SEAT) and computes
+    seat occupancy ratio.
+  domains:
+  - office_corporate
+  sub_types:
+  - open_office
+  - meeting_room
+  requires:
+    detector_classes:
+    - person
+    - chair
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - OCCUPIES_SEAT
+    metrics:
+    - occupied_seats
+    - total_chairs
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_chair_iou_containment
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: office-laptop-workstation-pairing
+  name: Laptop Workstation Pairing
+  description: Associates people with nearby laptops (USES_WORKSTATION).
+  domains:
+  - office_corporate
+  sub_types:
+  - open_office
+  - meeting_room
+  requires:
+    detector_classes:
+    - person
+    - laptop
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - USES_WORKSTATION
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:person_laptop_proximity
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: office-corridor-directional-flow
+  name: Office Corridor Flow
+  description: Computes directional transit counts and speeds through office corridors/lobbies.
+  domains:
+  - office_corporate
+  sub_types:
+  - corridor
+  - lobby
+  - open_office
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - corridor_transit_counts
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:hallway_centroid_flow
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: office-group-gathering-overlap
+  name: Meeting Group Co-Presence
+  description: Links stationary co-located people in offices/meeting rooms (MEETS_WITH).
+  domains:
+  - office_corporate
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - MEETS_WITH
+    metrics:
+    - stationary_group_count
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:stationary_person_cluster
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: office-badge-tailgating-custom
+  name: Badge Gate Tailgating
+  description: Requires custom badge reader/turnstile ONNX detector weights.
+  domains:
+  - office_corporate
+  sub_types:
+  - lobby
+  - corridor
+  requires:
+    detector_classes:
+    - badge_reader
+    - turnstile
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: access-gate-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - gate_crossings
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:turnstile_detector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: office-meeting-occupancy-vlm
+  name: Workspace Context VLM
+  description: Describes room usage (whiteboard/desk arrangement) via active VLM.
+  domains:
+  - office_corporate
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_office_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_workspace_frame
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true

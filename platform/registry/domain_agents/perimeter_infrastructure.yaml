@@ -1,0 +1,165 @@
+schema_version: '1.0'
+agents:
+- id: perimeter-boundary-approach-vector
+  name: Boundary Approach Vector
+  description: Measures whether moving tracks converge toward user boundary zones
+    or frame edges.
+  domains:
+  - perimeter_infrastructure
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes:
+    - boundary_approach
+    edge_types: []
+    metrics:
+    - converging_tracks
+  maturity: real
+  license: Apache-2.0
+  basis_template: kinematic:radial_boundary_vector
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: perimeter-static-dwell-duration
+  name: Boundary Dwell Persistence
+  description: Captures stationary loitering durations along perimeters.
+  domains:
+  - perimeter_infrastructure
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    - car
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - max_boundary_dwell_sec
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:perimeter_static_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: perimeter-gate-vehicle-person-cooccurrence
+  name: Gate Vehicle-Person Link
+  description: Links vehicles and personnel appearing concurrently at facility gates
+    (CO_OCCURS_AT_GATE).
+  domains:
+  - perimeter_infrastructure
+  sub_types:
+  - gate
+  - yard
+  requires:
+    detector_classes:
+    - person
+    - car
+    - truck
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types:
+    - CO_OCCURS_AT_GATE
+    metrics: []
+  maturity: real
+  license: Apache-2.0
+  basis_template: spatial:gate_co_presence
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: perimeter-low-light-track-continuity
+  name: Low-Light Track Continuity
+  description: Computes average observation continuity under night-IR or dim lighting.
+  domains:
+  - perimeter_infrastructure
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - person
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - mean_track_continuity_ratio
+  maturity: real
+  license: Apache-2.0
+  basis_template: temporal:observation_density_over_span
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: perimeter-thermal-anomaly-custom
+  name: Thermal Hotspot Anomaly
+  description: Requires custom radiometric/thermal camera anomaly weights.
+  domains:
+  - perimeter_infrastructure
+  sub_types:
+  - '*'
+  requires:
+    detector_classes:
+    - thermal_hotspot
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: false
+    custom_model: thermal-anomaly-onnx
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - thermal_hotspots
+  maturity: needs_custom_model
+  license: Custom-Model-Required
+  basis_template: custom:thermal_onnx
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
+- id: perimeter-fence-breach-vlm
+  name: Perimeter Context VLM
+  description: Provides boundary condition summary via active VLM.
+  domains:
+  - perimeter_infrastructure
+  sub_types:
+  - '*'
+  requires:
+    detector_classes: []
+    pose: false
+    tracker: true
+    geometry: true
+    vlm: true
+    custom_model: null
+  outputs:
+    node_attributes: []
+    edge_types: []
+    metrics:
+    - vlm_perimeter_notes
+  maturity: needs_vlm
+  license: VLM-Provider
+  basis_template: semantic:vlm_perimeter_frame
+  guardrails:
+    anonymous_tracks_only: true
+    prohibited_trait_attestation: true
