@@ -590,3 +590,19 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Release manifest (`releases/v0.3.0-manifest.json`) must be signed after final documentation edits so inventory hashes match `HEAD`.
 - **Revisit trigger**: Adding automated tagged GitHub Releases with OIDC provenance once maintainers enable GitHub Releases.
 - **Source**: Phase 3 Stage B3
+
+
+## D-040 — Governance, Privacy Rules, Community Templates, Honest Status & Trademark Note (Stage B4)
+- **Date**: 2026-12-07
+- **Phase**: Phase 3 (Stage B4)
+- **Status**: accepted
+- **Context**: Public release requires clear open-source governance, third-party notice/attribution, security reporting policy, privacy rules for evaluation clips, issue/PR templates enforcing guardrail checks, an honest capability/limit matrix in `README.md`, and a trademark verification reminder for the name "Argus".
+- **Decision**:
+  - Added `NOTICE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `GOVERNANCE.md`, `docs/clip-privacy-rules.md`, `.github/ISSUE_TEMPLATE/{agent,prompt,industry,eval_clip,bug_report}.md`, and `.github/PULL_REQUEST_TEMPLATE.md`.
+  - Updated `README.md` with the Honest Status & Known Limits table (`5 real_detector`, `14 vlm_dependent`, `41 experimental` = 60 agents, `5.56` aggregate FPS / `0.132` FPS/feed on 42-feed CPU soak, automatic VLM mock fallback when free RAM `< 2.6 GB`), governance links, and explicit advisory recommending independent trademark/domain verification for "Argus" before commercial branding (no trademark search was executed).
+- **Alternatives considered**: Putting all governance prose inside `README.md`.
+- **Reasoning**: Dedicated standard root files (`NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `GOVERNANCE.md`, `CODE_OF_CONDUCT.md`) and `.github/` templates integrate directly with GitHub community health profiles and PR guardrails.
+- **Code/files affected**: `NOTICE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `GOVERNANCE.md`, `docs/clip-privacy-rules.md`, `.github/ISSUE_TEMPLATE/*.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `README.md`, `docs/decisions.md`, `releases/v0.3.0-manifest.json`.
+- **Consequences and risks**: Contributors modifying `catalog/`, `.agents/`, or `README.md` prior to tagging `v0.3.0` must re-run `scripts/release_manifest.py sign` so checksums stay synchronized.
+- **Revisit trigger**: Performing a formal USPTO/EUIPO trademark check if Project Argus adopts branded hosted cloud offerings or Foundation stewardship.
+- **Source**: Phase 3 Stage B4

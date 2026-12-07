@@ -33,7 +33,18 @@ def build_file_inventory(root: Path) -> dict[str, str]:
                 continue
             rel = p.relative_to(root).as_posix()
             inv[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
-    for fname in ("README.md", "LICENSE", "Makefile", "pyproject.toml", "CHANGELOG.md"):
+    for fname in (
+        "README.md",
+        "LICENSE",
+        "NOTICE",
+        "CONTRIBUTING.md",
+        "CODE_OF_CONDUCT.md",
+        "SECURITY.md",
+        "GOVERNANCE.md",
+        "Makefile",
+        "pyproject.toml",
+        "CHANGELOG.md",
+    ):
         fp = root / fname
         if fp.exists():
             inv[fname] = hashlib.sha256(fp.read_bytes()).hexdigest()
