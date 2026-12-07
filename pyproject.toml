@@ -1,7 +1,7 @@
 [project]
 name = "argus-platform"
-version = "0.2.0"
-description = "Argus Phase 2: Local-only, industry-agnostic multi-agent video intelligence platform"
+version = "0.3.0"
+description = "Argus: Local-only, industry-agnostic multi-agent video intelligence platform"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"

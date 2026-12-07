@@ -572,3 +572,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Contributors proposing a brand-new eval clip ID must add its `synthetic_no_pii`/`cc0_blurred` entry to `evals/fixtures/clips_manifest.yaml` in the same PR.
 - **Revisit trigger**: Expanding `contrib_cli` into an installable PyPI wheel if Argus publishes separate Python CLI packages.
 - **Source**: Phase 3 Stage B2
+
+
+## D-039 — Zero-Docker CI, CycloneDX SBOM, License Audit & Signed Release Manifest (Stage B3)
+- **Date**: 2026-12-07
+- **Phase**: Phase 3 (Stage B3)
+- **Status**: accepted
+- **Context**: Public release requires reproducible dependency/model license auditing, CycloneDX SBOM output, secret scanning, hardened zero-Docker GitHub Actions workflows, CHANGELOG, and verifiable release checksums/signatures.
+- **Decision**:
+  - Added `.github/workflows/ci.yml` and `.github/workflows/pr-contribution-check.yml` using `permissions: contents: read`, no `pull_request_target`, SHA-pinned GitHub Actions (`actions/checkout`, `astral-sh/setup-uv`, `actions/setup-node`), and local-only `uv` + `npm` + `ruff` + `pytest` + contribution/license checks.
+  - Added `scripts/audit_licenses_and_sbom.py` producing CycloneDX 1.5 SBOM (`docs/sbom-0.3.0.cdx.json`) and markdown report (`docs/license-audit.md`), scanning Python (`56`), npm (`116`), and model (`15`) metadata plus secret regexes. Subprocess use of `imageio-ffmpeg`'s bundled `ffmpeg` executable keeps core Python dependencies permissive (`MIT`/`BSD`/`Apache-2.0`/`MPL-2.0`).
+  - Added `scripts/release_manifest.py` generating SHA-256 file inventories + Ed25519 signatures via `cryptography` (already installed) with ephemeral signing keys so zero private keys live in the repo; chose `cryptography` Ed25519 + SHA-256 over Cosign/GPG to preserve zero external binary requirements.
+  - Bumped `pyproject.toml` to `0.3.0` and added `CHANGELOG.md`.
+- **Alternatives considered**: Shipping GPG/Cosign workflows requiring host CLI installation or GitHub signing secrets before community launch.
+- **Reasoning**: Gives contributors deterministic local verification with existing Python tooling while supporting external CI key signing later.
+- **Code/files affected**: `.github/workflows/*.yml`, `scripts/audit_licenses_and_sbom.py`, `scripts/release_manifest.py`, `docs/sbom-0.3.0.cdx.json`, `docs/license-audit.md`, `CHANGELOG.md`, `pyproject.toml`, `tests/unit/test_release_and_hygiene.py`, `docs/decisions.md`.
+- **Consequences and risks**: Release manifest (`releases/v0.3.0-manifest.json`) must be signed after final documentation edits so inventory hashes match `HEAD`.
+- **Revisit trigger**: Adding automated tagged GitHub Releases with OIDC provenance once maintainers enable GitHub Releases.
+- **Source**: Phase 3 Stage B3

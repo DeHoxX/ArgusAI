@@ -1,0 +1,52 @@
+name: Argus CI (Local-Only Zero-Docker)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up uv & Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --extra dev
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d0673f4de13b030426873f # v4.2.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: platform/ui/package-lock.json
+
+      - name: Build React UI
+        working-directory: platform/ui
+        run: npm ci && npm run build
+
+      - name: Lint with Ruff
+        run: uv run ruff check platform tests scripts evals .agents/skills/argus-video-intelligence/scripts
+
+      - name: Validate Skill & Catalog Contributions
+        run: |
+          uv run python .agents/skills/argus-video-intelligence/scripts/validate_skill.py
+          uv run python scripts/argus_cli.py validate-contribution catalog/agents
+          uv run python scripts/argus_cli.py validate-contribution catalog/capability-skills
+
+      - name: Secret Scan & Dependency/Model License Audit
+        run: uv run python scripts/audit_licenses_and_sbom.py --check
+
+      - name: Run Full Test Suite
+        run: uv run pytest -v
