@@ -10,6 +10,60 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+COCO_CLASSES: tuple[str, ...] = (
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
+    "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
+    "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
+    "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard",
+    "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+    "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
+    "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard",
+    "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase",
+    "scissors", "teddy bear", "hair drier", "toothbrush",
+)
+
+
+def is_ir_grayscale(image: np.ndarray) -> bool:
+    """Detect monochrome / night-IR streams stored as 1-channel or equal-channel 3-channel frames."""
+    if image.ndim == 2:
+        return True
+    if image.shape[2] == 1:
+        return True
+    b, g, r = image[:, :, 0], image[:, :, 1], image[:, :, 2]
+    diff = max(
+        int(np.mean(np.abs(b.astype(np.int16) - g.astype(np.int16)))),
+        int(np.mean(np.abs(g.astype(np.int16) - r.astype(np.int16)))),
+    )
+    return diff <= 2
+
+
+def prepare_ir_or_lowres_bgr(
+    image: np.ndarray,
+    ir_enhance: bool = True,
+    upscale_min_dim: int = 280,
+) -> tuple[np.ndarray, bool]:
+    """Ensure 3-channel BGR, normalize crushed-range IR contrast gently, and upscale sub-280p frames."""
+    if image.ndim == 2 or image.shape[2] == 1:
+        bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        ir_flag = True
+    else:
+        bgr = image
+        ir_flag = is_ir_grayscale(image)
+
+    if ir_enhance and ir_flag:
+        gray = bgr[:, :, 0]
+        p5, p95 = np.percentile(gray, [5, 95])
+        if (p95 - p5) < 55.0:
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            eq = clahe.apply(gray)
+            bgr = cv2.cvtColor(eq, cv2.COLOR_GRAY2BGR)
+
+    h, w = bgr.shape[:2]
+    if ir_enhance and upscale_min_dim > 0 and min(h, w) < upscale_min_dim:
+        scale = float(upscale_min_dim) / max(1, min(h, w))
+        bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
+    return bgr, ir_flag
+
 
 @dataclass
 class RawDetection:
@@ -122,24 +176,38 @@ class IoUTracker:
         return results
 
 
+COCO_CORE_ACTORS_AND_VEHICLES = {"person", "bicycle", "car", "motorcycle", "bus", "train", "truck"}
+COCO_SCENE_OBJECTS = {
+    "traffic light", "stop sign", "bench", "bird", "cat", "dog", "horse", "cow", "sheep",
+    "backpack", "umbrella", "handbag", "suitcase", "skateboard", "chair", "couch",
+    "dining table", "laptop", "cell phone", "book", "bottle",
+}
+
+def _min_conf_for_coco_label(label: str, base_conf: float) -> float:
+    """Keep full sensitivity for people/vehicles while suppressing low-conf foliage/tableware noise."""
+    if label in COCO_CORE_ACTORS_AND_VEHICLES:
+        return base_conf
+    if label in COCO_SCENE_OBJECTS:
+        return max(base_conf, 0.35)
+    return max(base_conf, 0.78)
+
+
 class OnnxYoloxDetector:
-    """Real ONNX Runtime CPU YOLOX-S detector (Apache-2.0, COCO 80-class)."""
+    """Real ONNX Runtime CPU YOLOX-S detector (Apache-2.0, full COCO 80-class)."""
 
-    COCO_MAP: ClassVar[dict[int, str]] = {
-        0: "person",
-        2: "car",
-        3: "motorcycle",
-        5: "bus",
-        7: "truck",
-        24: "object",
-        26: "object",
-        28: "object",
-    }
+    COCO_MAP: ClassVar[dict[int, str]] = {idx: name for idx, name in enumerate(COCO_CLASSES)}
 
-    def __init__(self, model_path: Path, conf_thresh: float = 0.35, nms_thresh: float = 0.45) -> None:
+    def __init__(
+        self,
+        model_path: Path,
+        conf_thresh: float = 0.18,
+        nms_thresh: float = 0.45,
+        ir_enhance: bool = True,
+    ) -> None:
         self.model_path = model_path
         self.conf_thresh = conf_thresh
         self.nms_thresh = nms_thresh
+        self.ir_enhance = ir_enhance
         self.input_size = 640
         self.session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
         self.input_name = self.session.get_inputs()[0].name
@@ -159,10 +227,11 @@ class OnnxYoloxDetector:
         return np.concatenate(grids, 1).astype(np.float32), np.concatenate(expanded, 1).astype(np.float32)
 
     def detect(self, image_bgr: np.ndarray) -> list[RawDetection]:
-        orig_h, orig_w = image_bgr.shape[:2]
+        proc_bgr, is_ir = prepare_ir_or_lowres_bgr(image_bgr, ir_enhance=self.ir_enhance)
+        orig_h, orig_w = proc_bgr.shape[:2]
         ratio = min(self.input_size / orig_h, self.input_size / orig_w)
         new_w, new_h = int(orig_w * ratio), int(orig_h * ratio)
-        resized = cv2.resize(image_bgr, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+        resized = cv2.resize(proc_bgr, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
         padded = np.full((self.input_size, self.input_size, 3), 114, dtype=np.uint8)
         padded[:new_h, :new_w] = resized
 
@@ -203,6 +272,9 @@ class OnnxYoloxDetector:
             if cid not in self.COCO_MAP:
                 continue
             label = self.COCO_MAP[cid]
+            score_val = float(scores_f[idx])
+            if score_val < _min_conf_for_coco_label(label, self.conf_thresh):
+                continue
             x1, y1, x2, y2 = xyxy[idx]
             box_norm = [
                 round(float(np.clip(x1 / orig_w, 0.0, 1.0)), 4),
@@ -217,7 +289,11 @@ class OnnxYoloxDetector:
                     label=label,
                     bbox_norm=box_norm,
                     confidence=round(float(scores_f[idx]), 3),
-                    attributes={"detector": "yolox-s-coco", "aspect_ratio": round(bw / bh, 2)},
+                    attributes={
+                        "detector": "yolox-s-coco",
+                        "aspect_ratio": round(bw / bh, 2),
+                        "ir_grayscale": is_ir,
+                    },
                 )
             )
         return dets
@@ -290,6 +366,8 @@ class HybridCpuDetector:
         self,
         models_cache_dir: Path | None = None,
         allow_heuristic_fallback: bool = False,
+        conf_thresh: float = 0.18,
+        ir_enhance: bool = True,
     ) -> None:
         self.allow_heuristic_fallback = allow_heuristic_fallback
         self.fallback = CpuEntityDetector()
@@ -297,7 +375,9 @@ class HybridCpuDetector:
         if models_cache_dir is not None:
             yolox_path = models_cache_dir / "yolox_s.onnx"
             if yolox_path.exists():
-                self.onnx_yolox = OnnxYoloxDetector(yolox_path)
+                self.onnx_yolox = OnnxYoloxDetector(
+                    yolox_path, conf_thresh=conf_thresh, ir_enhance=ir_enhance
+                )
 
     @property
     def active_model_id(self) -> str:

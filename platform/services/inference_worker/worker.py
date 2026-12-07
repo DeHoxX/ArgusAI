@@ -26,8 +26,11 @@ from services.inference_worker.detectors import (
     IoUTracker,
     TrackedEntity,
     compute_appearance_embedding,
+    is_ir_grayscale,
 )
 from services.inference_worker.prompt_builder import render_prompt_template
+from services.inference_worker.relationships import build_entity_relationship_graph
+from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
 from services.inference_worker.vlm_client import VLMProvider
 from services.ingest.pipeline import (
     AsyncClipEncoderPool,
@@ -80,6 +83,9 @@ class InferencePipelineWorker:
         clip_encoder: AsyncClipEncoderPool | None = None,
         allow_heuristic_fallback: bool = False,
         disable_onnx: bool = False,
+        ir_enhance: bool = True,
+        tracker_high_conf: float = 0.32,
+        tracker_low_conf: float = 0.18,
     ) -> None:
         self.bus = bus
         self.object_store = object_store
@@ -90,11 +96,160 @@ class InferencePipelineWorker:
         self.detector = HybridCpuDetector(
             models_cache_dir=cache_dir,
             allow_heuristic_fallback=allow_heuristic_fallback,
+            conf_thresh=tracker_low_conf,
+            ir_enhance=ir_enhance,
         )
         self.tracker = IoUTracker()
+        self.byte_tracker = ByteKalmanTracker(
+            high_thresh=tracker_high_conf,
+            low_thresh=tracker_low_conf,
+        )
         self.clip_encoder = clip_encoder or AsyncClipEncoderPool()
         self._last_trigger_ts: dict[tuple[str, str], datetime] = {}
         self.last_annotated_uri_by_feed: dict[str, str] = {}
+
+    def run_video_analysis(
+        self,
+        run_id: str,
+        site: SiteConfig,
+        feed: FeedConfig,
+        sampled_frames: list[SampledFrame],
+        ring_buffer: ClipRingBuffer,
+    ) -> dict[str, Any]:
+        """Analysis-only default pipeline: detector -> ByteKalmanTracker -> relationships -> annotated MP4 (no alerts/mock)."""
+        if not sampled_frames:
+            return {
+                "run_id": run_id,
+                "nodes": [],
+                "edges": [],
+                "tracks": [],
+                "timeline_items": [],
+                "summary_text": "No video frames decoded.",
+                "annotated_clip_uri": "",
+                "raw_clip_uri": "",
+                "is_grayscale_ir": False,
+                "per_frame_detections": [],
+                "detector_model": self.detector.active_model_id,
+                "duration_sec": 0.0,
+                "fps": float(feed.target_fps),
+            }
+
+        self.byte_tracker.reset_feed(feed.feed_id)
+        clip_id = f"clip-{run_id}"
+        base_clip_uri, _kf_uris, _ring_offset_ms, _encode_fut = self.clip_encoder.submit_flush(
+            ring_buffer, self.object_store, site.site_id, feed.feed_id, clip_id, self.tmp_dir
+        )
+        det_model_id = self.detector.active_model_id
+        t0_ts = sampled_frames[0].timestamp
+        fps_src = max(float(sampled_frames[0].fps), 1.0)
+        total_duration_sec = max(
+            0.1, (sampled_frames[-1].frame_index - sampled_frames[0].frame_index) / fps_src
+        )
+        grayscale_flag = is_ir_grayscale(sampled_frames[0].image_bgr)
+        per_frame_detections: list[dict[str, Any]] = []
+
+        for sf in sampled_frames:
+            t_start = time.perf_counter()
+            t_sec = max(0.0, (sf.frame_index - sampled_frames[0].frame_index) / fps_src)
+            FRAMES_PROCESSED.labels(feed_id=feed.feed_id, tier="1").inc()
+            raw_dets = self.detector.detect(sf.image_bgr)
+            self.byte_tracker.update(
+                feed.feed_id,
+                raw_dets,
+                frame_index=sf.frame_index,
+                t_sec=t_sec,
+                image_bgr=sf.image_bgr,
+            )
+            INFERENCE_LATENCY.labels(model_id=det_model_id).observe(time.perf_counter() - t_start)
+            per_frame_detections.append(
+                {
+                    "frame_index": sf.frame_index,
+                    "t_sec": round(t_sec, 2),
+                    "detections": [
+                        {"label": d.label, "confidence": d.confidence, "bbox_norm": d.bbox_norm}
+                        for d in raw_dets
+                    ],
+                }
+            )
+
+        tracks = self.byte_tracker.finalize_and_merge_tracks(feed.feed_id)
+        rec_by_id = {
+            getattr(rec, "_assigned_id", ""): rec
+            for rec in self.byte_tracker.get_finalized_records(feed.feed_id)
+        }
+        for trk in tracks:
+            rec = rec_by_id.get(trk.track_id)
+            if rec is not None and rec.best_image_bgr is not None and rec.best_bbox_norm:
+                trk.thumbnail_uri = save_privacy_crop(
+                    rec.best_image_bgr,
+                    rec.best_bbox_norm,
+                    label=trk.label,
+                    track_id=trk.track_id,
+                    run_id=run_id,
+                    object_store=self.object_store,
+                )
+
+        # Build frame -> finalized box map so video overlay matches unified track IDs (Person-1, Car-1)
+        boxes_by_frame: dict[int, list[dict[str, Any]]] = {}
+        for trk in tracks:
+            for pt in trk.trajectory:
+                boxes_by_frame.setdefault(int(pt["frame_index"]), []).append(
+                    {
+                        "label": trk.label,
+                        "track_id": trk.track_id,
+                        "bbox_norm": pt["bbox_norm"],
+                        "confidence": pt["confidence"],
+                    }
+                )
+
+        annotated_key = f"clips/{site.site_id}/{feed.feed_id}/{clip_id}_annotated.mp4"
+        annotated_frames: list[tuple[int, datetime, Any]] = []
+        zone_polys = [z.polygon_norm for z in feed.zones]
+        for sf in sampled_frames:
+            t_sec = max(0.0, (sf.frame_index - sampled_frames[0].frame_index) / fps_src)
+            frame_ents = boxes_by_frame.get(sf.frame_index, [])
+            ann_img = draw_frame_annotations(
+                sf.image_bgr,
+                frame_ents,
+                zones=zone_polys,
+                caption=f"{feed.name} | {t_sec:.1f}s | {det_model_id}",
+            )
+            annotated_frames.append((sf.frame_index, sf.timestamp, ann_img))
+
+        span_sec = max(0.5, (annotated_frames[-1][1] - annotated_frames[0][1]).total_seconds()) if len(annotated_frames) >= 2 else 1.0
+        ann_fps = max(1.0, len(annotated_frames) / span_sec)
+        annotated_clip_uri, _ann_fut = self.clip_encoder.submit_frames(
+            annotated_frames, ann_fps, self.object_store, annotated_key, f"{clip_id}_annotated", self.tmp_dir
+        )
+        self.last_annotated_uri_by_feed[feed.feed_id] = annotated_clip_uri
+
+        graph_data = build_entity_relationship_graph(
+            run_id=run_id,
+            feed_id=feed.feed_id,
+            site_id=site.site_id,
+            video_start_ts=t0_ts,
+            video_duration_sec=total_duration_sec,
+            tracks=tracks,
+            clip_uri=annotated_clip_uri,
+            detector_model=det_model_id,
+            zones=feed.zones,
+        )
+
+        return {
+            "run_id": run_id,
+            "nodes": graph_data["nodes"],
+            "edges": graph_data["edges"],
+            "tracks": tracks,
+            "timeline_items": graph_data["timeline_items"],
+            "summary_text": graph_data["summary_text"],
+            "annotated_clip_uri": annotated_clip_uri,
+            "raw_clip_uri": base_clip_uri,
+            "is_grayscale_ir": grayscale_flag,
+            "per_frame_detections": per_frame_detections,
+            "detector_model": det_model_id,
+            "duration_sec": round(total_duration_sec, 2),
+            "fps": round(len(sampled_frames) / max(0.1, total_duration_sec), 2),
+        }
 
     def _is_mock_vlm(self) -> bool:
         st = self.vlm.status() if hasattr(self.vlm, "status") else {}

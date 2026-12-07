@@ -110,6 +110,7 @@ def run_evaluation(work_dir: Path | None = None) -> dict[str, Any]:
             ARGUS_VLM_PROVIDER="mock",
             ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
             ARGUS_DISABLE_ONNX_FOR_TESTS=True,
+            ARGUS_LEGACY_AGENT_MODE=True,
         )
         rt = build_runtime(repo_root=REPO_ROOT, data_dir=base_dir / "data", settings=settings)
 

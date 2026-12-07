@@ -161,6 +161,38 @@ class VLMProvider(ABC):
         return ""
 
 
+class DisabledVLMProvider(VLMProvider):
+    """Explicit no-VLM provider used by default analysis-only mode (no mock or stub invention)."""
+
+    model_id = "none"
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "mode": "none",
+            "configured_mode": "none",
+            "model_id": "none",
+            "reason": "No VLM configured; running pure ONNX detector + tracker + geometry.",
+        }
+
+    def classify_site_feed(
+        self, feed_name: str, available_industries: list[dict[str, Any]], frame_jpegs: list[bytes]
+    ) -> dict[str, Any]:
+        del feed_name, available_industries, frame_jpegs
+        return {"industry_id": "none", "feed_type": "none", "feed_type_confidence": 0.0, "confidence": 0.0, "reasoning": "No VLM active."}
+
+    def verify_incident(
+        self, prompt_text: str, frame_jpegs: list[bytes], trigger_event_type: str, trigger_confidence: float
+    ) -> dict[str, Any]:
+        del prompt_text, frame_jpegs, trigger_event_type, trigger_confidence
+        return {"confirmed": False, "verification_status": "no VLM", "claim_kind": "detection", "confidence": 0.0, "observed_summary": "No VLM active.", "observable_indicators": []}
+
+    def answer_nl_query(
+        self, question: str, detections: list[dict[str, Any]], predictions: list[dict[str, Any]], graph_edges: list[dict[str, Any]]
+    ) -> str:
+        del predictions
+        return f"Query '{question}': {len(graph_edges)} relationship edge(s) and {len(detections)} record(s) matched from geometry & tracker data (no VLM)."
+
+
 class MockVLMProvider(VLMProvider):
     """Deterministic CPU stub behind the real VLMProvider interface."""
 

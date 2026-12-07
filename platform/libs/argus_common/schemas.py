@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 ClaimKind = Literal["detection", "prediction"]
 Severity = Literal["info", "low", "medium", "high", "critical"]
-BasisType = Literal["spatial", "temporal", "interaction", "agent_output", "identity"]
+BasisType = Literal["spatial", "temporal", "kinematic", "interaction", "agent_output", "identity"]
 ObservedOrInferred = Literal["observed", "inferred"]
 
 
@@ -75,11 +75,12 @@ class EventV1(BaseModel):
 
 
 class GraphNode(BaseModel):
-    """Node in the Argus network graph (Entity, Zone, or Event)."""
+    """Node in the Argus network graph (Entity, Zone, Scene, or legacy Event)."""
 
     node_id: str
-    node_kind: Literal["Entity", "Zone", "Event"]
-    entity_type: str | None = None  # person, vehicle, object
+    run_id: str | None = None
+    node_kind: Literal["Entity", "Zone", "Scene", "Event"]
+    entity_type: str | None = None  # person, car, bicycle, object, etc.
     label: str
     feed_id: str
     site_id: str
@@ -96,12 +97,17 @@ class GraphEdge(BaseModel):
     """Provenance-backed relationship between two graph nodes."""
 
     edge_id: str
+    run_id: str | None = None
     src_id: str
     dst_id: str
     rel_type: str
     relation: str
     t_start: datetime
     t_end: datetime
+    duration_sec: float = 0.0
+    observation_count: int = 1
+    time_ranges: list[list[float]] = Field(default_factory=list)
+    min_distance: float | None = None
     confidence: float = Field(ge=0.0, le=1.0)
     observed_or_inferred: ObservedOrInferred
     basis_type: BasisType
@@ -115,6 +121,29 @@ class GraphEdge(BaseModel):
         if self.basis_type == "identity" and self.observed_or_inferred != "inferred":
             raise ValueError("identity basis edges must always be marked inferred")
         return self
+
+
+class AnalysisRunRecord(BaseModel):
+    """Self-contained analysis run metadata isolating each video run and timeline summary."""
+
+    run_id: str
+    feed_id: str
+    site_id: str
+    source_name: str
+    created_at: datetime = Field(default_factory=utc_now)
+    duration_sec: float = 0.0
+    fps: float = 0.0
+    frames_analyzed: int = 0
+    is_grayscale_ir: bool = False
+    detector_model: str = "yolox-s-coco"
+    vlm_mode: str = "none"
+    summary_text: str = ""
+    timeline_items: list[dict[str, Any]] = Field(default_factory=list)
+    annotated_clip_uri: str = ""
+    raw_clip_uri: str = ""
+    entity_count: int = 0
+    edge_count: int = 0
+    is_demo: bool = False
 
 
 class ZonePolygon(BaseModel):

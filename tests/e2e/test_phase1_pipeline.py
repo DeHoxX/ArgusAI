@@ -18,6 +18,7 @@ def test_phase1_five_feed_e2e_pipeline(tmp_path: Path) -> None:
     settings = ArgusSettings(
         ARGUS_DEVICE="cpu",
         ARGUS_VLM_PROVIDER="mock",
+        ARGUS_LEGACY_AGENT_MODE=True,
         ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
         ARGUS_DISABLE_ONNX_FOR_TESTS=True,
     )

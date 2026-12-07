@@ -178,8 +178,14 @@ _LABEL_COLORS_BGR: dict[str, tuple[int, int, int]] = {
     "truck": (8, 179, 234),
     "bus": (8, 179, 234),
     "motorcycle": (8, 179, 234),
+    "bicycle": (8, 179, 234),
     "vehicle": (8, 179, 234),
-    "object": (94, 197, 34),      # green
+    "backpack": (94, 197, 34),    # green
+    "handbag": (94, 197, 34),
+    "suitcase": (94, 197, 34),
+    "dog": (94, 197, 34),
+    "cat": (94, 197, 34),
+    "object": (94, 197, 34),
     "fire": (68, 68, 239),        # red
 }
 
@@ -454,8 +460,9 @@ def read_video_samples(
     start_time: datetime | None = None,
     motion_gate: Tier0MotionGate | None = None,
     ring_buffer: ClipRingBuffer | None = None,
+    use_motion_gate: bool = True,
 ) -> list[SampledFrame]:
-    """Read video file, maintain ring buffer, apply Tier 0 gate, and return sampled frames."""
+    """Read video file, maintain ring buffer, apply optional Tier 0 gate, and return sampled frames."""
     if not video_path.exists():
         raise FileNotFoundError(f"Video file not found: {video_path}")
 
@@ -481,7 +488,10 @@ def read_video_samples(
 
             if frame_idx % step == 0:
                 FRAMES_PROCESSED.labels(feed_id=feed_id, tier="0").inc()
-                passed, score, hb = gate.evaluate(feed_id, frame)
+                if use_motion_gate:
+                    passed, score, hb = gate.evaluate(feed_id, frame)
+                else:
+                    passed, score, hb = True, 1.0, False
                 if passed:
                     sampled.append(
                         SampledFrame(

@@ -15,7 +15,13 @@ import jwt
 from argus_common.bus import EventBus, SQLiteEventBus
 from argus_common.config import ArgusSettings, get_settings
 from argus_common.observability import get_logger, render_prometheus_metrics
-from argus_common.schemas import AuditLogRecord, FeedConfig, SiteConfig, ZonePolygon
+from argus_common.schemas import (
+    AnalysisRunRecord,
+    AuditLogRecord,
+    FeedConfig,
+    SiteConfig,
+    ZonePolygon,
+)
 from argus_common.security import (
     VALID_ROLES,
     AuthManager,
@@ -42,6 +48,7 @@ from services.alert_engine.engine import AlertEngine
 from services.event_writer.writer import EventStoreWriter
 from services.graph_builder.builder import GraphBuilder
 from services.inference_worker.vlm_client import (
+    DisabledVLMProvider,
     HttpVLMProvider,
     MockVLMProvider,
     ResilientVLMProvider,
@@ -56,7 +63,7 @@ from services.ingest.pipeline import (
     read_video_samples,
 )
 from services.orchestrator.scheduler import AgentResolver, ComputeScheduler
-from services.query_service.router import create_query_router
+from services.query_service.router import create_query_router, enrich_subgraph_louvain
 from services.registry_sync.sync import sync_catalog
 from services.site_profiler.profiler import SiteProfilerService
 
@@ -65,14 +72,15 @@ logger = get_logger("argus.gateway")
 
 class CreateFeedRequest(BaseModel):
     feed_id: str
-    site_id: str = "site-wh-01"
-    site_name: str = "Warehouse Site 01"
+    site_id: str = "site-local-01"
+    site_name: str = "Local Analysis Site"
     name: str
     source_type: str = "file"
     source_uri: str
-    target_fps: float = 5.0
+    target_fps: float = 10.0
     zones: list[ZonePolygon] = Field(default_factory=list)
     process_now: bool = True
+    is_demo: bool = False
 
 
 class AlertFeedbackRequest(BaseModel):
@@ -149,8 +157,10 @@ def build_runtime(
     rate_limiter = LoginRateLimiter(max_attempts=5, window_sec=60.0)
     cipher = CredentialCipher(key_env=cfg.encryption_key, key_path=runtime_dir / ".enc_key")
 
-    if cfg.vlm_provider == "mock":
-        vlm: VLMProvider = ResilientVLMProvider(primary=None, fallback=MockVLMProvider(), configured_mode="mock")
+    if cfg.vlm_provider == "none":
+        vlm: VLMProvider = DisabledVLMProvider()
+    elif cfg.vlm_provider == "mock":
+        vlm = ResilientVLMProvider(primary=None, fallback=MockVLMProvider(), configured_mode="mock")
     else:
         primary_vlm = HttpVLMProvider(
             endpoint=cfg.vlm_endpoint,
@@ -158,8 +168,9 @@ def build_runtime(
             allow_cloud_vlm=cfg.allow_cloud_vlm,
             api_key=os.getenv("ARGUS_VLM_API_KEY", ""),
         )
+        fb_vlm: VLMProvider = MockVLMProvider() if cfg.legacy_agent_mode else DisabledVLMProvider()
         vlm = ResilientVLMProvider(
-            primary=primary_vlm, fallback=MockVLMProvider(), configured_mode=cfg.vlm_provider
+            primary=primary_vlm, fallback=fb_vlm, configured_mode=cfg.vlm_provider
         )
 
     catalog_dir = root / "catalog"
@@ -178,6 +189,9 @@ def build_runtime(
         clip_encoder=clip_encoder,
         allow_heuristic_fallback=cfg.allow_heuristic_fallback,
         disable_onnx=cfg.disable_onnx_for_tests,
+        ir_enhance=cfg.ir_night_enhance,
+        tracker_high_conf=cfg.tracker_high_conf,
+        tracker_low_conf=cfg.tracker_low_conf,
     )
     event_writer = EventStoreWriter(bus, store)
     alert_engine = AlertEngine(bus, store)
@@ -232,8 +246,10 @@ def run_feed_pipeline(
     site: SiteConfig,
     feed: FeedConfig,
     job_id: str | None = None,
+    run_id: str | None = None,
+    is_demo: bool = False,
 ) -> dict[str, Any]:
-    """Execute profiling -> scheduling -> ingest -> Tier 1/2 -> consumers for one video file feed."""
+    """Execute video analysis pipeline (analysis-only default, or legacy agent pipeline when opted in)."""
     decrypted_uri = rt.cipher.decrypt_uri(feed.source_uri)
     video_path = Path(decrypted_uri)
     if not video_path.is_absolute():
@@ -241,8 +257,110 @@ def run_feed_pipeline(
     if not video_path.exists():
         raise FileNotFoundError(f"Video source not found: {rt.cipher.redact_uri(decrypted_uri)}")
 
+    active_run_id = run_id or f"run-{uuid.uuid4().hex[:10]}"
+    plain_feed = feed.model_copy(update={"source_uri": decrypted_uri, "status": "active"})
+    encrypted_feed = plain_feed.model_copy(update={"source_uri": rt.cipher.encrypt_uri(decrypted_uri)})
+
+    if not rt.settings.legacy_agent_mode:
+        # Analysis-Only Default Pipeline: Video -> Sampling -> Detector -> ByteKalmanTracker -> Relationship Graph
+        rt.store.upsert_feed(encrypted_feed)
+        effective_fps = max(float(plain_feed.target_fps), float(rt.settings.default_analysis_fps))
+        _update_job(rt, job_id, "reading_frames", 25, "Decoding video frames for continuous tracking...")
+        ring = ClipRingBuffer(max_frames=600, fps=effective_fps)
+        samples = read_video_samples(
+            video_path=video_path,
+            site_id=site.site_id,
+            feed_id=plain_feed.feed_id,
+            target_fps=effective_fps,
+            ring_buffer=ring,
+            use_motion_gate=False,
+        )
+        _update_job(
+            rt,
+            job_id,
+            "detecting",
+            55,
+            f"Running {rt.worker.detector.active_model_id} + ByteKalman tracker on {len(samples)} frames...",
+        )
+        analysis = rt.worker.run_video_analysis(active_run_id, site, plain_feed, samples, ring)
+
+        _update_job(rt, job_id, "building_graph", 82, "Computing spatial/kinematic relationships & summary...")
+        for node in analysis["nodes"]:
+            rt.graph_store.upsert_node(node)
+        for edge in analysis["edges"]:
+            rt.graph_store.upsert_edge(edge)
+
+        annotated_clip_uri = analysis["annotated_clip_uri"]
+        if annotated_clip_uri:
+            _update_job(rt, job_id, "encoding_video", 92, "Encoding annotated H.264 playback video...")
+            rt.clip_encoder.wait_for_uri(annotated_clip_uri, timeout=20.0)
+
+        run_rec = AnalysisRunRecord(
+            run_id=active_run_id,
+            feed_id=plain_feed.feed_id,
+            site_id=site.site_id,
+            source_name=video_path.name,
+            duration_sec=analysis["duration_sec"],
+            fps=analysis["fps"],
+            frames_analyzed=len(samples),
+            is_grayscale_ir=analysis["is_grayscale_ir"],
+            detector_model=analysis["detector_model"],
+            vlm_mode=rt.vlm.status().get("mode", "none"),
+            summary_text=analysis["summary_text"],
+            timeline_items=analysis["timeline_items"],
+            annotated_clip_uri=annotated_clip_uri,
+            raw_clip_uri=analysis["raw_clip_uri"],
+            entity_count=len(analysis["tracks"]),
+            edge_count=len(analysis["edges"]),
+            is_demo=is_demo,
+        )
+        rt.store.upsert_analysis_run(run_rec)
+
+        result = {
+            "mode": "analysis_only",
+            "run_id": active_run_id,
+            "site": site.model_dump(mode="json"),
+            "feed": {**encrypted_feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(decrypted_uri)},
+            "samples_processed": len(samples),
+            "tracks": [
+                {
+                    "track_id": t.track_id,
+                    "label": t.label,
+                    "first_seen_sec": t.first_seen_sec,
+                    "last_seen_sec": t.last_seen_sec,
+                    "duration_sec": t.duration_sec,
+                    "frame_count": t.frame_count,
+                    "avg_confidence": t.avg_confidence,
+                    "max_confidence": t.max_confidence,
+                    "is_moving": t.is_moving,
+                    "thumbnail_uri": t.thumbnail_uri,
+                }
+                for t in analysis["tracks"]
+            ],
+            "entity_count": len(analysis["tracks"]),
+            "edge_count": len(analysis["edges"]),
+            "summary_text": analysis["summary_text"],
+            "timeline_items": analysis["timeline_items"],
+            "per_frame_detections": analysis["per_frame_detections"],
+            "is_grayscale_ir": analysis["is_grayscale_ir"],
+            "annotated_clip_uri": annotated_clip_uri,
+            "active_detector_model": analysis["detector_model"],
+            "vlm_mode": run_rec.vlm_mode,
+        }
+        _update_job(
+            rt,
+            job_id,
+            "done",
+            100,
+            f"Analysis complete: {len(analysis['tracks'])} tracked entity(ies), {len(analysis['edges'])} relationship(s).",
+            status="done",
+            run_id=active_run_id,
+            feed_id=plain_feed.feed_id,
+            result=result,
+        )
+        return result
+
     _update_job(rt, job_id, "profiling", 15, "Identifying scene context and active detectors...")
-    plain_feed = feed.model_copy(update={"source_uri": decrypted_uri})
     site, plain_feed, audit = rt.profiler.profile_site_feed(site, plain_feed, video_path=video_path)
     # Persist feed with encrypted source_uri so credentials stay encrypted at rest
     encrypted_feed = plain_feed.model_copy(update={"source_uri": rt.cipher.encrypt_uri(decrypted_uri)})
@@ -284,6 +402,8 @@ def run_feed_pipeline(
         rt.clip_encoder.wait_for_uri(annotated_clip_uri, timeout=15.0)
 
     result = {
+        "mode": "legacy_agent",
+        "run_id": active_run_id,
         "site": site.model_dump(mode="json"),
         "feed": {**encrypted_feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(decrypted_uri)},
         "profiling_audit": audit.model_dump(mode="json"),
@@ -295,7 +415,7 @@ def run_feed_pipeline(
         "graph_updates": graph_updates,
         "annotated_clip_uri": annotated_clip_uri,
         "active_detector_model": rt.worker.detector.active_model_id,
-        "vlm_mode": rt.vlm.status().get("mode", "mock"),
+        "vlm_mode": rt.vlm.status().get("mode", "none"),
     }
     _update_job(
         rt,
@@ -304,6 +424,7 @@ def run_feed_pipeline(
         100,
         f"Analysis complete: {len(alerts)} alert(s), {graph_updates} graph update(s).",
         status="done",
+        run_id=active_run_id,
         feed_id=plain_feed.feed_id,
         result=result,
     )
@@ -564,6 +685,15 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     def get_vlm_status(_caller: AuthCaller) -> dict[str, Any]:
         return rt.vlm.status()
 
+    @app.get("/api/v1/capabilities")
+    def get_capabilities(_caller: AuthCaller) -> dict[str, Any]:
+        return {
+            "legacy_agent_mode": rt.settings.legacy_agent_mode,
+            "vlm": rt.vlm.status(),
+            "detector_model": rt.worker.detector.active_model_id,
+            "default_analysis_fps": rt.settings.default_analysis_fps,
+        }
+
     @app.get("/metrics")
     def metrics() -> Response:
         return Response(content=render_prometheus_metrics(), media_type="text/plain; version=0.0.4")
@@ -638,10 +768,12 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         )
         rt.store.upsert_feed(feed)
 
+        run_id = f"run-{uuid.uuid4().hex[:10]}"
         job_id = f"job-{uuid.uuid4().hex[:10]}"
         with rt.jobs_lock:
             rt.jobs[job_id] = {
                 "job_id": job_id,
+                "run_id": run_id,
                 "feed_id": req.feed_id,
                 "status": "running",
                 "stage": "queued",
@@ -651,12 +783,12 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
 
         def _worker_thread() -> None:
             try:
-                run_feed_pipeline(rt, site, feed, job_id=job_id)
+                run_feed_pipeline(rt, site, feed, job_id=job_id, run_id=run_id, is_demo=req.is_demo)
             except (FileNotFoundError, RuntimeError, ValueError, OSError) as exc:
                 _update_job(rt, job_id, "failed", 100, str(exc), status="failed", error=str(exc))
 
         threading.Thread(target=_worker_thread, daemon=True).start()
-        return {"job_id": job_id, "feed_id": req.feed_id, "status": "running"}
+        return {"job_id": job_id, "run_id": run_id, "feed_id": req.feed_id, "status": "running"}
 
     @app.get("/api/v1/jobs/{job_id}")
     def get_job_status(job_id: str, _caller: AuthCaller) -> dict[str, Any]:
@@ -666,12 +798,50 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="Job not found")
             return dict(job)
 
+    @app.get("/api/v1/runs")
+    def list_runs(_caller: AuthCaller, include_demo: bool = False) -> list[dict[str, Any]]:
+        return [r.model_dump(mode="json") for r in rt.store.list_analysis_runs(include_demo=include_demo)]
+
+    @app.get("/api/v1/runs/{run_id}/results")
+    def get_run_results(run_id: str, _caller: AuthCaller) -> dict[str, Any]:
+        run_rec = rt.store.get_analysis_run(run_id)
+        if run_rec is None:
+            raise HTTPException(status_code=404, detail="Analysis run not found")
+        raw_sub = rt.graph_store.query_subgraph(run_id=run_id, limit=500)
+        graph = enrich_subgraph_louvain(raw_sub)
+        playback_uri = run_rec.annotated_clip_uri or run_rec.raw_clip_uri
+        return {
+            "run": run_rec.model_dump(mode="json"),
+            "graph": graph,
+            "annotated_clip_url": f"/api/v1/evidence/clips?uri={quote(playback_uri, safe='')}" if playback_uri else "",
+            "raw_clip_url": f"/api/v1/evidence/clips?uri={quote(run_rec.raw_clip_uri, safe='')}" if run_rec.raw_clip_uri else "",
+            "vlm_status": rt.vlm.status(),
+            "legacy_agent_mode": rt.settings.legacy_agent_mode,
+        }
+
     @app.get("/api/v1/feeds/{feed_id}/results")
     def get_feed_results(feed_id: str, _caller: AuthCaller) -> dict[str, Any]:
-        """Return beginner-friendly analysis summary: annotated video URL, sorted alerts, and graph counts."""
+        """Return analysis run results (or legacy alert/event summary if legacy_agent_mode is enabled)."""
         feed = rt.store.get_feed(feed_id)
         if feed is None:
             raise HTTPException(status_code=404, detail="Feed not found")
+        runs = [r for r in rt.store.list_analysis_runs(include_demo=True, limit=100) if r.feed_id == feed_id]
+        latest_run = runs[0] if runs else None
+        if latest_run is not None and not rt.settings.legacy_agent_mode:
+            playback_uri = latest_run.annotated_clip_uri or latest_run.raw_clip_uri
+            return {
+                "mode": "analysis_only",
+                "run_id": latest_run.run_id,
+                "run": latest_run.model_dump(mode="json"),
+                "feed": {**feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(rt.cipher.decrypt_uri(feed.source_uri))},
+                "annotated_clip_uri": latest_run.annotated_clip_uri,
+                "annotated_clip_url": f"/api/v1/evidence/clips?uri={quote(playback_uri, safe='')}" if playback_uri else "",
+                "raw_clip_uri": latest_run.raw_clip_uri,
+                "alerts": [],
+                "events_count": latest_run.frames_analyzed,
+                "vlm_status": rt.vlm.status(),
+                "active_detector_model": latest_run.detector_model,
+            }
         alerts = sorted(rt.store.list_alerts(feed_id=feed_id, limit=500), key=lambda a: a.frame_offset_ms)
         events = rt.store.list_events(feed_id=feed_id, limit=1000)
         ann_uri = rt.worker.last_annotated_uri_by_feed.get(feed_id, "")
@@ -684,6 +854,8 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         raw_uri = alerts[0].clip_uri if alerts else (events[0].evidence.clip_uri if events else "")
         playback_uri = ann_uri or raw_uri
         return {
+            "mode": "legacy_agent",
+            "run_id": latest_run.run_id if latest_run else None,
             "feed": {**feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(rt.cipher.decrypt_uri(feed.source_uri))},
             "annotated_clip_uri": ann_uri,
             "annotated_clip_url": f"/api/v1/evidence/clips?uri={quote(playback_uri, safe='')}" if playback_uri else "",

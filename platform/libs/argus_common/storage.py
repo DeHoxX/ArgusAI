@@ -17,6 +17,7 @@ import numpy as np
 
 from argus_common.schemas import (
     AlertRecord,
+    AnalysisRunRecord,
     AuditLogRecord,
     EventV1,
     FeedConfig,
@@ -106,6 +107,7 @@ class GraphStore(ABC):
         self,
         site_id: str | None = None,
         feed_id: str | None = None,
+        run_id: str | None = None,
         min_confidence: float = 0.0,
         window_start: datetime | None = None,
         window_end: datetime | None = None,
@@ -146,15 +148,27 @@ class InMemoryGraphStore(GraphStore):
             else:
                 existing.t_start = min(existing.t_start, edge.t_start)
                 existing.t_end = max(existing.t_end, edge.t_end)
+                existing.duration_sec = max(existing.duration_sec, edge.duration_sec)
+                existing.observation_count += edge.observation_count
+                if edge.time_ranges:
+                    existing.time_ranges.extend(edge.time_ranges)
+                if edge.min_distance is not None:
+                    existing.min_distance = (
+                        edge.min_distance
+                        if existing.min_distance is None
+                        else min(existing.min_distance, edge.min_distance)
+                    )
                 if edge.confidence >= existing.confidence:
                     existing.confidence = edge.confidence
                     existing.clip_uri = edge.clip_uri
                     existing.frame_offset_ms = edge.frame_offset_ms
+                    existing.basis = edge.basis
 
     def query_subgraph(
         self,
         site_id: str | None = None,
         feed_id: str | None = None,
+        run_id: str | None = None,
         min_confidence: float = 0.0,
         window_start: datetime | None = None,
         window_end: datetime | None = None,
@@ -167,6 +181,8 @@ class InMemoryGraphStore(GraphStore):
                     continue
                 if feed_id and node.feed_id != feed_id:
                     continue
+                if run_id and node.run_id != run_id:
+                    continue
                 if node.confidence < min_confidence:
                     continue
                 if window_start and node.last_seen < window_start:
@@ -177,6 +193,8 @@ class InMemoryGraphStore(GraphStore):
 
             matched_edges: list[GraphEdge] = []
             for edge in self._edges.values():
+                if run_id and edge.run_id != run_id:
+                    continue
                 if edge.confidence < min_confidence:
                     continue
                 if window_start and edge.t_end < window_start:
@@ -294,10 +312,21 @@ class EmbeddedGraphStore(GraphStore):
             else:
                 existing.t_start = min(existing.t_start, edge.t_start)
                 existing.t_end = max(existing.t_end, edge.t_end)
+                existing.duration_sec = max(existing.duration_sec, edge.duration_sec)
+                existing.observation_count += edge.observation_count
+                if edge.time_ranges:
+                    existing.time_ranges.extend(edge.time_ranges)
+                if edge.min_distance is not None:
+                    existing.min_distance = (
+                        edge.min_distance
+                        if existing.min_distance is None
+                        else min(existing.min_distance, edge.min_distance)
+                    )
                 if edge.confidence >= existing.confidence:
                     existing.confidence = edge.confidence
                     existing.clip_uri = edge.clip_uri
                     existing.frame_offset_ms = edge.frame_offset_ms
+                    existing.basis = edge.basis
                 merged = existing
             self._edges[merged.edge_id] = merged
             self._nx.add_edge(merged.src_id, merged.dst_id, key=merged.edge_id, rel_type=merged.rel_type)
@@ -326,6 +355,7 @@ class EmbeddedGraphStore(GraphStore):
         self,
         site_id: str | None = None,
         feed_id: str | None = None,
+        run_id: str | None = None,
         min_confidence: float = 0.0,
         window_start: datetime | None = None,
         window_end: datetime | None = None,
@@ -338,6 +368,8 @@ class EmbeddedGraphStore(GraphStore):
                     continue
                 if feed_id and node.feed_id != feed_id:
                     continue
+                if run_id and node.run_id != run_id:
+                    continue
                 if node.confidence < min_confidence:
                     continue
                 if window_start and node.last_seen < window_start:
@@ -348,6 +380,8 @@ class EmbeddedGraphStore(GraphStore):
 
             matched_edges: list[GraphEdge] = []
             for edge in self._edges.values():
+                if run_id and edge.run_id != run_id:
+                    continue
                 if edge.confidence < min_confidence:
                     continue
                 if window_start and edge.t_end < window_start:
@@ -605,6 +639,18 @@ class StateStore:
                 self._conn.execute(
                     "ALTER TABLE alerts ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'verified'"
                 )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS analysis_runs (
+                    run_id TEXT PRIMARY KEY,
+                    feed_id TEXT NOT NULL,
+                    site_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    is_demo INTEGER NOT NULL DEFAULT 0,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
 
     def analytical_event_summary(self, site_id: str | None = None) -> list[dict[str, Any]]:
         """Run fast analytical aggregation over SQLite events via DuckDB in-process engine."""
@@ -978,6 +1024,42 @@ class StateStore:
                     "SELECT payload_json FROM site_profiling_audit ORDER BY created_at DESC"
                 ).fetchall()
             return [SiteProfilingAuditRecord.model_validate_json(r["payload_json"]) for r in rows]
+
+    def upsert_analysis_run(self, run: AnalysisRunRecord) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO analysis_runs (run_id, feed_id, site_id, created_at, is_demo, payload_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    feed_id=excluded.feed_id, site_id=excluded.site_id,
+                    is_demo=excluded.is_demo, payload_json=excluded.payload_json
+                """,
+                (
+                    run.run_id,
+                    run.feed_id,
+                    run.site_id,
+                    run.created_at.isoformat(),
+                    int(run.is_demo),
+                    run.model_dump_json(),
+                ),
+            )
+
+    def get_analysis_run(self, run_id: str) -> AnalysisRunRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT payload_json FROM analysis_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            return AnalysisRunRecord.model_validate_json(row["payload_json"]) if row else None
+
+    def list_analysis_runs(self, include_demo: bool = False, limit: int = 50) -> list[AnalysisRunRecord]:
+        with self._lock:
+            sql = "SELECT payload_json FROM analysis_runs"
+            if not include_demo:
+                sql += " WHERE is_demo=0"
+            sql += " ORDER BY created_at DESC LIMIT ?"
+            rows = self._conn.execute(sql, (limit,)).fetchall()
+            return [AnalysisRunRecord.model_validate_json(r["payload_json"]) for r in rows]
 
     def append_audit_log(self, entry: AuditLogRecord) -> None:
         with self._lock, self._conn:

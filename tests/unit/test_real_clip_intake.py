@@ -29,6 +29,7 @@ def test_real_clips_review_sheet_and_scorecard_computation(tmp_path: Path) -> No
             ARGUS_DEVICE="cpu",
             ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
             ARGUS_DISABLE_ONNX_FOR_TESTS=True,
+            ARGUS_LEGACY_AGENT_MODE=True,
         ),
     )
     assert res["status"] == "reviewed_ready"

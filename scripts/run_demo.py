@@ -24,6 +24,7 @@ def run_demo(data_dir: Path | None = None, serve: bool = False) -> dict[str, obj
     settings = ArgusSettings(
         ARGUS_DEVICE="cpu",
         ARGUS_VLM_PROVIDER="mock",
+        ARGUS_LEGACY_AGENT_MODE=True,
         ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
         ARGUS_DISABLE_ONNX_FOR_TESTS=True,
     )

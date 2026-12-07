@@ -120,6 +120,7 @@ def test_gateway_api_end_to_end(tmp_path: Path) -> None:
     settings = ArgusSettings(
         ARGUS_DEVICE="cpu",
         ARGUS_VLM_PROVIDER="mock",
+        ARGUS_LEGACY_AGENT_MODE=True,
         ARGUS_AUTH_ENABLED=True,
         ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
         ARGUS_DISABLE_ONNX_FOR_TESTS=True,
