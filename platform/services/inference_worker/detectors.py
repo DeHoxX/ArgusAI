@@ -311,3 +311,20 @@ class HybridCpuDetector:
             ):
                 merged.append(fd)
         return merged
+
+
+def compute_appearance_embedding(image_bgr: np.ndarray, bbox_norm: list[float]) -> list[float]:
+    """Compute a normalized 64-dim color-spatial appearance vector for opt-in Re-ID."""
+    h, w = image_bgr.shape[:2]
+    x1 = max(0, min(w - 1, int(bbox_norm[0] * w)))
+    y1 = max(0, min(h - 1, int(bbox_norm[1] * h)))
+    x2 = max(x1 + 1, min(w, int(bbox_norm[2] * w)))
+    y2 = max(y1 + 1, min(h, int(bbox_norm[3] * h)))
+    crop = image_bgr[y1:y2, x1:x2]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    mid = max(1, hsv.shape[0] // 2)
+    top_hist = cv2.calcHist([hsv[:mid]], [0, 1], None, [8, 4], [0, 180, 0, 256]).flatten()
+    bot_hist = cv2.calcHist([hsv[mid:]], [0, 1], None, [8, 4], [0, 180, 0, 256]).flatten()
+    vec = np.concatenate([top_hist, bot_hist]).astype(np.float32)
+    norm = float(np.linalg.norm(vec)) or 1.0
+    return [round(float(v), 5) for v in (vec / norm).tolist()]

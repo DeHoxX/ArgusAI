@@ -76,13 +76,16 @@ class GraphBuilder:
         self.raw_edge_updates += 1
         self.graph_store.upsert_edge(edge)
 
-    def drain_once(self, max_per_topic: int = 200) -> int:
+    def drain_once(
+        self, max_per_topic: int = 200, reid_site_ids: set[str] | None = None
+    ) -> int:
         processed = 0
+        allowed_sites = reid_site_ids or set()
         for topic in self.TOPICS:
             msgs = self.bus.consume(topic, self.GROUP, "graph-1", count=max_per_topic)
             for msg in msgs:
                 ev = EventV1.model_validate(msg.payload)
-                self.process_event(ev)
+                self.process_event(ev, reid_opt_in=(ev.site_id in allowed_sites))
                 self.bus.ack(topic, self.GROUP, msg.msg_id)
                 processed += 1
         return processed

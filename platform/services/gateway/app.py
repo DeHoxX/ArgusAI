@@ -125,7 +125,7 @@ def build_runtime(
     )
     event_writer = EventStoreWriter(bus, store)
     alert_engine = AlertEngine(bus, store)
-    graph_builder = GraphBuilder(bus, graph_store)
+    graph_builder = GraphBuilder(bus, graph_store, vector_store=vector_store)
     live_ingestor = LiveStreamIngestor()
 
     return ArgusRuntime(
@@ -174,7 +174,8 @@ def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> d
     events = rt.worker.process_sampled_frames(site, feed, samples, ring, plan)
     events_written = rt.event_writer.drain_once()
     alerts = rt.alert_engine.drain_once()
-    graph_updates = rt.graph_builder.drain_once()
+    reid_sites = {s.site_id for s in rt.store.list_sites() if s.reid_opt_in}
+    graph_updates = rt.graph_builder.drain_once(reid_site_ids=reid_sites)
 
     return {
         "site": site.model_dump(mode="json"),
@@ -239,6 +240,24 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     @app.get("/api/v1/sites")
     def list_sites() -> list[dict[str, Any]]:
         return [s.model_dump(mode="json") for s in rt.store.list_sites()]
+
+    @app.post("/api/v1/sites/{site_id}/reid")
+    def set_site_reid_opt_in(site_id: str, opt_in: bool = Query(...)) -> dict[str, Any]:
+        site = rt.store.get_site(site_id)
+        if site is None:
+            raise HTTPException(status_code=404, detail="Site not found")
+        site.reid_opt_in = opt_in
+        rt.store.upsert_site(site)
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id="site_admin",
+                action="reid_opt_in_changed",
+                resource_type="site",
+                resource_id=site_id,
+                details={"reid_opt_in": opt_in},
+            )
+        )
+        return site.model_dump(mode="json")
 
     @app.get("/api/v1/feeds")
     def list_feeds(site_id: str | None = None) -> list[dict[str, Any]]:

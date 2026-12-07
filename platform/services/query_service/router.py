@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from argus_common.schemas import AuditLogRecord
 from argus_common.storage import GraphStore, StateStore
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel
 
 
@@ -27,9 +28,16 @@ def create_query_router(store: StateStore, graph_store: GraphStore) -> APIRouter
         min_confidence: float = Query(default=0.0, ge=0.0, le=1.0),
         window_start: datetime | None = None,
         window_end: datetime | None = None,
+        include_reid: bool = False,
+        x_argus_role: str = Header(default="operator"),
         limit: int = Query(default=250, ge=1, le=1000),
     ) -> dict[str, Any]:
-        return graph_store.query_subgraph(
+        if include_reid and x_argus_role not in {"analyst_reid", "admin"}:
+            raise HTTPException(
+                status_code=403,
+                detail="Cross-camera Re-ID identity links require 'analyst_reid' or 'admin' role.",
+            )
+        sub = graph_store.query_subgraph(
             site_id=site_id,
             feed_id=feed_id,
             min_confidence=min_confidence,
@@ -37,6 +45,21 @@ def create_query_router(store: StateStore, graph_store: GraphStore) -> APIRouter
             window_end=window_end,
             limit=limit,
         )
+        if not include_reid:
+            sub["edges"] = [e for e in sub["edges"] if e.get("basis_type") != "identity"]
+        else:
+            id_edges = [e for e in sub["edges"] if e.get("basis_type") == "identity"]
+            if id_edges:
+                store.append_audit_log(
+                    AuditLogRecord(
+                        actor_id=f"role:{x_argus_role}",
+                        action="reid_edges_queried",
+                        resource_type="graph",
+                        resource_id=site_id or "all",
+                        details={"identity_edge_count": len(id_edges)},
+                    )
+                )
+        return sub
 
     @router.get("/events")
     def list_events(feed_id: str | None = None, limit: int = Query(default=100, ge=1, le=500)) -> list[dict[str, Any]]:

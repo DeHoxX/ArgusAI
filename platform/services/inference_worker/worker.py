@@ -21,7 +21,12 @@ from argus_common.schemas import (
 )
 from argus_common.storage import ObjectStore
 
-from services.inference_worker.detectors import HybridCpuDetector, IoUTracker, TrackedEntity
+from services.inference_worker.detectors import (
+    HybridCpuDetector,
+    IoUTracker,
+    TrackedEntity,
+    compute_appearance_embedding,
+)
 from services.inference_worker.prompt_builder import render_prompt_template
 from services.inference_worker.vlm_client import VLMProvider
 from services.ingest.pipeline import ClipRingBuffer, SampledFrame
@@ -119,7 +124,14 @@ class InferencePipelineWorker:
                     label=e.label,
                     bbox_norm=e.bbox_norm,
                     confidence=e.confidence,
-                    attributes=e.attributes,
+                    attributes=(
+                        {
+                            **e.attributes,
+                            "reid_embedding": compute_appearance_embedding(sf.image_bgr, e.bbox_norm),
+                        }
+                        if site.reid_opt_in
+                        else e.attributes
+                    ),
                 )
                 for e in tracked
             ]

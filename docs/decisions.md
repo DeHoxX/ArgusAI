@@ -314,4 +314,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Multi-object tracking ID switches across long occlusions.
 - **Source**: Phase 2 Item 7 & `docs/plan/12-graph-builder.md`
 
+## D-023 — Opt-In Cross-Camera Re-ID (Disabled by Default, RBAC & Audit Gated)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 8)
+- **Status**: accepted
+- **Context**: Cross-camera entity re-identification introduces heightened privacy risk and must stay off by default, opt-in per site, strictly marked `inferred` (`identity` basis), RBAC-gated, and audit-logged.
+- **Decision**:
+  1. Appearance embeddings (`compute_appearance_embedding`, 64-dim normalized HSV histogram behind `osnet-reid-local`) are extracted ONLY when `site.reid_opt_in == True` (default `False`).
+  2. `GraphBuilder._link_reid_candidates` queries `LocalVectorStore` (`sqlite-vec`/NumPy) across other cameras at the same site and creates `:SAME_ENTITY_AS` edges always tagged `observed_or_inferred="inferred"` and `basis_type="identity"`.
+  3. `/api/v1/graph/subgraph` strips `identity` edges unless `include_reid=true` AND caller holds `analyst_reid` or `admin` role, and logs `reid_edges_queried` + `reid_opt_in_changed` in `audit_log`.
+- **Alternatives considered**: Running OSNet ONNX weights unconditionally on all feeds (violates privacy guardrail and wastes CPU).
+- **Reasoning**: Zero biometric/appearance vector extraction occurs unless an admin explicitly opts a site in.
+- **Code/files affected**: `platform/services/inference_worker/detectors.py`, `platform/services/inference_worker/worker.py`, `platform/services/graph_builder/builder.py`, `platform/services/query_service/router.py`, `platform/services/gateway/app.py`, `tests/unit/test_reid_opt_in.py`.
+- **Consequences and risks**: Color-histogram embedding is lighting-sensitive compared to deep OSNet weights; acceptable for local opt-in placeholder.
+- **Revisit trigger**: Adding Apache-2.0 deep Re-ID ONNX model weights in Phase 3.
+- **Source**: Phase 2 Item 8 & Approved OQ-5
+
 
