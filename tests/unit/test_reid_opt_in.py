@@ -50,8 +50,16 @@ def test_reid_opt_in_requires_rbac_and_logs_audit(tmp_path: Path) -> None:
     rt.store.upsert_site(site)
 
     client = TestClient(create_app(rt))
+    admin_tok = client.post("/api/v1/auth/login", json={"username": "adm", "role": "admin"}).json()["access_token"]
+    op_tok = client.post("/api/v1/auth/login", json={"username": "op", "role": "operator"}).json()["access_token"]
+    reid_tok = client.post("/api/v1/auth/login", json={"username": "an", "role": "analyst_reid"}).json()["access_token"]
+
     # Opt-in via gateway endpoint -> writes audit log
-    resp = client.post("/api/v1/sites/s-optin/reid", params={"opt_in": True})
+    resp = client.post(
+        "/api/v1/sites/s-optin/reid",
+        params={"opt_in": True},
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
     assert resp.status_code == 200
     assert resp.json()["reid_opt_in"] is True
     site_updated = rt.store.get_site("s-optin")
@@ -71,7 +79,7 @@ def test_reid_opt_in_requires_rbac_and_logs_audit(tmp_path: Path) -> None:
     r_forbidden = client.get(
         "/api/v1/graph/subgraph",
         params={"site_id": "s-optin", "include_reid": True},
-        headers={"X-Argus-Role": "operator"},
+        headers={"Authorization": f"Bearer {op_tok}"},
     )
     assert r_forbidden.status_code == 403
 
@@ -79,7 +87,7 @@ def test_reid_opt_in_requires_rbac_and_logs_audit(tmp_path: Path) -> None:
     r_allowed = client.get(
         "/api/v1/graph/subgraph",
         params={"site_id": "s-optin", "include_reid": True},
-        headers={"X-Argus-Role": "analyst_reid"},
+        headers={"Authorization": f"Bearer {reid_tok}"},
     )
     assert r_allowed.status_code == 200
     id_edges = [e for e in r_allowed.json()["edges"] if e["basis_type"] == "identity"]

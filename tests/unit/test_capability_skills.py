@@ -75,8 +75,10 @@ def test_capability_skill_discovery_api(tmp_path: Path) -> None:
         settings=ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock"),
     )
     client = TestClient(create_app(rt))
-    all_skills = client.get("/api/v1/catalog/capability-skills").json()
+    tok = client.post("/api/v1/auth/login", json={"username": "u1", "role": "viewer"}).json()["access_token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+    all_skills = client.get("/api/v1/catalog/capability-skills", headers=hdr).json()
     assert len(all_skills) == 8
-    health_skills = client.get("/api/v1/catalog/capability-skills?industry=healthcare").json()
+    health_skills = client.get("/api/v1/catalog/capability-skills?industry=healthcare", headers=hdr).json()
     assert any(s["skill_id"] == "patient-fall-care" for s in health_skills)
     assert not any(s["skill_id"] == "loading-dock-operations" for s in health_skills)

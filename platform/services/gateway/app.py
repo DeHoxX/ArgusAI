@@ -5,13 +5,14 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import unquote
 
 from argus_common.bus import EventBus, SQLiteEventBus
 from argus_common.config import ArgusSettings, get_settings
 from argus_common.observability import get_logger, render_prometheus_metrics
 from argus_common.schemas import AuditLogRecord, FeedConfig, SiteConfig, ZonePolygon
+from argus_common.security import VALID_ROLES, AuthManager, CredentialCipher
 from argus_common.storage import (
     EmbeddedGraphStore,
     GraphStore,
@@ -20,7 +21,7 @@ from argus_common.storage import (
     ObjectStore,
     StateStore,
 )
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -62,9 +63,14 @@ class AlertFeedbackRequest(BaseModel):
     actor_id: str = "operator-1"
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    role: str = "operator"
+
+
 @dataclass
 class ArgusRuntime:
-    """Assembled runtime dependencies for Phase 1 Gateway & pipeline."""
+    """Assembled runtime dependencies for Phase 2 Gateway & pipeline."""
 
     settings: ArgusSettings
     repo_root: Path
@@ -73,6 +79,8 @@ class ArgusRuntime:
     object_store: ObjectStore
     graph_store: GraphStore
     vector_store: LocalVectorStore
+    auth: AuthManager
+    cipher: CredentialCipher
     vlm: VLMProvider
     profiler: SiteProfilerService
     resolver: AgentResolver
@@ -100,6 +108,8 @@ def build_runtime(
     obj_store: ObjectStore = LocalObjectStore(runtime_dir, cfg.s3_bucket)
     graph_store: GraphStore = EmbeddedGraphStore(runtime_dir / "graph.db")
     vector_store = LocalVectorStore(runtime_dir / "vectors.db")
+    auth = AuthManager(secret=cfg.jwt_secret, key_path=runtime_dir / ".jwt_secret")
+    cipher = CredentialCipher(key_env=cfg.encryption_key, key_path=runtime_dir / ".enc_key")
 
     if cfg.vlm_provider == "mock":
         vlm: VLMProvider = MockVLMProvider()
@@ -136,6 +146,8 @@ def build_runtime(
         object_store=obj_store,
         graph_store=graph_store,
         vector_store=vector_store,
+        auth=auth,
+        cipher=cipher,
         vlm=vlm,
         profiler=profiler,
         resolver=resolver,
@@ -150,28 +162,33 @@ def build_runtime(
 
 def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> dict[str, Any]:
     """Execute profiling -> scheduling -> ingest -> Tier 1/2 -> consumers for one video file feed."""
-    video_path = Path(feed.source_uri)
+    decrypted_uri = rt.cipher.decrypt_uri(feed.source_uri)
+    video_path = Path(decrypted_uri)
     if not video_path.is_absolute():
         video_path = (rt.repo_root / video_path).resolve()
     if not video_path.exists():
-        raise FileNotFoundError(f"Video source not found: {feed.source_uri}")
+        raise FileNotFoundError(f"Video source not found: {rt.cipher.redact_uri(decrypted_uri)}")
 
-    site, feed, audit = rt.profiler.profile_site_feed(site, feed, video_path=video_path)
+    plain_feed = feed.model_copy(update={"source_uri": decrypted_uri})
+    site, plain_feed, audit = rt.profiler.profile_site_feed(site, plain_feed, video_path=video_path)
+    # Persist feed with encrypted source_uri so credentials stay encrypted at rest
+    encrypted_feed = plain_feed.model_copy(update={"source_uri": rt.cipher.encrypt_uri(decrypted_uri)})
+    rt.store.upsert_feed(encrypted_feed)
     approved = rt.store.list_agents(approved_only=True)
-    resolved = rt.resolver.resolve_for_feed(site, feed, approved)
-    plan = rt.scheduler.build_execution_plan(feed, resolved)
+    resolved = rt.resolver.resolve_for_feed(site, plain_feed, approved)
+    plan = rt.scheduler.build_execution_plan(plain_feed, resolved)
 
     ring = ClipRingBuffer(max_frames=120, fps=10.0)
     gate = Tier0MotionGate()
     samples = read_video_samples(
         video_path=video_path,
         site_id=site.site_id,
-        feed_id=feed.feed_id,
-        target_fps=feed.target_fps,
+        feed_id=plain_feed.feed_id,
+        target_fps=plain_feed.target_fps,
         motion_gate=gate,
         ring_buffer=ring,
     )
-    events = rt.worker.process_sampled_frames(site, feed, samples, ring, plan)
+    events = rt.worker.process_sampled_frames(site, plain_feed, samples, ring, plan)
     events_written = rt.event_writer.drain_once()
     alerts = rt.alert_engine.drain_once()
     reid_sites = {s.site_id for s in rt.store.list_sites() if s.reid_opt_in}
@@ -179,7 +196,7 @@ def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> d
 
     return {
         "site": site.model_dump(mode="json"),
-        "feed": feed.model_dump(mode="json"),
+        "feed": {**encrypted_feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(decrypted_uri)},
         "profiling_audit": audit.model_dump(mode="json"),
         "scheduled_agents": [p.agent_id for p in plan],
         "samples_processed": len(samples),
@@ -188,6 +205,61 @@ def run_feed_pipeline(rt: ArgusRuntime, site: SiteConfig, feed: FeedConfig) -> d
         "alerts_fired": len(alerts),
         "graph_updates": graph_updates,
     }
+
+
+def _auth_dep(request: Request, token: str | None = Query(default=None)) -> dict[str, Any]:
+    """Authenticate Bearer JWT (or query token for media elements) and store caller on request state."""
+    rt: ArgusRuntime = request.app.state.runtime
+    if not rt.settings.auth_enabled:
+        caller = {"sub": "local-dev", "role": "admin"}
+        request.state.caller = caller
+        return caller
+    raw_auth = request.headers.get("authorization", "")
+    bearer = raw_auth[7:].strip() if raw_auth.lower().startswith("bearer ") else ""
+    jwt_token = bearer or (token or "")
+    if not jwt_token:
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id="anonymous",
+                action="auth_rejected_missing_token",
+                resource_type="route",
+                resource_id=request.url.path,
+            )
+        )
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        caller = rt.auth.verify_token(jwt_token)
+    except Exception as exc:
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id="anonymous",
+                action="auth_rejected_invalid_token",
+                resource_type="route",
+                resource_id=request.url.path,
+            )
+        )
+        raise HTTPException(status_code=401, detail=f"Invalid token: {exc}") from exc
+    request.state.caller = caller
+    return caller
+
+
+AuthCaller = Annotated[dict[str, Any], Depends(_auth_dep)]
+
+
+def _ensure_roles(rt: ArgusRuntime, caller: dict[str, Any], *allowed_roles: str) -> dict[str, Any]:
+    role = str(caller.get("role", ""))
+    if role not in allowed_roles:
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "unknown")),
+                action="rbac_forbidden",
+                resource_type="role_check",
+                resource_id=",".join(allowed_roles),
+                details={"caller_role": role},
+            )
+        )
+        raise HTTPException(status_code=403, detail=f"Role '{role}' lacks permission")
+    return caller
 
 
 def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
@@ -203,7 +275,22 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    app.include_router(create_query_router(rt.store, rt.graph_store, rt.vlm))
+    app.include_router(create_query_router(rt.store, rt.graph_store, rt.vlm, require_auth=_auth_dep))
+
+    @app.post("/api/v1/auth/login")
+    def login(req: LoginRequest) -> dict[str, str]:
+        if req.role not in VALID_ROLES:
+            raise HTTPException(status_code=400, detail=f"Invalid role: {req.role}")
+        tok = rt.auth.issue_token(subject=req.username, role=req.role)
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=req.username,
+                action="auth_token_issued",
+                resource_type="auth",
+                resource_id=req.role,
+            )
+        )
+        return {"access_token": tok, "token_type": "bearer", "role": req.role, "username": req.username}
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -238,11 +325,16 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         return Response(content=render_prometheus_metrics(), media_type="text/plain; version=0.0.4")
 
     @app.get("/api/v1/sites")
-    def list_sites() -> list[dict[str, Any]]:
+    def list_sites(_caller: AuthCaller) -> list[dict[str, Any]]:
         return [s.model_dump(mode="json") for s in rt.store.list_sites()]
 
     @app.post("/api/v1/sites/{site_id}/reid")
-    def set_site_reid_opt_in(site_id: str, opt_in: bool = Query(...)) -> dict[str, Any]:
+    def set_site_reid_opt_in(
+        site_id: str,
+        caller: AuthCaller,
+        opt_in: bool = Query(...),
+    ) -> dict[str, Any]:
+        _ensure_roles(rt, caller, "admin")
         site = rt.store.get_site(site_id)
         if site is None:
             raise HTTPException(status_code=404, detail="Site not found")
@@ -250,7 +342,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         rt.store.upsert_site(site)
         rt.store.append_audit_log(
             AuditLogRecord(
-                actor_id="site_admin",
+                actor_id=str(caller.get("sub", "admin")),
                 action="reid_opt_in_changed",
                 resource_type="site",
                 resource_id=site_id,
@@ -260,26 +352,39 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         return site.model_dump(mode="json")
 
     @app.get("/api/v1/feeds")
-    def list_feeds(site_id: str | None = None) -> list[dict[str, Any]]:
-        return [f.model_dump(mode="json") for f in rt.store.list_feeds(site_id=site_id)]
+    def list_feeds(
+        _caller: AuthCaller, site_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for f in rt.store.list_feeds(site_id=site_id):
+            d = f.model_dump(mode="json")
+            decrypted = rt.cipher.decrypt_uri(f.source_uri)
+            d["source_uri"] = rt.cipher.redact_uri(decrypted)
+            out.append(d)
+        return out
 
     @app.post("/api/v1/feeds")
-    def create_and_process_feed(req: CreateFeedRequest) -> dict[str, Any]:
+    def create_and_process_feed(
+        req: CreateFeedRequest,
+        caller: AuthCaller,
+    ) -> dict[str, Any]:
+        _ensure_roles(rt, caller, "operator", "admin")
         site = rt.store.get_site(req.site_id) or SiteConfig(site_id=req.site_id, name=req.site_name)
         rt.store.upsert_site(site)
+        encrypted_uri = rt.cipher.encrypt_uri(req.source_uri)
         feed = FeedConfig(
             feed_id=req.feed_id,
             site_id=req.site_id,
             name=req.name,
             source_type=req.source_type,  # type: ignore[arg-type]
-            source_uri=req.source_uri,
+            source_uri=encrypted_uri,
             target_fps=req.target_fps,
             zones=req.zones,
         )
         rt.store.upsert_feed(feed)
         rt.store.append_audit_log(
             AuditLogRecord(
-                actor_id="operator-api",
+                actor_id=str(caller.get("sub", "operator")),
                 action="feed_created",
                 resource_type="feed",
                 resource_id=feed.feed_id,
@@ -287,19 +392,23 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             )
         )
         if not req.process_now:
-            return {"feed": feed.model_dump(mode="json")}
+            return {"feed": {**feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(req.source_uri)}}
         try:
             return run_feed_pipeline(rt, site, feed)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/v1/feeds/{feed_id}/profiling-audit")
-    def feed_profiling_audit(feed_id: str) -> list[dict[str, Any]]:
+    def feed_profiling_audit(
+        feed_id: str, _caller: AuthCaller
+    ) -> list[dict[str, Any]]:
         audits = [a for a in rt.store.list_profiling_audits() if a.feed_id == feed_id]
         return [a.model_dump(mode="json") for a in audits]
 
     @app.get("/api/v1/feeds/{feed_id}/health")
-    def feed_health(feed_id: str) -> dict[str, Any]:
+    def feed_health(
+        feed_id: str, _caller: AuthCaller
+    ) -> dict[str, Any]:
         feed = rt.store.get_feed(feed_id)
         if feed is None:
             raise HTTPException(status_code=404, detail="Feed not found")
@@ -316,16 +425,18 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         }
 
     @app.get("/api/v1/catalog/agents")
-    def list_catalog_agents() -> list[dict[str, Any]]:
+    def list_catalog_agents(_caller: AuthCaller) -> list[dict[str, Any]]:
         return rt.store.list_agents(approved_only=False)
 
     @app.get("/api/v1/catalog/industries")
-    def list_catalog_industries() -> list[dict[str, Any]]:
+    def list_catalog_industries(_caller: AuthCaller) -> list[dict[str, Any]]:
         return rt.store.list_industries()
 
     @app.get("/api/v1/catalog/capability-skills")
     def list_capability_skills(
-        industry: str | None = None, category: str | None = None
+        _caller: AuthCaller,
+        industry: str | None = None,
+        category: str | None = None,
     ) -> list[dict[str, Any]]:
         skills = rt.store.list_capability_skills()
         agents_by_id = {a["metadata"]["agent_id"]: a for a in rt.store.list_agents(approved_only=False)}
@@ -355,7 +466,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         return out
 
     @app.get("/api/v1/catalog/sankey")
-    def catalog_sankey() -> dict[str, Any]:
+    def catalog_sankey(_caller: AuthCaller) -> dict[str, Any]:
         """Compute cross-industry reuse Sankey nodes and links (Industries -> Categories -> Agents)."""
         agents = rt.store.list_agents(approved_only=True)
         industries = [
@@ -403,11 +514,18 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         return {"nodes": nodes, "links": links, "reuse_summary": reuse_rows}
 
     @app.get("/api/v1/alerts")
-    def list_alerts(feed_id: str | None = None) -> list[dict[str, Any]]:
+    def list_alerts(
+        _caller: AuthCaller, feed_id: str | None = None
+    ) -> list[dict[str, Any]]:
         return [a.model_dump(mode="json") for a in rt.store.list_alerts(feed_id=feed_id)]
 
     @app.post("/api/v1/alerts/{alert_id}/feedback")
-    def update_alert_feedback(alert_id: str, req: AlertFeedbackRequest) -> dict[str, Any]:
+    def update_alert_feedback(
+        alert_id: str,
+        req: AlertFeedbackRequest,
+        caller: AuthCaller,
+    ) -> dict[str, Any]:
+        _ensure_roles(rt, caller, "operator", "analyst", "analyst_reid", "admin")
         alerts = rt.store.list_alerts(limit=500)
         target = next((a for a in alerts if a.alert_id == alert_id), None)
         if target is None:
@@ -416,7 +534,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         rt.store.upsert_alert(target)
         rt.store.append_audit_log(
             AuditLogRecord(
-                actor_id=req.actor_id,
+                actor_id=str(caller.get("sub", req.actor_id)),
                 action="alert_feedback",
                 resource_type="alert",
                 resource_id=alert_id,
@@ -426,7 +544,11 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         return target.model_dump(mode="json")
 
     @app.get("/api/v1/evidence/clips")
-    def stream_evidence_clip(request: Request, uri: str = Query(...)) -> Response:
+    def stream_evidence_clip(
+        request: Request,
+        caller: AuthCaller,
+        uri: str = Query(...),
+    ) -> Response:
         decoded = unquote(uri)
         try:
             data = rt.object_store.get_bytes(decoded)
@@ -434,7 +556,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         rt.store.append_audit_log(
             AuditLogRecord(
-                actor_id="operator-api",
+                actor_id=str(caller.get("sub", "operator")),
                 action="evidence_clip_accessed",
                 resource_type="clip",
                 resource_id=decoded,
@@ -468,7 +590,8 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         )
 
     @app.get("/api/v1/audit-logs")
-    def get_audit_logs() -> list[dict[str, Any]]:
+    def get_audit_logs(caller: AuthCaller) -> list[dict[str, Any]]:
+        _ensure_roles(rt, caller, "admin", "analyst")
         return [a.model_dump(mode="json") for a in rt.store.list_audit_logs()]
 
     ui_dist = rt.repo_root / "platform" / "ui" / "dist"

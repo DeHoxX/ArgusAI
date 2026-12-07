@@ -91,6 +91,8 @@ export default function App() {
   const [skills, setSkills] = useState<CapabilitySkill[]>([]);
   const [sankey, setSankey] = useState<SankeyData | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+  const [token, setToken] = useState<string>("");
+  const [role, setRole] = useState<string>("operator");
   const [nlQuestion, setNlQuestion] = useState("near_miss or fire at dock");
   const [nlResult, setNlResult] = useState<NLQueryResult | null>(null);
 
@@ -107,17 +109,33 @@ export default function App() {
   const cyContainerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<cytoscape.Core | null>(null);
 
-  async function loadAll() {
+  async function ensureToken(targetRole: string = role): Promise<string> {
+    if (token && targetRole === role) return token;
+    const res = await fetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "ui-user", role: targetRole })
+    });
+    if (!res.ok) return "";
+    const data = await res.json();
+    setToken(data.access_token);
+    return data.access_token as string;
+  }
+
+  async function loadAll(overrideRole?: string) {
+    const activeRole = overrideRole || role;
+    const jwt = await ensureToken(activeRole);
+    const authHeaders: Record<string, string> = jwt ? { Authorization: `Bearer ${jwt}` } : {};
     const since = new Date(Date.now() - windowMinutes * 60_000).toISOString();
     const params = new URLSearchParams({ min_confidence: String(minConf), window_start: since });
     if (feedFilter) params.set("feed_id", feedFilter);
 
     const [fRes, aRes, gRes, sRes, skRes] = await Promise.all([
-      fetch("/api/v1/feeds"),
-      fetch("/api/v1/alerts"),
-      fetch(`/api/v1/graph/subgraph?${params.toString()}`),
-      fetch("/api/v1/catalog/capability-skills"),
-      fetch("/api/v1/catalog/sankey")
+      fetch("/api/v1/feeds", { headers: authHeaders }),
+      fetch("/api/v1/alerts", { headers: authHeaders }),
+      fetch(`/api/v1/graph/subgraph?${params.toString()}`, { headers: authHeaders }),
+      fetch("/api/v1/catalog/capability-skills", { headers: authHeaders }),
+      fetch("/api/v1/catalog/sankey", { headers: authHeaders })
     ]);
     if (fRes.ok) setFeeds(await fRes.json());
     if (aRes.ok) setAlerts(await aRes.json());
@@ -226,9 +244,10 @@ export default function App() {
 
   async function submitFeed(e: React.FormEvent) {
     e.preventDefault();
+    const jwt = await ensureToken();
     await fetch("/api/v1/feeds", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
       body: JSON.stringify({
         feed_id: newFeedId,
         name: newFeedName,
@@ -241,9 +260,10 @@ export default function App() {
   }
 
   async function sendAlertFeedback(alertId: string, status: "acknowledged" | "false_positive") {
+    const jwt = await ensureToken();
     await fetch(`/api/v1/alerts/${alertId}/feedback`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
       body: JSON.stringify({ status })
     });
     await loadAll();
@@ -251,9 +271,10 @@ export default function App() {
 
   async function runNlQuery(e: React.FormEvent) {
     e.preventDefault();
+    const jwt = await ensureToken();
     const res = await fetch("/api/v1/query/nl", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
       body: JSON.stringify({ question: nlQuestion })
     });
     if (res.ok) setNlResult(await res.json());
@@ -262,8 +283,24 @@ export default function App() {
   return (
     <div>
       <header className="topbar">
-        <div className="brand">ARGUS · Video Intelligence (Phase 1)</div>
+        <div className="brand">ARGUS · Video Intelligence (Phase 2)</div>
         <div className="tabs">
+          <select
+            value={role}
+            onChange={(e) => {
+              const r = e.target.value;
+              setRole(r);
+              setToken("");
+              void loadAll(r);
+            }}
+            title="RBAC Role"
+          >
+            <option value="viewer">Role: viewer</option>
+            <option value="operator">Role: operator</option>
+            <option value="analyst">Role: analyst</option>
+            <option value="analyst_reid">Role: analyst_reid</option>
+            <option value="admin">Role: admin</option>
+          </select>
           <button className={`tab ${tab === "graph" ? "active" : ""}`} onClick={() => setTab("graph")}>
             Graph Explorer ({edges.length})
           </button>
@@ -360,7 +397,7 @@ export default function App() {
                       <video
                         key={selectedEdge.clip_uri}
                         controls
-                        src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}`}
+                        src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}&token=${encodeURIComponent(token)}`}
                       />
                     </div>
                   </div>

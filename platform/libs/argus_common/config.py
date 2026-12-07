@@ -33,7 +33,7 @@ class ArgusSettings(BaseSettings):
 
     gateway_host: str = Field(default="127.0.0.1", alias="ARGUS_GATEWAY_HOST")
     gateway_port: int = Field(default=8000, alias="ARGUS_GATEWAY_PORT")
-    auth_enabled: bool = Field(default=False, alias="ARGUS_AUTH_ENABLED")
+    auth_enabled: bool = Field(default=True, alias="ARGUS_AUTH_ENABLED")
     jwt_secret: str = Field(default="", alias="ARGUS_JWT_SECRET")
     encryption_key: str = Field(default="", alias="ARGUS_ENCRYPTION_KEY")
 

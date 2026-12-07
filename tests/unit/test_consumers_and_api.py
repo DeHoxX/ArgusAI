@@ -117,16 +117,19 @@ def test_gateway_api_end_to_end(tmp_path: Path) -> None:
     mp4 = tmp_path / "dock_cam.mp4"
     generate_synthetic_warehouse_mp4(mp4)
 
-    settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock")
+    settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock", ARGUS_AUTH_ENABLED=True)
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "data", settings=settings)
     app = create_app(rt)
     client = TestClient(app)
+    tok = client.post("/api/v1/auth/login", json={"username": "tester", "role": "admin"}).json()["access_token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
 
     assert client.get("/healthz").status_code == 200
     assert client.get("/readyz").json()["approved_agents"] == 60
 
     resp = client.post(
         "/api/v1/feeds",
+        headers=hdr,
         json={
             "feed_id": "feed-dock-01",
             "site_id": "site-wh-01",
@@ -151,14 +154,14 @@ def test_gateway_api_end_to_end(tmp_path: Path) -> None:
     assert body["alerts_fired"] >= 1
     assert body["graph_updates"] >= 4
 
-    sub = client.get("/api/v1/graph/subgraph?min_confidence=0.5").json()
+    sub = client.get("/api/v1/graph/subgraph?min_confidence=0.5", headers=hdr).json()
     assert len(sub["edges"]) >= 1
     first_clip = sub["edges"][0]["clip_uri"]
-    clip_resp = client.get("/api/v1/evidence/clips", params={"uri": first_clip})
+    clip_resp = client.get("/api/v1/evidence/clips", params={"uri": first_clip}, headers=hdr)
     assert clip_resp.status_code == 200
     assert len(clip_resp.content) > 100
 
-    nl_resp = client.post("/api/v1/query/nl", json={"question": "near_miss dock"}).json()
+    nl_resp = client.post("/api/v1/query/nl", json={"question": "near_miss dock"}, headers=hdr).json()
     assert len(nl_resp["citations"]) >= 1
 
     metrics_resp = client.get("/metrics")

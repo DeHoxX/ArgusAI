@@ -13,6 +13,7 @@ import jsonschema
 import yaml
 from argus_common.observability import get_logger
 from argus_common.schemas import AuditLogRecord
+from argus_common.security import verify_catalog_manifest
 from argus_common.storage import StateStore
 
 logger = get_logger("argus.registry_sync")
@@ -182,8 +183,24 @@ def sync_catalog(
     store: StateStore,
     license_policy: str = "permissive_or_copyleft",
     actor_id: str = "system:registry-sync",
+    signed_manifest: dict[str, Any] | None = None,
+    signing_key: bytes | None = None,
 ) -> dict[str, Any]:
-    """Load industries, models, and MVP agents from catalog/ into StateStore."""
+    """Load industries, models, and agents from catalog/ into StateStore after optional signature verification."""
+    if signed_manifest is not None and signing_key is not None:
+        ok, sig_errors = verify_catalog_manifest(catalog_dir, signed_manifest, signing_key)
+        if not ok:
+            store.append_audit_log(
+                AuditLogRecord(
+                    actor_id=actor_id,
+                    action="catalog_signature_rejected",
+                    resource_type="catalog",
+                    resource_id="default",
+                    details={"errors": sig_errors},
+                )
+            )
+            raise ValueError(f"Catalog signature verification failed: {sig_errors}")
+
     schema_path = catalog_dir / "schemas" / "agent.schema.json"
     agent_schema = json.loads(schema_path.read_text(encoding="utf-8"))
 

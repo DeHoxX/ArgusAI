@@ -369,4 +369,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Adding GPU VRAM tracking when CUDA workers are enabled.
 - **Source**: Phase 2 Item 11 & `docs/plan/11-scheduler.md`
 
+## D-027 — JWT RBAC, AES-256-GCM Credential Encryption, and Signed Catalog Loading
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 12)
+- **Status**: accepted
+- **Context**: Gateway routes, stored RTSP credentials, and community catalog files require authentication, least-privilege RBAC, encryption at rest, audit logging, and tamper verification.
+- **Decision**:
+  1. Enabled `ARGUS_AUTH_ENABLED=true` by default; `AuthManager` issues/verifies HS256 JWTs for roles `viewer`, `operator`, `analyst`, `analyst_reid`, `admin`, enforcing RBAC across all `/api/v1/*` routes and supporting `?token=` for HTML5 `<video>` streaming.
+  2. `CredentialCipher` encrypts `feeds.source_uri` using AES-256-GCM before SQLite persistence (key sourced from `ARGUS_ENCRYPTION_KEY` or local 0600 keyfile under `.argus_data/`, never committed) and redacts embedded credentials on API responses.
+  3. Added HMAC-SHA256 catalog manifest signing/verification (`sign_catalog_manifest` / `verify_catalog_manifest`) in `registry_sync`.
+  4. Logged token issuance, rejected auth, RBAC denials, Re-ID config/queries, feed creations, and catalog signature rejections in `audit_log`.
+- **Alternatives considered**: OS keyring (`keyring` package) exclusively (can fail headless on CI/Windows sessions without interactive credential manager; keyfile + env var fallback is deterministic and testable everywhere, while `ARGUS_ENCRYPTION_KEY` can still be fed from any keyring/secret manager).
+- **Reasoning**: Zero unauthenticated API access, encrypted RTSP secrets at rest, and verifiable catalog integrity.
+- **Code/files affected**: `platform/libs/argus_common/security.py`, `platform/libs/argus_common/config.py`, `platform/services/gateway/app.py`, `platform/services/query_service/router.py`, `platform/services/registry_sync/sync.py`, `platform/ui/src/App.tsx`, `tests/unit/test_security.py`.
+- **Consequences and risks**: `/api/v1/auth/login` uses local role selection for demo usability; production deployment should integrate OIDC/password verification in front of `AuthManager.issue_token`.
+- **Revisit trigger**: Multi-user OIDC / enterprise SSO integration.
+- **Source**: Phase 2 Item 12 & `docs/plan/16-security-privacy-ops.md`
+
 

@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from argus_common.schemas import AuditLogRecord
 from argus_common.storage import GraphStore, StateStore
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from services.inference_worker.vlm_client import VLMProvider
@@ -21,23 +21,29 @@ class NLQueryRequest(BaseModel):
 
 
 def create_query_router(
-    store: StateStore, graph_store: GraphStore, vlm: VLMProvider | None = None
+    store: StateStore,
+    graph_store: GraphStore,
+    vlm: VLMProvider | None = None,
+    require_auth: Any = None,
 ) -> APIRouter:
     """Create Query Service router mounted by Gateway or standalone service."""
-    router = APIRouter(prefix="/api/v1", tags=["query"])
+    deps = [Depends(require_auth)] if require_auth is not None else []
+    router = APIRouter(prefix="/api/v1", tags=["query"], dependencies=deps)
 
     @router.get("/graph/subgraph")
     def get_subgraph(
+        request: Request,
         site_id: str | None = None,
         feed_id: str | None = None,
         min_confidence: float = Query(default=0.0, ge=0.0, le=1.0),
         window_start: datetime | None = None,
         window_end: datetime | None = None,
         include_reid: bool = False,
-        x_argus_role: str = Header(default="operator"),
         limit: int = Query(default=250, ge=1, le=1000),
     ) -> dict[str, Any]:
-        if include_reid and x_argus_role not in {"analyst_reid", "admin"}:
+        caller = getattr(request.state, "caller", {"role": "admin", "sub": "local"})
+        role = str(caller.get("role", "viewer")) if isinstance(caller, dict) else "viewer"
+        if include_reid and role not in {"analyst_reid", "admin"}:
             raise HTTPException(
                 status_code=403,
                 detail="Cross-camera Re-ID identity links require 'analyst_reid' or 'admin' role.",
@@ -55,9 +61,10 @@ def create_query_router(
         else:
             id_edges = [e for e in sub["edges"] if e.get("basis_type") == "identity"]
             if id_edges:
+                actor = f"{caller.get('sub', 'user')}:{role}" if isinstance(caller, dict) else role
                 store.append_audit_log(
                     AuditLogRecord(
-                        actor_id=f"role:{x_argus_role}",
+                        actor_id=actor,
                         action="reid_edges_queried",
                         resource_type="graph",
                         resource_id=site_id or "all",

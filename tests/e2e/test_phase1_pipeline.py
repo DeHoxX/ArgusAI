@@ -67,6 +67,8 @@ def test_phase1_five_feed_e2e_pipeline(tmp_path: Path) -> None:
     assert len(sub["edges"]) >= 15
 
     client = TestClient(create_app(rt))
+    tok = client.post("/api/v1/auth/login", json={"username": "e2e", "role": "operator"}).json()["access_token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
     checked_clips: set[str] = set()
     for edge in sub["edges"]:
         assert edge["basis"]
@@ -74,7 +76,7 @@ def test_phase1_five_feed_e2e_pipeline(tmp_path: Path) -> None:
         assert edge["source_system"]
         assert edge["clip_uri"].startswith("s3://")
         if edge["clip_uri"] not in checked_clips:
-            resp = client.get("/api/v1/evidence/clips", params={"uri": edge["clip_uri"]})
+            resp = client.get("/api/v1/evidence/clips", params={"uri": edge["clip_uri"]}, headers=hdr)
             assert resp.status_code == 200
             assert len(resp.content) > 100
             checked_clips.add(edge["clip_uri"])
