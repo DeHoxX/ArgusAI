@@ -781,3 +781,22 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: None.
 - **Revisit trigger**: Next minor release.
 - **Source**: Item 5 & Acceptance release checklist
+
+
+## D-051 — P0 Root-Cause Reproduction of 3-Upload UI Bugs (Before Fixes)
+- **Date**: 2026-12-07
+- **Phase**: v0.4.1 Hotfix / Investigation
+- **Status**: observed (reproduced prior to code fixes)
+- **Context**: User uploaded 3 videos sequentially in the live browser UI and observed: (1) `"Analyze Video"` reaches `"done"`, yet Results & Graph display `"No video analysis run yet"`, (2) Nav shows `"Network Graph (400)"` with an accumulating legacy sample graph, and (3) Status banner displays `"VLM: no VLM active"` without an interactive VLM setup/execution flow. Reproduced via Playwright (`repro_3_uploads.py`, task `task-2316`) uploading `8MP-4K-Dahua-SnapYT.App.mp4`, `tareno-media.mp4`, and `vidssave.com ... 1080P.mp4` sequentially, plus inspection of active port `8000` (`PID 3120`).
+- **Decision**: Recorded verified root causes before modifying code:
+  1. **(a) Legacy branch inside `POST /api/v1/jobs/analyze` (`platform/services/gateway/app.py`) + `scripts/run_demo.py --serve`**: Active port `8000` (`PID 3120`) was started via `"C:\Python312\python.exe" scripts/run_demo.py --serve` (which `README.md` documented as the single-command server launch). `run_demo.py` sets `ARGUS_LEGACY_AGENT_MODE=True`, `ARGUS_VLM_PROVIDER="mock"`, and seeds 5 synthetic warehouse feeds into the global graph. Inside `run_feed_pipeline()`, the `analysis_runs` code path was gated behind `if not rt.settings.legacy_agent_mode:`. Consequently, uploading via `POST /api/v1/jobs/analyze` ran the legacy pipeline instead, emitted un-scoped nodes/edges to the global graph store (no `run_id`), created zero rows in `analysis_runs`, and still returned `status="done"`.
+  2. **(b) UI 404 fallback & global graph accumulation (`platform/ui/src/App.tsx`)**: After `jobState.status === "done"`, `App.tsx` called `loadAll(data.run_id)` -> `GET /api/v1/runs/{run_id}/results` returned `404 Not Found` (3 console `404` errors in `run_demo_mode` repro), leaving `runResults = null` (`"No video analysis run yet"`). `loadAll` then hit `else if (isLegacy)` and fetched `/api/v1/graph/subgraph?limit=400`, growing `"Network Graph (25) -> (136) -> (400)"` across uploads.
+  3. **(c) Missing run management & UI selectors**: No `"Delete run"` action existed in UI/API; run selector lacked formatted timestamps + counts; `NetworkGraphClone` `<g>` nodes lacked `data-testid`/`data-node-id` attributes; and `/api/v1/graph/subgraph` still allowed un-scoped global queries when `legacy_agent_mode=False`.
+  4. **(d) Long-clip CPU stall during `detecting` stage**: Clip 2 (`tareno-media.mp4`, `59.2s` -> `740` sampled frames) stalled at `55% detecting` for `>75s` because `worker.run_video_analysis()` emitted no per-frame progress updates and lacked an adaptive frame budget ceiling for long clips on CPU.
+  5. **(e) Real VLM environment check**: `ollama.exe` (`v0.40.18`) exists at `C:\Users\chief\AppData\Local\Programs\Ollama\ollama.exe`, `C:\Users\chief\.ollama\models` contains only partial `smolvlm-256m` manifest blobs (`0` pulled weights), GUI auto-start timed out (`Unable to init instance`), and host free RAM was measured at `0.63–1.96 GB` / `8.42 GB` total.
+- **Alternatives considered**: Fixing only UI defaults without hardening `POST /api/v1/jobs/analyze` and server entrypoint; rejected because any launch with demo/legacy flags or pre-existing `data/` would immediately re-trigger the P0 failure.
+- **Reasoning**: Pinpointing every exact failure path via Playwright before editing guarantees targeted regression tests (that fail before the fix and pass after) and eliminates both global-store leakage and false `"done"` states.
+- **Code/files affected**: `docs/decisions.md` (this log entry; subsequent fixes tracked in `D-052+`).
+- **Consequences and risks**: Requires a clean non-demo local serve entrypoint (keep `run_demo.py` legacy-only if needed or add explicit `scripts/serve.py` / `make run` that runs analysis-only default with zero seeded demo nodes), strict `analysis_only` execution for `/api/v1/jobs/analyze`, explicit DEMO toggle only, and sequential lazy real VLM support.
+- **Revisit trigger**: After implementing `D-052` fixes and passing the 3-upload E2E regression tests.
+- **Source**: User P0 bug report + Playwright repro (`task-2316`) + `PID 3120` inspection
