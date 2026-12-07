@@ -400,3 +400,22 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Extreme sudden day/night exposure shifts may cross `0.35` threshold and trigger a benign re-profile audit; acceptable and debounced via baseline refresh.
 - **Revisit trigger**: Night-mode IR camera profiles if false re-profiling spikes during dusk/dawn.
 - **Source**: Phase 2 Item 13 & `docs/plan/13-site-profiler.md`
+
+## D-029 — Local 42-Feed Soak & Load Benchmark
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 14)
+- **Status**: accepted
+- **Context**: Need verified local CPU-only resource, throughput, backlog, and query latency measurements across 42 simultaneous feeds without Docker.
+- **Decision**: Added `evals/benchmarks/soak_42_feeds.py` and `tests/unit/test_soak_smoke.py` running 42 multi-site feeds across 2 cycles through `SiteProfilerService`, `AgentResolver`, `ComputeScheduler` (1536 MB RAM budget, batch size 8, simulated lag pulse `[0 -> 3 -> 2]` hysteresis test), `Tier0MotionGate`, `InferencePipelineWorker` (ONNX YOLOX-s CPU + IoUTracker + MockVLM + H.264 clip transcode), `SQLiteEventBus`, `EventStoreWriter`, `AlertEngine`, `GraphBuilder`, and authenticated Gateway `/api/v1/graph/subgraph` + `/api/v1/query/nl`.
+- **Measured 42-Feed Run Results** (`uv run python evals/benchmarks/soak_42_feeds.py --feeds 42 --cycles 2 --frames 20`):
+  - Duration: `153.56 s` | Frames processed: `840` (`5.47` aggregate FPS, `0.13` effective FPS/feed including H.264 clip encoding)
+  - Events emitted: `1827` (`11.9` events/s) | Alerts: `280` | End-to-alert wave latency: p50 `1802.70 ms`, p95 `2160.55 ms`
+  - Bus lag after drain (`cg-event-store`, `cg-alert-engine`, `cg-graph-builder`): `0` pending across `1736` raw messages
+  - Graph: `567` nodes, `539` edges | Subgraph query: p50 `6.76 ms`, p95 `9.13 ms` | NL query: `25.32 ms`
+  - Compute (8 logical CPUs): normalized CPU avg `46.3%`, peak `49.4%` (`370.3%`/`395.5%` process-total); RAM RSS start `165.32 MB`, end `300.68 MB` (bounded within `1536 MB` budget)
+- **Alternatives considered**: Benchmarking synthetic event injection without real OpenCV/ONNX/H.264 decode+encode (would overstate FPS and hide real ffmpeg/ONNX overhead).
+- **Reasoning**: Single-process SQLite WAL + NetworkX + ONNX CPU stays under 305 MB RSS and ~49% CPU across 42 feeds with sub-10ms graph queries and zero bus backlog; main CPU bottleneck is per-clip synchronous `ffmpeg` H.264 transcoding.
+- **Code/files affected**: `evals/benchmarks/soak_42_feeds.py`, `tests/unit/test_soak_smoke.py`.
+- **Consequences and risks**: Scaling 42+ feeds to continuous >=2 FPS realtime will benefit from async clip encoding worker pool or multi-process worker sharding in Phase 3.
+- **Revisit trigger**: Phase 3 distributed/multi-worker ONNX execution or hardware video encoding.
+- **Source**: Phase 2 Item 14
