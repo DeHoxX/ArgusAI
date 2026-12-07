@@ -183,7 +183,9 @@ def run_evaluation(work_dir: Path | None = None) -> dict[str, Any]:
         sub = rt.graph_store.query_subgraph(min_confidence=0.0, limit=2000)
         edges = sub["edges"]
         client = TestClient(create_app(rt))
-        tok = client.post("/api/v1/auth/login", json={"username": "eval", "role": "admin"}).json()["access_token"]
+        tok = client.post(
+            "/api/v1/auth/bootstrap-admin", json={"username": "evaladmin", "password": "EvalPass!2026"}
+        ).json()["access_token"]
         hdr = {"Authorization": f"Bearer {tok}"}
 
         provenance_ok = 0

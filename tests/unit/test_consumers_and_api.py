@@ -121,7 +121,9 @@ def test_gateway_api_end_to_end(tmp_path: Path) -> None:
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "data", settings=settings)
     app = create_app(rt)
     client = TestClient(app)
-    tok = client.post("/api/v1/auth/login", json={"username": "tester", "role": "admin"}).json()["access_token"]
+    tok = client.post(
+        "/api/v1/auth/bootstrap-admin", json={"username": "tester", "password": "TestPass!2026"}
+    ).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
 
     assert client.get("/healthz").status_code == 200

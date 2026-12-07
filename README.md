@@ -62,7 +62,13 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 
 ## Security & Authentication
 
-- **RBAC Auth (`ARGUS_AUTH_ENABLED=true`)**: All `/api/v1/*` routes enforce Bearer JWT authentication (`viewer`, `operator`, `analyst`, `analyst_reid`, `admin`) via `POST /api/v1/auth/login`.
+- **Local Password Accounts & First-Run Admin**: No default passwords exist in git. Initialize the first admin either interactively via CLI:
+  ```powershell
+  uv run python scripts/init_admin.py
+  ```
+  or on first launch in the UI (`POST /api/v1/auth/bootstrap-admin`), which is disabled automatically once any account exists (`409 Conflict`).
+- **Argon2id + Rate Limiting + Refresh Rotation**: Passwords are hashed with `argon2-cffi` (Argon2id). Failed `/api/v1/auth/login` calls are rate-limited (`429 Too Many Requests` after 5 failures/60s). Access JWTs expire (`900s`) and rotate cleanly via `/api/v1/auth/refresh` and `/api/v1/auth/logout`.
+- **RBAC Auth (`ARGUS_AUTH_ENABLED=true`)**: All `/api/v1/*` routes enforce Bearer JWT RBAC (`viewer`, `operator`, `analyst`, `analyst_reid`, `admin`).
 - **Feed Credential Encryption**: RTSP/source URIs are encrypted at rest in SQLite using AES-256-GCM (`ARGUS_ENCRYPTION_KEY` or local 0600 keyfile under `.argus_data/`) and redacted on API reads.
 - **Catalog Verification**: Optional HMAC-SHA256 manifest signing/verification (`sign_catalog_manifest` / `verify_catalog_manifest`) prevents tampered agent or skill definitions.
 

@@ -85,6 +85,11 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
+            # Real first-run admin bootstrap form in browser UI
+            page.fill("[data-testid='auth-username']", "uiadmin")
+            page.fill("[data-testid='auth-password']", "BrowserPass!2026")
+            page.click("[data-testid='auth-submit']")
+
             # Wait until Graph Explorer tab reports loaded edges
             page.wait_for_function(
                 "() => document.body.innerText.includes('Graph Explorer') && !document.body.innerText.includes('Graph Explorer (0)')"

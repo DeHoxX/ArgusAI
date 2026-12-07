@@ -203,7 +203,9 @@ def run_soak_benchmark(
 
         # Query latencies via authenticated TestClient
         client = TestClient(create_app(rt))
-        tok = client.post("/api/v1/auth/login", json={"username": "soak", "role": "admin"}).json()["access_token"]
+        tok = client.post(
+            "/api/v1/auth/bootstrap-admin", json={"username": "soakadmin", "password": "SoakPass!2026"}
+        ).json()["access_token"]
         hdr = {"Authorization": f"Bearer {tok}"}
 
         sub_latencies_ms: list[float] = []

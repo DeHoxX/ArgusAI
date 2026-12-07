@@ -61,7 +61,9 @@ def test_nl_query_cites_events_graph_and_separates_predictions(tmp_path: Path) -
     rt.graph_builder.process_event(det_ev)
 
     client = TestClient(create_app(rt))
-    tok = client.post("/api/v1/auth/login", json={"username": "u1", "role": "analyst"}).json()["access_token"]
+    tok = client.post(
+        "/api/v1/auth/bootstrap-admin", json={"username": "u1", "password": "TestPass!2026"}
+    ).json()["access_token"]
     resp = client.post(
         "/api/v1/query/nl",
         json={"question": "near_miss at loading-dock"},

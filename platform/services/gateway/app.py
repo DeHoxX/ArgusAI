@@ -8,11 +8,19 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import unquote
 
+import jwt
 from argus_common.bus import EventBus, SQLiteEventBus
 from argus_common.config import ArgusSettings, get_settings
 from argus_common.observability import get_logger, render_prometheus_metrics
 from argus_common.schemas import AuditLogRecord, FeedConfig, SiteConfig, ZonePolygon
-from argus_common.security import VALID_ROLES, AuthManager, CredentialCipher
+from argus_common.security import (
+    VALID_ROLES,
+    AuthManager,
+    CredentialCipher,
+    LoginRateLimiter,
+    hash_password,
+    verify_password,
+)
 from argus_common.storage import (
     EmbeddedGraphStore,
     GraphStore,
@@ -71,7 +79,22 @@ class AlertFeedbackRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class BootstrapAdminRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class CreateUserRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=8, max_length=128)
     role: str = "operator"
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=10)
 
 
 @dataclass
@@ -86,6 +109,7 @@ class ArgusRuntime:
     graph_store: GraphStore
     vector_store: LocalVectorStore
     auth: AuthManager
+    rate_limiter: LoginRateLimiter
     cipher: CredentialCipher
     vlm: VLMProvider
     profiler: SiteProfilerService
@@ -116,6 +140,7 @@ def build_runtime(
     graph_store: GraphStore = EmbeddedGraphStore(runtime_dir / "graph.db")
     vector_store = LocalVectorStore(runtime_dir / "vectors.db")
     auth = AuthManager(secret=cfg.jwt_secret, key_path=runtime_dir / ".jwt_secret")
+    rate_limiter = LoginRateLimiter(max_attempts=5, window_sec=60.0)
     cipher = CredentialCipher(key_env=cfg.encryption_key, key_path=runtime_dir / ".enc_key")
 
     if cfg.vlm_provider == "mock":
@@ -160,6 +185,7 @@ def build_runtime(
         graph_store=graph_store,
         vector_store=vector_store,
         auth=auth,
+        rate_limiter=rate_limiter,
         cipher=cipher,
         vlm=vlm,
         profiler=profiler,
@@ -242,7 +268,7 @@ def _auth_dep(request: Request, token: str | None = Query(default=None)) -> dict
         )
         raise HTTPException(status_code=401, detail="Authentication required")
     try:
-        caller = rt.auth.verify_token(jwt_token)
+        caller = rt.auth.verify_token(jwt_token, expected_type="access")
     except Exception as exc:
         rt.store.append_audit_log(
             AuditLogRecord(
@@ -291,20 +317,154 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
 
     app.include_router(create_query_router(rt.store, rt.graph_store, rt.vlm, require_auth=_auth_dep))
 
-    @app.post("/api/v1/auth/login")
-    def login(req: LoginRequest) -> dict[str, str]:
+    @app.get("/api/v1/auth/status")
+    def auth_status() -> dict[str, Any]:
+        return {"initialized": rt.store.count_users() > 0, "auth_enabled": rt.settings.auth_enabled}
+
+    @app.post("/api/v1/auth/bootstrap-admin")
+    def bootstrap_admin(req: BootstrapAdminRequest) -> dict[str, Any]:
+        if rt.store.count_users() > 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Admin already initialized; sign in as an existing admin to create users.",
+            )
+        try:
+            pw_hash = hash_password(req.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        rt.store.create_user(req.username, pw_hash, "admin")
+        pair = rt.auth.issue_token_pair(subject=req.username, role="admin")
+        rt.store.store_refresh_token(pair["refresh_jti"], req.username, pair["refresh_expires_at"])
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=req.username,
+                action="admin_bootstrapped",
+                resource_type="user",
+                resource_id=req.username,
+            )
+        )
+        return {
+            "access_token": pair["access_token"],
+            "refresh_token": pair["refresh_token"],
+            "token_type": "bearer",
+            "expires_in": pair["expires_in"],
+            "role": "admin",
+            "username": req.username,
+        }
+
+    @app.post("/api/v1/auth/users")
+    def create_local_user(req: CreateUserRequest, caller: AuthCaller) -> dict[str, str]:
+        _ensure_roles(rt, caller, "admin")
         if req.role not in VALID_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid role: {req.role}")
-        tok = rt.auth.issue_token(subject=req.username, role=req.role)
+        if rt.store.get_user(req.username) is not None:
+            raise HTTPException(status_code=409, detail=f"User '{req.username}' already exists")
+        try:
+            pw_hash = hash_password(req.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        rt.store.create_user(req.username, pw_hash, req.role)
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "admin")),
+                action="user_created",
+                resource_type="user",
+                resource_id=req.username,
+                details={"role": req.role},
+            )
+        )
+        return {"username": req.username, "role": req.role}
+
+    @app.post("/api/v1/auth/login")
+    def login(req: LoginRequest, request: Request) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        rate_key = f"{client_host}:{req.username}"
+        allowed, retry_after = rt.rate_limiter.check_allowed(rate_key)
+        if not allowed:
+            rt.store.append_audit_log(
+                AuditLogRecord(
+                    actor_id=req.username,
+                    action="auth_rate_limited",
+                    resource_type="auth",
+                    resource_id=client_host,
+                )
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Too many failed login attempts",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        user = rt.store.get_user(req.username)
+        if user is None or not verify_password(str(user["password_hash"]), req.password):
+            rt.rate_limiter.record_failure(rate_key)
+            rt.store.append_audit_log(
+                AuditLogRecord(
+                    actor_id=req.username,
+                    action="auth_login_failed",
+                    resource_type="auth",
+                    resource_id=req.username,
+                )
+            )
+            raise HTTPException(status_code=401, detail="Invalid username or password")
+
+        rt.rate_limiter.reset(rate_key)
+        role = str(user["role"])
+        pair = rt.auth.issue_token_pair(subject=req.username, role=role)
+        rt.store.store_refresh_token(pair["refresh_jti"], req.username, pair["refresh_expires_at"])
         rt.store.append_audit_log(
             AuditLogRecord(
                 actor_id=req.username,
                 action="auth_token_issued",
                 resource_type="auth",
-                resource_id=req.role,
+                resource_id=role,
             )
         )
-        return {"access_token": tok, "token_type": "bearer", "role": req.role, "username": req.username}
+        return {
+            "access_token": pair["access_token"],
+            "refresh_token": pair["refresh_token"],
+            "token_type": "bearer",
+            "expires_in": pair["expires_in"],
+            "role": role,
+            "username": req.username,
+        }
+
+    @app.post("/api/v1/auth/refresh")
+    def refresh_access_token(req: RefreshRequest) -> dict[str, Any]:
+        try:
+            payload = rt.auth.verify_token(req.refresh_token, expected_type="refresh")
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail=f"Invalid refresh token: {exc}") from exc
+        jti = str(payload.get("jti", ""))
+        username = str(payload.get("sub", ""))
+        if not jti or not rt.store.is_refresh_token_active(jti):
+            raise HTTPException(status_code=401, detail="Refresh token revoked or unknown")
+        user = rt.store.get_user(username)
+        if user is None:
+            raise HTTPException(status_code=401, detail="User no longer exists")
+        rt.store.revoke_refresh_token(jti)
+        role = str(user["role"])
+        pair = rt.auth.issue_token_pair(subject=username, role=role)
+        rt.store.store_refresh_token(pair["refresh_jti"], username, pair["refresh_expires_at"])
+        return {
+            "access_token": pair["access_token"],
+            "refresh_token": pair["refresh_token"],
+            "token_type": "bearer",
+            "expires_in": pair["expires_in"],
+            "role": role,
+            "username": username,
+        }
+
+    @app.post("/api/v1/auth/logout")
+    def logout(req: RefreshRequest) -> dict[str, str]:
+        try:
+            payload = rt.auth.verify_token(req.refresh_token, expected_type="refresh")
+            jti = str(payload.get("jti", ""))
+            if jti:
+                rt.store.revoke_refresh_token(jti)
+        except jwt.PyJWTError:
+            pass
+        return {"status": "logged_out"}
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

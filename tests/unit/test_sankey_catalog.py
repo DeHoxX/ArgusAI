@@ -18,7 +18,9 @@ def test_sankey_catalog_cross_industry_reuse(tmp_path: Path) -> None:
         settings=ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock"),
     )
     client = TestClient(create_app(rt))
-    tok = client.post("/api/v1/auth/login", json={"username": "u1", "role": "viewer"}).json()["access_token"]
+    tok = client.post(
+        "/api/v1/auth/bootstrap-admin", json={"username": "u1", "password": "TestPass!2026"}
+    ).json()["access_token"]
     resp = client.get("/api/v1/catalog/sankey", headers={"Authorization": f"Bearer {tok}"})
     assert resp.status_code == 200
     body = resp.json()

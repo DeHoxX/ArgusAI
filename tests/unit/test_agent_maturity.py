@@ -76,7 +76,9 @@ def test_catalog_and_sankey_apis_expose_maturity_counts(tmp_path: Path) -> None:
         settings=ArgusSettings(ARGUS_VLM_PROVIDER="mock"),
     )
     client = TestClient(create_app(rt))
-    tok = client.post("/api/v1/auth/login", json={"username": "auditor", "role": "viewer"}).json()["access_token"]
+    tok = client.post(
+        "/api/v1/auth/bootstrap-admin", json={"username": "auditor", "password": "TestPass!2026"}
+    ).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
 
     agents_resp = client.get("/api/v1/catalog/agents", headers=hdr)

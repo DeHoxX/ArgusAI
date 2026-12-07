@@ -67,7 +67,9 @@ def test_phase1_five_feed_e2e_pipeline(tmp_path: Path) -> None:
     assert len(sub["edges"]) >= 15
 
     client = TestClient(create_app(rt))
-    tok = client.post("/api/v1/auth/login", json={"username": "e2e", "role": "operator"}).json()["access_token"]
+    tok = client.post(
+        "/api/v1/auth/bootstrap-admin", json={"username": "e2e", "password": "TestPass!2026"}
+    ).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
     checked_clips: set[str] = set()
     for edge in sub["edges"]:

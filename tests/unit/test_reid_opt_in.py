@@ -50,9 +50,25 @@ def test_reid_opt_in_requires_rbac_and_logs_audit(tmp_path: Path) -> None:
     rt.store.upsert_site(site)
 
     client = TestClient(create_app(rt))
-    admin_tok = client.post("/api/v1/auth/login", json={"username": "adm", "role": "admin"}).json()["access_token"]
-    op_tok = client.post("/api/v1/auth/login", json={"username": "op", "role": "operator"}).json()["access_token"]
-    reid_tok = client.post("/api/v1/auth/login", json={"username": "an", "role": "analyst_reid"}).json()["access_token"]
+    admin_tok = client.post(
+        "/api/v1/auth/bootstrap-admin", json={"username": "adm", "password": "AdminPass!2026"}
+    ).json()["access_token"]
+    client.post(
+        "/api/v1/auth/users",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"username": "op1", "password": "OpPass!2026", "role": "operator"},
+    )
+    client.post(
+        "/api/v1/auth/users",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={"username": "an1", "password": "AnPass!2026", "role": "analyst_reid"},
+    )
+    op_tok = client.post("/api/v1/auth/login", json={"username": "op1", "password": "OpPass!2026"}).json()[
+        "access_token"
+    ]
+    reid_tok = client.post("/api/v1/auth/login", json={"username": "an1", "password": "AnPass!2026"}).json()[
+        "access_token"
+    ]
 
     # Opt-in via gateway endpoint -> writes audit log
     resp = client.post(

@@ -119,7 +119,9 @@ def test_resilient_vlm_uses_real_http_endpoint_and_falls_back_on_outage(tmp_path
             settings=ArgusSettings(ARGUS_VLM_PROVIDER="local_http", ARGUS_VLM_ENDPOINT=endpoint),
         )
         client = TestClient(create_app(rt))
-        tok = client.post("/api/v1/auth/login", json={"username": "viewer-test", "role": "viewer"}).json()["access_token"]
+        tok = client.post(
+            "/api/v1/auth/bootstrap-admin", json={"username": "viewer-test", "password": "TestPass!2026"}
+        ).json()["access_token"]
         r = client.get("/api/v1/vlm/status", headers={"Authorization": f"Bearer {tok}"})
         assert r.status_code == 200
         assert r.json()["mode"] == "real"

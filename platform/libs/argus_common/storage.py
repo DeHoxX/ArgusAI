@@ -585,6 +585,18 @@ class StateStore:
                     details_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS refresh_tokens (
+                    jti TEXT PRIMARY KEY,
+                    username TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0
+                );
                 """
             )
 
@@ -988,6 +1000,48 @@ class StateStore:
                 )
                 for r in rows
             ]
+
+    def create_user(self, username: str, password_hash: str, role: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+                (username, password_hash, role, datetime.now().isoformat()),
+            )
+
+    def get_user(self, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+            return dict(row) if row else None
+
+    def count_users(self) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT username, role, created_at FROM users ORDER BY created_at ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def store_refresh_token(self, jti: str, username: str, expires_at: datetime) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO refresh_tokens (jti, username, expires_at, revoked) VALUES (?, ?, ?, 0)",
+                (jti, username, expires_at.isoformat()),
+            )
+
+    def is_refresh_token_active(self, jti: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT revoked FROM refresh_tokens WHERE jti=?", (jti,)
+            ).fetchone()
+            return bool(row is not None and int(row["revoked"]) == 0)
+
+    def revoke_refresh_token(self, jti: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE refresh_tokens SET revoked=1 WHERE jti=?", (jti,))
 
     def close(self) -> None:
         with self._lock:

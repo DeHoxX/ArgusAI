@@ -506,3 +506,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: If a clip is dropped under extreme encode queue saturation (`max_queue=64`), alerts and JPEG keyframes still emit while `/api/v1/evidence/clips` returns 404 for the dropped MP4.
 - **Revisit trigger**: Adding true cross-feed ONNX batch tensor execution (`N×3×640×640`) or lightweight `mediapipe-person-det` (`123 FPS`) cascade before YOLOX.
 - **Source**: Phase 2.5 Stage A4
+
+## D-035 — Real Local Password Accounts (Argon2id), Rate Limiting & Refresh Rotation (Stage A5)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2.5 (Stage A5)
+- **Status**: accepted
+- **Context**: Role-pick `/api/v1/auth/login` allowed unauthenticated callers to mint any RBAC role without credentials.
+- **Decision**:
+  1. Added `argon2-cffi` (MIT license, Argon2id) password hashing (`hash_password` requiring >=8 chars, `verify_password`) persisted in SQLite `users` table alongside `refresh_tokens` revocation tracking.
+  2. Replaced role-pick login with `LoginRequest(username, password)`; added first-run CLI `scripts/init_admin.py` (interactive `getpass` prompt, zero default passwords in repo) and single-use `POST /api/v1/auth/bootstrap-admin` (locked with `409 Conflict` once `count_users() > 0`).
+  3. Added sliding-window `LoginRateLimiter` (`429 Too Many Requests` + `Retry-After` after 5 failed attempts in 60s), short-lived access JWTs (`900s`) + rotating `POST /api/v1/auth/refresh` (`86400s`, old JTI revoked), `POST /api/v1/auth/logout`, and admin-only `POST /api/v1/auth/users`.
+  4. Replaced UI role selector with real First-Run Admin Setup / Sign In form + Sign Out control; updated Playwright E2E to test interactive UI auth before clip playback.
+- **Alternatives considered**: `bcrypt` (72-byte input truncation limit vs Argon2id memory-hard resistance).
+- **Reasoning**: Eliminates privilege-escalation role spoofing while keeping setup one-command for solo local operators.
+- **Code/files affected**: `pyproject.toml`, `platform/libs/argus_common/security.py`, `platform/libs/argus_common/storage.py`, `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `scripts/init_admin.py`, `README.md`, `tests/unit/test_security.py`, `tests/e2e/test_browser_playback.py`, API test helpers.
+- **Consequences and risks**: Login rate-limit state is in-memory per Gateway process; acceptable for single-node local deployment.
+- **Revisit trigger**: Multi-worker deployment or external OIDC/SSO enterprise IdP integration.
+- **Source**: Phase 2.5 Stage A5

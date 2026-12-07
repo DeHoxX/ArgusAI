@@ -102,7 +102,13 @@ export default function App() {
   const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; fallback_active: boolean; reason?: string } | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
   const [token, setToken] = useState<string>("");
-  const [role, setRole] = useState<string>("operator");
+  const [refreshToken, setRefreshToken] = useState<string>("");
+  const [role, setRole] = useState<string>("");
+  const [username, setUsername] = useState<string>("");
+  const [authInitialized, setAuthInitialized] = useState<boolean>(true);
+  const [authUsernameInput, setAuthUsernameInput] = useState<string>("");
+  const [authPasswordInput, setAuthPasswordInput] = useState<string>("");
+  const [authError, setAuthError] = useState<string>("");
   const [nlQuestion, setNlQuestion] = useState("near_miss or fire at dock");
   const [nlResult, setNlResult] = useState<NLQueryResult | null>(null);
 
@@ -119,23 +125,81 @@ export default function App() {
   const cyContainerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<cytoscape.Core | null>(null);
 
-  async function ensureToken(targetRole: string = role): Promise<string> {
-    if (token && targetRole === role) return token;
-    const res = await fetch("/api/v1/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "ui-user", role: targetRole })
-    });
-    if (!res.ok) return "";
-    const data = await res.json();
-    setToken(data.access_token);
-    return data.access_token as string;
+  async function fetchAuthStatus(): Promise<boolean> {
+    const res = await fetch("/api/v1/auth/status");
+    if (!res.ok) return true;
+    const st = await res.json();
+    setAuthInitialized(Boolean(st.initialized));
+    return Boolean(st.initialized);
   }
 
-  async function loadAll(overrideRole?: string) {
-    const activeRole = overrideRole || role;
-    const jwt = await ensureToken(activeRole);
-    const authHeaders: Record<string, string> = jwt ? { Authorization: `Bearer ${jwt}` } : {};
+  async function ensureToken(): Promise<string> {
+    if (token) return token;
+    if (refreshToken) {
+      const refRes = await fetch("/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken })
+      });
+      if (refRes.ok) {
+        const d = await refRes.json();
+        setToken(d.access_token);
+        setRefreshToken(d.refresh_token);
+        setRole(d.role);
+        setUsername(d.username);
+        return d.access_token as string;
+      }
+    }
+    return "";
+  }
+
+  async function handleAuthSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError("");
+    const endpoint = authInitialized ? "/api/v1/auth/login" : "/api/v1/auth/bootstrap-admin";
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: authUsernameInput, password: authPasswordInput })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setAuthError(String(err.detail || `Authentication failed (${res.status})`));
+      return;
+    }
+    const data = await res.json();
+    setToken(data.access_token);
+    setRefreshToken(data.refresh_token || "");
+    setRole(data.role);
+    setUsername(data.username);
+    setAuthInitialized(true);
+    setAuthPasswordInput("");
+    await loadAll(data.access_token as string);
+  }
+
+  async function handleLogout() {
+    if (refreshToken) {
+      await fetch("/api/v1/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken })
+      });
+    }
+    setToken("");
+    setRefreshToken("");
+    setRole("");
+    setUsername("");
+    setNodes([]);
+    setEdges([]);
+    setAlerts([]);
+    setFeeds([]);
+  }
+
+  async function loadAll(overrideToken?: string) {
+    await fetchAuthStatus();
+    const jwt = overrideToken || (await ensureToken());
+    if (!jwt) return;
+    const authHeaders: Record<string, string> = { Authorization: `Bearer ${jwt}` };
     const since = new Date(Date.now() - windowMinutes * 60_000).toISOString();
     const params = new URLSearchParams({ min_confidence: String(minConf), window_start: since });
     if (feedFilter) params.set("feed_id", feedFilter);
@@ -315,22 +379,14 @@ export default function App() {
           </span>
         </div>
         <div className="tabs">
-          <select
-            value={role}
-            onChange={(e) => {
-              const r = e.target.value;
-              setRole(r);
-              setToken("");
-              void loadAll(r);
-            }}
-            title="RBAC Role"
-          >
-            <option value="viewer">Role: viewer</option>
-            <option value="operator">Role: operator</option>
-            <option value="analyst">Role: analyst</option>
-            <option value="analyst_reid">Role: analyst_reid</option>
-            <option value="admin">Role: admin</option>
-          </select>
+          {token && (
+            <span style={{ fontSize: 12, marginRight: 8, opacity: 0.9 }}>
+              {username} ({role}){" "}
+              <button onClick={() => void handleLogout()} style={{ marginLeft: 4 }}>
+                Sign Out
+              </button>
+            </span>
+          )}
           <button className={`tab ${tab === "graph" ? "active" : ""}`} onClick={() => setTab("graph")}>
             Graph Explorer ({edges.length})
           </button>
@@ -353,7 +409,38 @@ export default function App() {
       </header>
 
       <main className="container">
-        {tab === "graph" && (
+        {!token && (
+          <section className="inspector" style={{ maxWidth: 420, margin: "24px auto" }}>
+            <h2>{authInitialized ? "Sign In to Argus" : "First-Run Admin Setup"}</h2>
+            <p style={{ fontSize: 13, opacity: 0.8 }}>
+              {authInitialized
+                ? "Enter your local Argus account credentials (Argon2id verified)."
+                : "Create the initial administrator account (or run scripts/init_admin.py). No default passwords exist."}
+            </p>
+            <form onSubmit={(e) => void handleAuthSubmit(e)} style={{ display: "grid", gap: 10 }}>
+              <input
+                data-testid="auth-username"
+                value={authUsernameInput}
+                onChange={(e) => setAuthUsernameInput(e.target.value)}
+                placeholder="Username (min 2 chars)"
+                required
+              />
+              <input
+                data-testid="auth-password"
+                type="password"
+                value={authPasswordInput}
+                onChange={(e) => setAuthPasswordInput(e.target.value)}
+                placeholder={authInitialized ? "Password" : "Password (min 8 chars)"}
+                required
+              />
+              {authError && <div style={{ color: "#f87171", fontSize: 13 }}>{authError}</div>}
+              <button className="primary" type="submit" data-testid="auth-submit">
+                {authInitialized ? "Sign In" : "Create Admin"}
+              </button>
+            </form>
+          </section>
+        )}
+        {token && tab === "graph" && (
           <>
             <div className="filters">
               <label>

@@ -1,4 +1,4 @@
-"""Security primitives: JWT auth, RBAC roles, AES-256-GCM feed credential encryption, and catalog signing."""
+"""Security primitives: Argon2id password hashing, JWT auth+refresh, rate limiting, RBAC, AES-256-GCM, and signing."""
 
 from __future__ import annotations
 
@@ -9,16 +9,74 @@ import json
 import os
 import re
 import secrets
+import threading
+import time
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 VALID_ROLES = frozenset({"viewer", "operator", "analyst", "analyst_reid", "admin"})
 ROLE_RANK = {"viewer": 1, "operator": 2, "analyst": 3, "analyst_reid": 4, "admin": 5}
 _RTSP_CRED_RE = re.compile(r"^([a-zA-Z0-9+.-]+://)([^:@/\s]+):([^@/\s]+)@(.+)$")
+_PASSWORD_HASHER = PasswordHasher()
+
+
+def hash_password(password: str) -> str:
+    """Hash a user password with salted Argon2id (rejecting weak short passwords)."""
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters long")
+    return _PASSWORD_HASHER.hash(password)
+
+
+def verify_password(password_hash: str, password: str) -> bool:
+    """Verify plaintext password against stored Argon2id hash safely."""
+    try:
+        return bool(_PASSWORD_HASHER.verify(password_hash, password))
+    except (VerifyMismatchError, InvalidHashError, VerificationError):
+        return False
+
+
+class LoginRateLimiter:
+    """Sliding-window in-memory rate limiter for failed authentication attempts."""
+
+    def __init__(self, max_attempts: int = 5, window_sec: float = 60.0) -> None:
+        self.max_attempts = max(1, max_attempts)
+        self.window_sec = max(1.0, window_sec)
+        self._lock = threading.Lock()
+        self._failures: dict[str, deque[float]] = {}
+
+    def _prune(self, key: str, now: float) -> deque[float]:
+        dq = self._failures.setdefault(key, deque())
+        cutoff = now - self.window_sec
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        return dq
+
+    def check_allowed(self, key: str, now: float | None = None) -> tuple[bool, int]:
+        ts = now if now is not None else time.monotonic()
+        with self._lock:
+            dq = self._prune(key, ts)
+            if len(dq) >= self.max_attempts:
+                retry_after = max(1, int(self.window_sec - (ts - dq[0])))
+                return False, retry_after
+            return True, 0
+
+    def record_failure(self, key: str, now: float | None = None) -> None:
+        ts = now if now is not None else time.monotonic()
+        with self._lock:
+            dq = self._prune(key, ts)
+            dq.append(ts)
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._failures.pop(key, None)
 
 
 def _load_or_create_secret(env_val: str, fallback_file: Path, num_bytes: int = 32) -> bytes:
@@ -39,29 +97,62 @@ def _load_or_create_secret(env_val: str, fallback_file: Path, num_bytes: int = 3
 
 
 class AuthManager:
-    """Issues and verifies HS256 JWT tokens with strict RBAC role validation."""
+    """Issues and verifies HS256 access/refresh JWT tokens with RBAC and expiry enforcement."""
 
     def __init__(self, secret: str = "", key_path: Path | None = None) -> None:
         kf = key_path or Path(".argus_data/.jwt_secret")
         self._key = _load_or_create_secret(secret, kf, 32)
 
-    def issue_token(self, subject: str, role: str, ttl_sec: int = 3600) -> str:
+    def issue_token(
+        self,
+        subject: str,
+        role: str,
+        ttl_sec: int = 900,
+        token_type: str = "access",
+        jti: str | None = None,
+    ) -> str:
         if role not in VALID_ROLES:
             raise ValueError(f"Invalid role '{role}'. Must be one of {sorted(VALID_ROLES)}")
         now = datetime.now(UTC)
         payload = {
             "sub": subject,
             "role": role,
+            "typ": token_type,
+            "jti": jti or str(uuid4()),
             "iat": int(now.timestamp()),
             "exp": int((now + timedelta(seconds=ttl_sec)).timestamp()),
         }
         return str(jwt.encode(payload, self._key, algorithm="HS256"))
 
-    def verify_token(self, token: str) -> dict[str, Any]:
+    def issue_token_pair(
+        self,
+        subject: str,
+        role: str,
+        access_ttl_sec: int = 900,
+        refresh_ttl_sec: int = 86400,
+    ) -> dict[str, Any]:
+        refresh_jti = str(uuid4())
+        access_token = self.issue_token(subject, role, ttl_sec=access_ttl_sec, token_type="access")
+        refresh_token = self.issue_token(
+            subject, role, ttl_sec=refresh_ttl_sec, token_type="refresh", jti=refresh_jti
+        )
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "bearer",
+            "expires_in": access_ttl_sec,
+            "refresh_jti": refresh_jti,
+            "refresh_expires_at": datetime.now(UTC) + timedelta(seconds=refresh_ttl_sec),
+        }
+
+    def verify_token(self, token: str, expected_type: str = "access") -> dict[str, Any]:
         decoded = jwt.decode(token, self._key, algorithms=["HS256"])
         role = decoded.get("role")
         if role not in VALID_ROLES:
             raise jwt.InvalidTokenError("Token contains unrecognized role")
+        tok_type = decoded.get("typ", "access")
+        if tok_type != expected_type:
+            raise jwt.InvalidTokenError(f"Expected '{expected_type}' token, got '{tok_type}'")
         return dict(decoded)
 
 
