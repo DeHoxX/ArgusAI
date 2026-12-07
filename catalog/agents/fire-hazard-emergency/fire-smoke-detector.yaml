@@ -1,18 +1,21 @@
-schema_version: "1.0"
+schema_version: '1.0'
+maturity: vlm_dependent
 metadata:
   agent_id: fire-smoke-detector
-  version: "1.0.0"
-  display_name: "Fire & Smoke Detector"
+  version: 1.0.0
+  display_name: Fire & Smoke Detector
   category_id: fire-hazard-emergency
-  description: "Priority-0 detector identifying visible flames and smoke plumes across all feeds."
-  author: "argus-core"
+  description: Priority-0 detector identifying visible flames and smoke plumes across
+    all feeds.
+  author: argus-core
 execution:
   tier: 1
   priority: 0
   target_fps: 3.0
   min_degraded_fps: 2.0
+  enabled_by_default: true
 model_binding:
-  primary_model_id: yolo11n-fire-smoke
+  primary_model_id: moondream-v2
   fallback_cpu_model_id: cpu-hog-motion
   license_spdx: Apache-2.0
   commercial_use_allowed: true
@@ -22,16 +25,20 @@ prompt:
   required_context_vars: []
 io:
   inputs:
-    - stream: sampled_frames
+  - stream: sampled_frames
   claim_kind: detection
-  emitted_event_types: [fire_detected, smoke_detected]
+  emitted_event_types:
+  - fire_detected
+  - smoke_detected
 triggers:
   mode: always_on
   cooldown_sec: 10
   min_confidence: 0.55
 compatibility:
-  supported_industries: ["*"]
-  feed_types: ["*"]
+  supported_industries:
+  - '*'
+  feed_types:
+  - '*'
   default_thresholds:
     flame_area_min_norm: 0.004
 guardrails:
@@ -40,7 +47,7 @@ guardrails:
   risk_level: standard
 evaluation:
   eval_clips:
-    - clip_id: eval-synth-fire-01
-      expected_event_type: fire_detected
-      min_precision: 0.85
-      min_recall: 0.85
+  - clip_id: eval-synth-fire-01
+    expected_event_type: fire_detected
+    min_precision: 0.85
+    min_recall: 0.85

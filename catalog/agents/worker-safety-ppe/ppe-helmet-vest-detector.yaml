@@ -1,20 +1,24 @@
-schema_version: "1.0"
+schema_version: '1.0'
+maturity: vlm_dependent
 metadata:
   agent_id: ppe-helmet-vest-detector
-  version: "1.0.0"
-  display_name: "PPE Helmet & Hi-Vis Vest Detector"
+  version: 1.0.0
+  display_name: PPE Helmet & Hi-Vis Vest Detector
   category_id: worker-safety-ppe
-  description: "Checks active person tracks for observable hard hat and high-visibility vest garments."
-  author: "argus-core"
+  description: Checks active person tracks for observable hard hat and high-visibility
+    vest garments.
+  author: argus-core
 execution:
   tier: 1
   priority: 12
   target_fps: 2.0
   min_degraded_fps: 1.0
+  enabled_by_default: true
 model_binding:
   primary_model_id: cpu-hog-motion
   fallback_cpu_model_id: cpu-hog-motion
-  depends_on_agents: [person-tracker-core]
+  depends_on_agents:
+  - person-tracker-core
   license_spdx: Apache-2.0
   commercial_use_allowed: true
 prompt:
@@ -23,18 +27,29 @@ prompt:
   required_context_vars: []
 io:
   inputs:
-    - stream: upstream_tracks
-      labels: [person]
+  - stream: upstream_tracks
+    labels:
+    - person
   claim_kind: detection
-  emitted_event_types: [ppe_violation, ppe_compliant]
+  emitted_event_types:
+  - ppe_violation
+  - ppe_compliant
 triggers:
   mode: upstream_event
-  upstream_labels: [person]
+  upstream_labels:
+  - person
   cooldown_sec: 15
-  min_confidence: 0.60
+  min_confidence: 0.6
 compatibility:
-  supported_industries: [warehousing-logistics, manufacturing, construction]
-  feed_types: [loading-dock, warehouse-aisle, production-line, construction-zone]
+  supported_industries:
+  - warehousing-logistics
+  - manufacturing
+  - construction
+  feed_types:
+  - loading-dock
+  - warehouse-aisle
+  - production-line
+  - construction-zone
   default_thresholds:
     require_vest: true
     require_helmet: false
@@ -44,7 +59,7 @@ guardrails:
   risk_level: standard
 evaluation:
   eval_clips:
-    - clip_id: eval-synth-wh-01
-      expected_event_type: ppe_violation
-      min_precision: 0.80
-      min_recall: 0.80
+  - clip_id: eval-synth-wh-01
+    expected_event_type: ppe_violation
+    min_precision: 0.8
+    min_recall: 0.8

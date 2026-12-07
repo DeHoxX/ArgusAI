@@ -458,3 +458,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Live quantized VLM latency on this host's Intel 4-core CPU could not be measured directly because free RAM (`1.05 GB`) could not host Ollama inference; verified HTTP round-trip, image serialization, JSON extraction, and outage fallback via local `ThreadingHTTPServer` OpenAI mock.
 - **Revisit trigger**: Running on a host with >= 12 GB RAM or starting `ollama serve` with `moondream:v2`.
 - **Source**: Phase 2.5 Stage A1
+
+## D-032 — Honest Agent Maturity Classification and Specialized-Weight Audit (Stage A2)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2.5 (Stage A2)
+- **Status**: accepted
+- **Context**: All 60 catalog agents previously looked uniformly runnable even though only core Tier 1 ONNX/geometry detectors are actually implemented and Apache-2.0 dedicated fire/smoke, PPE, and fall ONNX weights are not bundled.
+- **Weight & License Audit Findings**:
+  - Verified OpenCV Zoo (`github.com/opencv/opencv_zoo`) offers Apache-2.0 general object (`yolox-s-coco`), person (`mediapipe-person-det`), and pose (`mediapipe-pose`) ONNX weights, but does NOT publish domain-specific fire/smoke, industrial PPE, or fall-classification ONNX weights.
+  - Community MIT/Apache-2.0 ONNX exports discovered via search (`fiacecson20/cctv-ai-fire-smoke`, `prithivMLmods/Fire-Detection-Engine-ONNX`) are hosted on `huggingface.co`, whose CDN redirect DNS fails to resolve in this offline/restricted network environment (`D-017`), preventing binary verification or download; YOLOv11 PPE/fire alternatives remain AGPL-3.0 (`yolo11n-fire-smoke` marked `enabled_by_default: false`).
+  - Therefore, fire, smoke, PPE, fall, and OCR agents are classified `vlm_dependent` (and rebound off `yolo11n-fire-smoke` to `moondream-v2` / `cpu-hog-motion`), while unimplemented specs are `experimental` and disabled by default.
+- **Decision**: Added required `maturity` (`real_detector`, `vlm_dependent`, `experimental`) to `catalog/schemas/agent.schema.json` and `execution.enabled_by_default`; audited and tagged all 60 YAMLs (`5 real_detector`, `14 vlm_dependent`, `41 experimental` disabled by default); enforced skipping `experimental` in `AgentResolver.resolve_for_feed` unless `include_experimental=True`; exposed `maturity` & `maturity_counts` across `/api/v1/catalog/agents`, `/api/v1/catalog/capability-skills`, `/api/v1/catalog/sankey`, and the UI Sankey/Catalog views.
+- **Alternatives considered**: Labeling color-threshold fallbacks as `real_detector` (misleading for real CCTV accuracy).
+- **Reasoning**: Gives users and contributors exact transparency on what runs real ONNX/geometry detectors today versus what depends on VLM verification or remains prompt-only experimental.
+- **Code/files affected**: `catalog/schemas/agent.schema.json`, `catalog/models/models.yaml`, `catalog/agents/**/*.yaml`, `platform/services/orchestrator/scheduler.py`, `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `tests/unit/test_agent_maturity.py`.
+- **Consequences and risks**: `AgentResolver` schedules only the 19 enabled (`real_detector` + `vlm_dependent`) agents by default; contributors wanting to test experimental specs must pass `include_experimental=True` or graduate them with permissive weights and evals.
+- **Revisit trigger**: When verified Apache-2.0/MIT fire, PPE, or fall ONNX weights are cached and evaluated on real optical clips.
+- **Source**: Phase 2.5 Stage A2

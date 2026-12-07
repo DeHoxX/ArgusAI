@@ -64,7 +64,7 @@ interface CapabilitySkill {
   description: string;
   supported_industries: string[];
   active_feed_count: number;
-  agents: { agent_id: string; required: boolean; role: string }[];
+  agents: { agent_id: string; required: boolean; role: string; maturity?: string; enabled_by_default?: boolean }[];
   workflow: { mode: string; steps: Record<string, unknown>[] };
 }
 
@@ -77,9 +77,18 @@ interface NLQueryResult {
 }
 
 interface SankeyData {
-  nodes: { id: string; label: string; column: number }[];
+  nodes: { id: string; label: string; column: number; maturity?: string }[];
   links: { source: string; target: string; value: number }[];
-  reuse_summary: { agent_id: string; category_id: string; tier: number; industry_count: number; industries: string[] }[];
+  maturity_counts?: Record<string, number>;
+  reuse_summary: {
+    agent_id: string;
+    category_id: string;
+    tier: number;
+    maturity?: string;
+    enabled_by_default?: boolean;
+    industry_count: number;
+    industries: string[];
+  }[];
 }
 
 export default function App() {
@@ -538,7 +547,9 @@ export default function App() {
                   </td>
                   <td>{s.description}</td>
                   <td>{s.supported_industries.join(", ")}</td>
-                  <td>{s.agents.map((a) => `${a.agent_id} (${a.role})`).join(", ")}</td>
+                  <td>
+                    {s.agents.map((a) => `${a.agent_id} [${a.maturity || "experimental"}${a.enabled_by_default === false ? ", disabled" : ""}]`).join(", ")}
+                  </td>
                   <td>{s.active_feed_count}</td>
                 </tr>
               ))}
@@ -549,7 +560,16 @@ export default function App() {
         {tab === "sankey" && sankey && (
           <div style={{ display: "grid", gap: 14 }}>
             <div className="inspector" style={{ overflowX: "auto" }}>
-              <h3>Cross-Industry Agent Reuse Flow (Industries → Categories → Top Reused Agents)</h3>
+              <h3>
+                Cross-Industry Agent Reuse Flow (Industries → Categories → Top Reused Agents)
+                {sankey.maturity_counts && (
+                  <span style={{ fontSize: 12, marginLeft: 12, opacity: 0.85 }}>
+                    [real_detector: {sankey.maturity_counts.real_detector || 0} | vlm_dependent:{" "}
+                    {sankey.maturity_counts.vlm_dependent || 0} | experimental (disabled default):{" "}
+                    {sankey.maturity_counts.experimental || 0}]
+                  </span>
+                )}
+              </h3>
               {(() => {
                 const cols = [0, 1, 2].map((c) => sankey.nodes.filter((n) => n.column === c));
                 const pos: Record<string, { x: number; y: number }> = {};
@@ -602,16 +622,20 @@ export default function App() {
                 <tr>
                   <th>Agent ID</th>
                   <th>Category</th>
+                  <th>Maturity</th>
+                  <th>Default</th>
                   <th>Tier</th>
                   <th>Reuse Count</th>
                   <th>Supported Industries</th>
                 </tr>
               </thead>
               <tbody>
-                {sankey.reuse_summary.slice(0, 20).map((r) => (
+                {sankey.reuse_summary.map((r) => (
                   <tr key={r.agent_id}>
                     <td><code>{r.agent_id}</code></td>
                     <td>{r.category_id}</td>
+                    <td><code>{r.maturity || "experimental"}</code></td>
+                    <td>{r.enabled_by_default === false ? "disabled" : "enabled"}</td>
                     <td>T{r.tier}</td>
                     <td>{r.industry_count}</td>
                     <td>{r.industries.join(", ")}</td>

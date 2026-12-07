@@ -1,20 +1,24 @@
-schema_version: "1.0"
+schema_version: '1.0'
+maturity: vlm_dependent
 metadata:
   agent_id: ocr-plate-badge-reader
-  version: "1.0.0"
-  display_name: "License Plate & Trailer OCR Reader"
+  version: 1.0.0
+  display_name: License Plate & Trailer OCR Reader
   category_id: gauges-meters-ocr
-  description: "Reads license plates or trailer IDs when vehicles enter gate or loading dock zones."
-  author: "argus-core"
+  description: Reads license plates or trailer IDs when vehicles enter gate or loading
+    dock zones.
+  author: argus-core
 execution:
   tier: 2
   priority: 40
   max_clip_frames: 3
   timeout_ms: 4000
+  enabled_by_default: true
 model_binding:
   primary_model_id: paddleocr
   fallback_cpu_model_id: cpu-hog-motion
-  depends_on_agents: [vehicle-tracker-core]
+  depends_on_agents:
+  - vehicle-tracker-core
   license_spdx: Apache-2.0
   commercial_use_allowed: true
 prompt:
@@ -23,18 +27,30 @@ prompt:
   required_context_vars: []
 io:
   inputs:
-    - stream: upstream_tracks
-      labels: [vehicle, forklift]
+  - stream: upstream_tracks
+    labels:
+    - vehicle
+    - forklift
   claim_kind: detection
-  emitted_event_types: [plate_read, trailer_id_read]
+  emitted_event_types:
+  - plate_read
+  - trailer_id_read
 triggers:
   mode: upstream_event
-  upstream_labels: [vehicle, forklift]
+  upstream_labels:
+  - vehicle
+  - forklift
   cooldown_sec: 15
-  min_confidence: 0.60
+  min_confidence: 0.6
 compatibility:
-  supported_industries: [warehousing-logistics, transportation, manufacturing]
-  feed_types: [gate, loading-dock, yard]
+  supported_industries:
+  - warehousing-logistics
+  - transportation
+  - manufacturing
+  feed_types:
+  - gate
+  - loading-dock
+  - yard
   default_thresholds:
     min_chars: 4
 guardrails:
@@ -43,7 +59,7 @@ guardrails:
   risk_level: standard
 evaluation:
   eval_clips:
-    - clip_id: eval-synth-wh-01
-      expected_event_type: plate_read
-      min_precision: 0.80
-      min_recall: 0.75
+  - clip_id: eval-synth-wh-01
+    expected_event_type: plate_read
+    min_precision: 0.8
+    min_recall: 0.75

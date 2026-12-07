@@ -4,6 +4,7 @@
   "type": "object",
   "required": [
     "schema_version",
+    "maturity",
     "metadata",
     "execution",
     "model_binding",
@@ -17,6 +18,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": { "type": "string", "enum": ["1.0"] },
+    "maturity": { "type": "string", "enum": ["real_detector", "vlm_dependent", "experimental"] },
     "metadata": {
       "type": "object",
       "required": ["agent_id", "version", "display_name", "category_id", "description", "author"],
@@ -52,7 +54,8 @@
         "target_fps": { "type": "number", "minimum": 0.05, "maximum": 30.0 },
         "min_degraded_fps": { "type": "number", "minimum": 0.05, "maximum": 30.0 },
         "max_clip_frames": { "type": "integer", "minimum": 1, "maximum": 32 },
-        "timeout_ms": { "type": "integer", "minimum": 50, "maximum": 60000 }
+        "timeout_ms": { "type": "integer", "minimum": 50, "maximum": 60000 },
+        "enabled_by_default": { "type": "boolean" }
       }
     },
     "model_binding": {

@@ -1,20 +1,23 @@
-schema_version: "1.0"
+schema_version: '1.0'
+maturity: vlm_dependent
 metadata:
   agent_id: person-fall-posture
-  version: "1.0.0"
-  display_name: "Person Fall Posture Detector"
+  version: 1.0.0
+  display_name: Person Fall Posture Detector
   category_id: worker-safety-ppe
-  description: "Detects sudden vertical-to-horizontal posture collapse on tracked persons."
-  author: "argus-core"
+  description: Detects sudden vertical-to-horizontal posture collapse on tracked persons.
+  author: argus-core
 execution:
   tier: 1
   priority: 4
   target_fps: 5.0
   min_degraded_fps: 2.0
+  enabled_by_default: true
 model_binding:
   primary_model_id: mediapipe-pose
   fallback_cpu_model_id: cpu-hog-motion
-  depends_on_agents: [person-tracker-core]
+  depends_on_agents:
+  - person-tracker-core
   license_spdx: Apache-2.0
   commercial_use_allowed: true
 prompt:
@@ -23,18 +26,23 @@ prompt:
   required_context_vars: []
 io:
   inputs:
-    - stream: upstream_tracks
-      labels: [person]
+  - stream: upstream_tracks
+    labels:
+    - person
   claim_kind: detection
-  emitted_event_types: [person_fall]
+  emitted_event_types:
+  - person_fall
 triggers:
   mode: upstream_event
-  upstream_labels: [person]
+  upstream_labels:
+  - person
   cooldown_sec: 15
   min_confidence: 0.65
 compatibility:
-  supported_industries: ["*"]
-  feed_types: ["*"]
+  supported_industries:
+  - '*'
+  feed_types:
+  - '*'
   default_thresholds:
     aspect_ratio_min: 1.35
     sustained_sec: 1.5
@@ -44,7 +52,7 @@ guardrails:
   risk_level: standard
 evaluation:
   eval_clips:
-    - clip_id: eval-synth-fall-01
-      expected_event_type: person_fall
-      min_precision: 0.85
-      min_recall: 0.85
+  - clip_id: eval-synth-fall-01
+    expected_event_type: person_fall
+    min_precision: 0.85
+    min_recall: 0.85

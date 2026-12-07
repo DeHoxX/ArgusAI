@@ -139,13 +139,23 @@ class AgentResolver:
         capability_skills: list[dict[str, Any]] | None = None,
         selected_skill_ids: list[str] | None = None,
         selected_category_ids: list[str] | None = None,
+        include_experimental: bool = False,
     ) -> list[dict[str, Any]]:
         """Resolve compatible approved agents via industry, category, or capability skills (deduplicated)."""
         industry = site.inferred_industry_id or "generic-fallback"
         by_id = {s["metadata"]["agent_id"]: s for s in approved_agents}
         selected_map: dict[str, dict[str, Any]] = {}
 
+        def _is_enabled(spec: dict[str, Any]) -> bool:
+            if include_experimental:
+                return True
+            if spec.get("maturity") == "experimental":
+                return False
+            return bool(spec.get("execution", {}).get("enabled_by_default", True))
+
         def _is_compatible(spec: dict[str, Any]) -> bool:
+            if not _is_enabled(spec):
+                return False
             compat = spec.get("compatibility", {})
             industries = compat.get("supported_industries", [])
             feed_types = compat.get("feed_types", ["*"])
@@ -164,7 +174,7 @@ class AgentResolver:
                 for a_ref in sk.get("agents", []):
                     aid = a_ref["agent_id"]
                     spec = by_id.get(aid)
-                    if spec and (a_ref.get("required", False) or _is_compatible(spec)):
+                    if spec and _is_enabled(spec) and (a_ref.get("required", False) or _is_compatible(spec)):
                         selected_map[aid] = spec
 
         if selected_category_ids:

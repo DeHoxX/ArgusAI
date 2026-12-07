@@ -102,10 +102,11 @@ models:
     runtime: onnx
     vram_mb: 512
     ram_mb: 384
-    license_spdx: Apache-2.0
-    commercial_use_allowed: true
-    enabled_by_default: true
+    license_spdx: AGPL-3.0
+    commercial_use_allowed: false
+    enabled_by_default: false
     version: "1.0.0"
+    notes: "No verified local Apache-2.0 fire/smoke ONNX weights bundled (community weights often AGPL/HF-gated); disabled by default. Fire agents use HSV pre-trigger + VLM verification."
 
   - model_id: yolo11n-pose
     model_type: pose

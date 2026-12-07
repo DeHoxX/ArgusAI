@@ -481,8 +481,16 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         }
 
     @app.get("/api/v1/catalog/agents")
-    def list_catalog_agents(_caller: AuthCaller) -> list[dict[str, Any]]:
-        return rt.store.list_agents(approved_only=False)
+    def list_catalog_agents(_caller: AuthCaller, maturity: str | None = None) -> list[dict[str, Any]]:
+        agents = rt.store.list_agents(approved_only=False)
+        out: list[dict[str, Any]] = []
+        for ag in agents:
+            m = ag.get("maturity", "experimental")
+            if maturity and m != maturity:
+                continue
+            enabled = ag.get("execution", {}).get("enabled_by_default", m != "experimental")
+            out.append({**ag, "maturity": m, "enabled_by_default": enabled})
+        return out
 
     @app.get("/api/v1/catalog/industries")
     def list_catalog_industries(_caller: AuthCaller) -> list[dict[str, Any]]:
@@ -518,7 +526,23 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
                 if "*" in inds
                 or (f.site_id in sites and sites[f.site_id].inferred_industry_id in inds)
             ]
-            out.append({**sk, "active_feed_count": len(matching_feeds), "active_feeds": matching_feeds})
+            out.append(
+                {
+                    **sk,
+                    "agents": [
+                        {
+                            **a,
+                            "maturity": agents_by_id.get(a["agent_id"], {}).get("maturity", "experimental"),
+                            "enabled_by_default": agents_by_id.get(a["agent_id"], {})
+                            .get("execution", {})
+                            .get("enabled_by_default", True),
+                        }
+                        for a in sk.get("agents", [])
+                    ],
+                    "active_feed_count": len(matching_feeds),
+                    "active_feeds": matching_feeds,
+                }
+            )
         return out
 
     @app.get("/api/v1/catalog/sankey")
@@ -531,10 +555,14 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         ind_cat_counts: dict[tuple[str, str], int] = {}
         cat_agent_counts: dict[tuple[str, str], int] = {}
         reuse_rows: list[dict[str, Any]] = []
+        maturity_counts: dict[str, int] = {"real_detector": 0, "vlm_dependent": 0, "experimental": 0}
 
         for ag in agents:
             aid = ag["metadata"]["agent_id"]
             cat = ag["metadata"]["category_id"]
+            maturity = ag.get("maturity", "experimental")
+            enabled_default = bool(ag.get("execution", {}).get("enabled_by_default", maturity != "experimental"))
+            maturity_counts[maturity] = maturity_counts.get(maturity, 0) + 1
             supp = ag["compatibility"]["supported_industries"]
             matched_inds = industries if "*" in supp else [i for i in supp if i in industries]
             for ind in matched_inds:
@@ -545,6 +573,8 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
                     "agent_id": aid,
                     "category_id": cat,
                     "tier": ag["execution"]["tier"],
+                    "maturity": maturity,
+                    "enabled_by_default": enabled_default,
                     "industry_count": len(matched_inds),
                     "industries": matched_inds,
                 }
@@ -553,11 +583,12 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         categories = sorted({a["metadata"]["category_id"] for a in agents})
         reuse_rows.sort(key=lambda r: (-r["industry_count"], r["agent_id"]))
         top_agents = [r["agent_id"] for r in reuse_rows[:18]]
+        maturity_by_id = {r["agent_id"]: r["maturity"] for r in reuse_rows}
 
         nodes = (
             [{"id": f"ind:{i}", "label": i, "column": 0} for i in industries]
             + [{"id": f"cat:{c}", "label": c, "column": 1} for c in categories]
-            + [{"id": f"agt:{a}", "label": a, "column": 2} for a in top_agents]
+            + [{"id": f"agt:{a}", "label": a, "column": 2, "maturity": maturity_by_id.get(a, "experimental")} for a in top_agents]
         )
         links = [
             {"source": f"ind:{ind}", "target": f"cat:{cat}", "value": val}
@@ -567,7 +598,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             for (cat, aid), val in sorted(cat_agent_counts.items())
             if aid in set(top_agents)
         ]
-        return {"nodes": nodes, "links": links, "reuse_summary": reuse_rows}
+        return {"nodes": nodes, "links": links, "reuse_summary": reuse_rows, "maturity_counts": maturity_counts}
 
     @app.get("/api/v1/alerts")
     def list_alerts(

@@ -1,4 +1,5 @@
 schema_version: '1.0'
+maturity: vlm_dependent
 metadata:
   agent_id: vlm-equipment-anomaly
   version: 1.0.0
@@ -11,6 +12,7 @@ execution:
   priority: 60
   target_fps: 0.5
   min_degraded_fps: 0.5
+  enabled_by_default: true
 model_binding:
   primary_model_id: qwen2.5-vl-7b
   fallback_cpu_model_id: cpu-hog-motion
