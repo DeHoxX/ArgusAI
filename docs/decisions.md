@@ -301,4 +301,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Complex multi-branch DAG conditions in later phases.
 - **Source**: Phase 2 Item 6 & `docs/plan/07-capability-skills.md`
 
+## D-022 — Deterministic Semantic Edges & Window-Coalescing Edge Merger
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 7)
+- **Status**: accepted
+- **Context**: Frame-level detection streams need semantic relationships (`OPERATING`, `CARRYING`, `HANDOVER`, `LEFT_BEHIND`) without LLM-fabricated bases and without blowing up graph edge count.
+- **Decision**: Added deterministic interaction/temporal rules (`rule.interaction.operating.v1`, `rule.interaction.carrying.v1`, `rule.temporal.v1`) and a time-window coalescing edge merger (`merge_gap_sec=15.0`) in `GraphBuilder`, so consecutive detections within 15s merge into a single `[t_start, t_end]` edge.
+- **Alternatives considered**: Emitting an edge per frame (causes N*FPS graph explosion); asking an LLM to summarize edges (violates deterministic basis rule `D-004`).
+- **Reasoning**: Keeps graph concise at 42+ feed scale while preserving 100% deterministic `basis`, `source_system`, and `clip_uri`.
+- **Code/files affected**: `platform/services/graph_builder/builder.py`, `tests/unit/test_semantic_graph.py`.
+- **Consequences and risks**: Coalescing threshold assumes continuous interactions don't pause >15s; configurable per deployment.
+- **Revisit trigger**: Multi-object tracking ID switches across long occlusions.
+- **Source**: Phase 2 Item 7 & `docs/plan/12-graph-builder.md`
+
 
