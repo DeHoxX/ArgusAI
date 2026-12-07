@@ -29,7 +29,7 @@ from services.inference_worker.detectors import (
 )
 from services.inference_worker.prompt_builder import render_prompt_template
 from services.inference_worker.vlm_client import VLMProvider
-from services.ingest.pipeline import ClipRingBuffer, SampledFrame
+from services.ingest.pipeline import AsyncClipEncoderPool, ClipRingBuffer, SampledFrame
 from services.orchestrator.scheduler import ScheduledAgentPlan
 
 logger = get_logger("argus.inference_worker")
@@ -69,6 +69,7 @@ class InferencePipelineWorker:
         prompts_dir: Path,
         tmp_dir: Path,
         models_cache_dir: Path | None = None,
+        clip_encoder: AsyncClipEncoderPool | None = None,
     ) -> None:
         self.bus = bus
         self.object_store = object_store
@@ -78,6 +79,7 @@ class InferencePipelineWorker:
         cache_dir = models_cache_dir or (prompts_dir.parents[1] / "models_cache")
         self.detector = HybridCpuDetector(models_cache_dir=cache_dir)
         self.tracker = IoUTracker()
+        self.clip_encoder = clip_encoder or AsyncClipEncoderPool()
         self._last_trigger_ts: dict[tuple[str, str], datetime] = {}
 
     def _cooldown_ready(self, feed_id: str, agent_id: str, now: datetime, cooldown_sec: float) -> bool:
@@ -102,10 +104,10 @@ class InferencePipelineWorker:
         plan_by_id = {p.agent_id: p for p in plan}
         emitted: list[EventV1] = []
 
-        # Materialize one evidence clip for the processed segment
+        # Enqueue H.264 clip transcode asynchronously so inference & alerting never block on ffmpeg
         clip_id = f"clip-{feed.feed_id}-{sampled_frames[0].frame_index}"
-        clip_uri, kf_uris, offset_ms = ring_buffer.flush_mp4(
-            self.object_store, site.site_id, feed.feed_id, clip_id, self.tmp_dir
+        clip_uri, kf_uris, offset_ms, _encode_fut = self.clip_encoder.submit_flush(
+            ring_buffer, self.object_store, site.site_id, feed.feed_id, clip_id, self.tmp_dir
         )
 
         for sf in sampled_frames:

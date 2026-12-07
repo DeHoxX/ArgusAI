@@ -489,3 +489,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Real-world per-agent accuracy awaits operator feedback on `evals/real_clips/`.
 - **Revisit trigger**: Adding pre-blurred CC0 optical benchmarks or VLM calibration datasets.
 - **Source**: Phase 2.5 Stage A3
+
+## D-034 — Async Bounded H.264 Clip Encoder Pool & Before/After 42-Feed Soak (Stage A4)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2.5 (Stage A4)
+- **Status**: accepted
+- **Context**: Synchronous `subprocess.run(ffmpeg ...)` inside `InferencePipelineWorker` coupled clip transcoding directly to detection and alerting latency.
+- **Decision**: Added `AsyncClipEncoderPool(max_workers=4, max_queue=64)` in `platform/services/ingest/pipeline.py` (snapshots frames, writes JPEG keyframe in ~1 ms, enforces bounded backpressure via `BoundedSemaphore`, drops gracefully with `argus_clip_encode_dropped_total`, isolates `ffmpeg` failures with `argus_clip_encode_failed_total`, exposes `wait_for_uri` for on-demand playback); wired into `InferencePipelineWorker`, `ArgusRuntime`, and Gateway `/api/v1/evidence/clips` + `/status`.
+- **Before vs After 42-Feed Soak Comparison** (`42 feeds × 2 cycles × 20 frames`):
+  - **Before (`D-029`)**: `duration=153.56s`, `aggregate_fps=5.47`, `effective_fps_per_feed=0.13`, `event_rate=11.9/s`, `alert_latency_p50=1802.70 ms`, `p95=2160.55 ms`, `query_p95=9.13 ms`, `cpu_norm_avg=46.3%`, `rss_end=300.68 MB`, `bus_pending=0`.
+  - **After (`D-034`)**: `duration=151.04s`, `aggregate_fps=5.56`, `effective_fps_per_feed=0.132`, `event_rate=12.1/s`, `alert_latency_p50=1754.16 ms`, `p95=1930.85 ms` (`-229.7 ms`), `query_p95=7.49 ms`, `cpu_norm_avg=48.7%` (peak `50.9%`), `rss_end=301.96 MB`, `bus_pending=0`, `clip_encoder_metrics={submitted: 84, completed: 84, dropped: 0, failed: 0}`, `clip_encoder_drain_sec=0.0`.
+- **Honest CPU Limit Observed**: Removing synchronous `ffmpeg` from the hot path reduced tail wave alert latency (`-230 ms`) and eliminated clip-encode failures from blocking events, while revealing the dominant CPU bottleneck: sequential `yolox-s-coco` (640×640 ONNX Runtime CPU inference at ~6.3 FPS = ~160 ms/frame) caps 42 simultaneous feeds at `5.56` aggregate FPS (`0.132` effective FPS/feed) on this 4-core/8-thread host.
+- **Alternatives considered**: Multiprocessing with pickled raw NumPy frame IPC per clip (high serialization copy overhead on Windows spawn compared to `ThreadPoolExecutor` launching parallel external `ffmpeg` OS processes without GIL contention).
+- **Reasoning**: Decouples I/O/transcode crashes and queue stalls from detection/alerts cleanly while quantifying the true ONNX CPU compute bound.
+- **Code/files affected**: `platform/libs/argus_common/observability.py`, `platform/libs/argus_common/storage.py`, `platform/services/ingest/pipeline.py`, `platform/services/inference_worker/worker.py`, `platform/services/gateway/app.py`, `evals/benchmarks/soak_42_feeds.py`, `tests/unit/test_async_clip_encoder.py`.
+- **Consequences and risks**: If a clip is dropped under extreme encode queue saturation (`max_queue=64`), alerts and JPEG keyframes still emit while `/api/v1/evidence/clips` returns 404 for the dropped MP4.
+- **Revisit trigger**: Adding true cross-feed ONNX batch tensor execution (`N×3×640×640`) or lightweight `mediapipe-person-det` (`123 FPS`) cascade before YOLOX.
+- **Source**: Phase 2.5 Stage A4

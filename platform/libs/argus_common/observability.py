@@ -40,6 +40,15 @@ INFERENCE_BATCH_SIZE = Histogram(
 INFERENCE_LATENCY = Histogram(
     "argus_inference_latency_seconds", "Inference latency by model", ["model_id"]
 )
+CLIP_ENCODE_DROPPED = Counter(
+    "argus_clip_encode_dropped_total", "Clip H.264 encodes dropped under bounded queue backpressure"
+)
+CLIP_ENCODE_FAILED = Counter(
+    "argus_clip_encode_failed_total", "Clip H.264 background encode failures (non-blocking)"
+)
+CLIP_ENCODE_LATENCY = Histogram(
+    "argus_clip_encode_seconds", "Async H.264 clip encode latency in seconds"
+)
 
 
 class JsonFormatter(logging.Formatter):

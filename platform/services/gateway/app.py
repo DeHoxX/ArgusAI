@@ -38,6 +38,7 @@ from services.inference_worker.vlm_client import (
 )
 from services.inference_worker.worker import InferencePipelineWorker
 from services.ingest.pipeline import (
+    AsyncClipEncoderPool,
     ClipRingBuffer,
     LiveStreamIngestor,
     Tier0MotionGate,
@@ -95,6 +96,7 @@ class ArgusRuntime:
     alert_engine: AlertEngine
     graph_builder: GraphBuilder
     live_ingestor: LiveStreamIngestor
+    clip_encoder: AsyncClipEncoderPool
 
 
 def build_runtime(
@@ -135,12 +137,14 @@ def build_runtime(
     profiler = SiteProfilerService(store, obj_store, vlm)
     resolver = AgentResolver()
     scheduler = ComputeScheduler(device=cfg.device)
+    clip_encoder = AsyncClipEncoderPool(max_workers=4, max_queue=64)
     worker = InferencePipelineWorker(
         bus=bus,
         object_store=obj_store,
         vlm=vlm,
         prompts_dir=catalog_dir / "prompts",
         tmp_dir=runtime_dir / "tmp",
+        clip_encoder=clip_encoder,
     )
     event_writer = EventStoreWriter(bus, store)
     alert_engine = AlertEngine(bus, store)
@@ -166,6 +170,7 @@ def build_runtime(
         alert_engine=alert_engine,
         graph_builder=graph_builder,
         live_ingestor=live_ingestor,
+        clip_encoder=clip_encoder,
     )
 
 
@@ -328,6 +333,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             "bus_raw_length": rt.bus.stream_length("argus.events.raw"),
             "bus_enriched_length": rt.bus.stream_length("argus.events.enriched"),
             "scheduler_degrade_level": rt.scheduler.state.degrade_level,
+            "clip_encoder": rt.clip_encoder.metrics(),
             "duckdb_summary": rt.store.analytical_event_summary(),
         }
 
@@ -637,6 +643,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         uri: str = Query(...),
     ) -> Response:
         decoded = unquote(uri)
+        rt.clip_encoder.wait_for_uri(decoded, timeout=8.0)
         try:
             data = rt.object_store.get_bytes(decoded)
         except (FileNotFoundError, ValueError) as exc:

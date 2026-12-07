@@ -187,7 +187,7 @@ def run_soak_benchmark(
                 if c > 0:
                     cpu_samples.append(c)
 
-        # Final recovery check and consumer drain
+        # Final recovery check and consumer drain (recorded before waiting for background ffmpeg pool)
         rec_lvl = rt.scheduler.update_load(queue_lag_ms=80.0, cpu_util_pct=25.0)
         degrade_levels_seen.append(rec_lvl)
         rt.event_writer.drain_once(max_per_topic=5000)
@@ -195,6 +195,11 @@ def run_soak_benchmark(
         rt.graph_builder.drain_once(max_per_topic=5000)
 
         elapsed_sec = max(0.001, time.perf_counter() - t_bench_start)
+        t_drain0 = time.perf_counter()
+        rt.clip_encoder.drain(timeout=60.0)
+        clip_drain_sec = round(time.perf_counter() - t_drain0, 2)
+        clip_metrics = rt.clip_encoder.metrics()
+        rt.clip_encoder.shutdown(wait=False)
 
         # Query latencies via authenticated TestClient
         client = TestClient(create_app(rt))
@@ -258,6 +263,8 @@ def run_soak_benchmark(
             "max_batch_size_used": max(batch_sizes_seen) if batch_sizes_seen else 0,
             "ram_budget_mb": rt.scheduler.state.ram_budget_mb,
             "scheduler_ram_used_mb": rt.scheduler.state.ram_used_mb,
+            "clip_encoder_drain_sec": clip_drain_sec,
+            "clip_encoder_metrics": clip_metrics,
         }
         return metrics
     finally:

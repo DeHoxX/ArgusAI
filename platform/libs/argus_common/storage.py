@@ -42,6 +42,10 @@ class ObjectStore(ABC):
     def exists(self, uri_or_key: str) -> bool:
         """Return True if object exists."""
 
+    def build_uri(self, key: str) -> str:
+        """Return canonical URI for a storage key."""
+        return key
+
 
 class LocalObjectStore(ObjectStore):
     """Local filesystem implementation preserving s3:// URI scheme and path-traversal protection."""
@@ -56,6 +60,10 @@ class LocalObjectStore(ObjectStore):
         if uri_or_key.startswith(prefix):
             return uri_or_key[len(prefix) :]
         return uri_or_key.lstrip("/")
+
+    def build_uri(self, key: str) -> str:
+        clean = self._resolve_key(key)
+        return f"s3://{self._bucket}/{clean}"
 
     def put_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
         del content_type
