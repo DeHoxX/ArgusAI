@@ -2,9 +2,9 @@
   "manifest": {
     "schema_version": "1.0",
     "release_version": "0.3.1",
-    "generated_at": "2026-12-07T09:36:53.808837+00:00",
+    "generated_at": "2026-12-07T09:37:24.959804+00:00",
     "algorithm": "SHA-256 + Ed25519",
-    "file_count": 186,
+    "file_count": 185,
     "files": {
       ".agents/skills/argus-video-intelligence/SKILL.md": "8cd309592281d831d1adf2ef92b5453ed13533c55daf98a860aeea8c2ef326de",
       ".agents/skills/argus-video-intelligence/examples/sample-safe-forklift-agent.yaml": "22302a62fedb9c3553b055b37bbbbc6e6615861c286408362993a4f2284265eb",
@@ -132,7 +132,6 @@
       "docs/plan/18-roadmap.md": "c96b6a235c0a577daae39b3868055aa9794fae52b2be18ccb86a12c7f99e24bb",
       "docs/plan/19-risks.md": "bcf6a799e9b865c170282573c6d83a9afce46d95cc4497199947eda54396ee1b",
       "docs/reference-network-clean.png": "18d5836c02c12cfd870055deedb34aa717479147ca617e31ae45a824e8ecd36e",
-      "docs/reference-network-community.png": "f936b039c1c5ac57a23155180bffc5431d6ad3eee1813243fa6ac91aecc04fdd",
       "docs/reference-network-filters.png": "ce0a2af12c42731f284b754f27f3ed069381718f37283433f41d7e45b818af8a",
       "docs/reference-network-findpath.png": "bb12eeb9b79d3eb5e29b73f6713e6eab7fe1dfbfbeb83c16bd0498519ae99fe7",
       "docs/reference-network-node-click.png": "8cb2139160d46703f778f9f99794ae706ceec6f95fd8c74260074a0637a852ed",
@@ -194,6 +193,6 @@
       "scripts/test.ps1": "a7aed60ffc1092f33d1236d364d2eacc7130f0c7ee75453b046a066dd9c84902"
     }
   },
-  "signature_b64": "Kd6A9kpjlQZI7dNG56rXUXlgH36F1uG7G1Tr5602uCz8NO/bL6/HmsieNURXahUanCbYF8lDtMsPk1JRbOLNAQ==",
-  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEARLglvJ3WmRKqtCKHPvYfalu83yR9zACHOjv1gy6zPvM=\n-----END PUBLIC KEY-----\n"
+  "signature_b64": "El0Su7b8DEI5hZ1qHakAp0jMH1cVMwYQwqnWE0Mnp9VYyHYOYCaAHArPTe1Oo793IvrLqSnjAWtvpZBTsiE7BQ==",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAoqmcyUajnrQNtVOUTvJVj8ozo6rspOZAnxt8j0DPXoM=\n-----END PUBLIC KEY-----\n"
 }
