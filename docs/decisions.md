@@ -620,3 +620,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
   - Live Antigravity host IDE UI skill auto-discovery reload could not be triggered from the agent subprocess; checked directory structure and standalone copy validation instead.
 - **Code/files affected**: `docs/decisions.md`, `releases/v0.3.0-manifest.json`.
 - **Source**: Phase 3 Stage B5
+
+
+## D-042 — Live Inspection of epsteinexposed.com/network & D3 Graph Clone Spec
+- **Date**: 2026-12-07
+- **Phase**: Post-Release Redesign (Item 1)
+- **Status**: accepted
+- **Context**: Needed an exact inventory of every visible control, layout pattern, color scheme, and interactive behavior on `https://epsteinexposed.com/network` before building Argus's D3 network graph clone. Initial `chrome_devtools` subagent attempt failed because local user Chrome did not have remote debugging (`DevToolsActivePort`) enabled.
+- **Decision**:
+  - Inspected `https://epsteinexposed.com/network` using Playwright Chromium (`1440×900`, desktop Chrome User-Agent). The page returned HTTP `200` with `is_blocked: false` (no CAPTCHA or Cloudflare Turnstile challenge).
+  - Captured live screenshots (`docs/reference-network-clean.png`, `docs/reference-network-filters.png`, `docs/reference-network-findpath.png`, `docs/reference-network-node-click.png`) and recorded the complete 21-item feature inventory (`G-01`–`G-21`) in `docs/graph-clone-spec.md`, mapping every control directly to Argus entity/edge/clip/camera/time-window data.
+  - **Explicitly Unverified Live Sub-Behaviors**: Because the live site draws its 652-node graph inside an HTML `<canvas>` element, exact visual styling of a single `<canvas>` edge-click evidence popup and hover tooltip could not be captured cleanly by automated DOM coordinate clicking; `G-18` (edge click evidence + clip playback), `G-19` (hover tooltips), and `G-20` (annotations overlay) are specified using Item 1 #5 requirements and the documented dark obsidian visual system without guessing unverified reference copy.
+- **Alternatives considered**: Asking the user to configure Chrome remote debugging (disallowed by AUTONOMY rule) or guessing controls purely from memory.
+- **Reasoning**: Playwright desktop inspection yielded direct visual screenshots of layout, filters, color modes, Path Finding, ego-network selection, and zoom controls with zero gate bypass.
+- **Code/files affected**: `docs/graph-clone-spec.md`, `docs/reference-network-*.png`, `docs/decisions.md`.
+- **Consequences and risks**: Edge popup & canvas tooltip styles mirror the verified obsidian/gold palette rather than pixel-diffing canvas tooltips.
+- **Revisit trigger**: If future `epsteinexposed.com/network` updates expose DOM edge modals, compare screenshot diffs against `docs/`.
+- **Source**: Item 1 live inspection
