@@ -63,6 +63,12 @@ def test_release_manifest_sign_verify_and_tamper_detection(tmp_path: Path) -> No
     assert ok is True
     assert errors == []
 
+    # Simulate Windows Git autocrlf CRLF checkout -> canonical verifier still passes
+    (sample / "README.md").write_bytes(b"# Argus\r\n")
+    ok_crlf, errs_crlf = verify_release_manifest(manifest_path, root=sample)
+    assert ok_crlf is True
+    assert errs_crlf == []
+
     # Tamper a file -> hash mismatch detected
     shutil.copy2(manifest_path, tmp_path / "v0.3.0-manifest.bak.json")
     (sample / "README.md").write_text("# Tampered Argus\n", encoding="utf-8")

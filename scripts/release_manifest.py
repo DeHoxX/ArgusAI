@@ -20,6 +20,13 @@ INCLUDE_DIRS = ("platform", "catalog", ".agents", "scripts", "evals", "docs")
 EXCLUDE_PARTS = {".git", ".venv", "node_modules", "dist", "__pycache__", ".argus_data", "models_cache", "real_clips"}
 
 
+def _sha256_canonical(path: Path) -> str:
+    raw = path.read_bytes()
+    if b"\x00" not in raw:
+        raw = raw.replace(b"\r\n", b"\n")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def build_file_inventory(root: Path) -> dict[str, str]:
     inv: dict[str, str] = {}
     for top in INCLUDE_DIRS:
@@ -32,7 +39,7 @@ def build_file_inventory(root: Path) -> dict[str, str]:
             if p.suffix.lower() in {".mp4", ".db", ".db-wal", ".db-shm"}:
                 continue
             rel = p.relative_to(root).as_posix()
-            inv[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+            inv[rel] = _sha256_canonical(p)
     for fname in (
         "README.md",
         "LICENSE",
@@ -47,7 +54,7 @@ def build_file_inventory(root: Path) -> dict[str, str]:
     ):
         fp = root / fname
         if fp.exists():
-            inv[fname] = hashlib.sha256(fp.read_bytes()).hexdigest()
+            inv[fname] = _sha256_canonical(fp)
     return dict(sorted(inv.items()))
 
 
