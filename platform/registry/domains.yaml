@@ -1,0 +1,523 @@
+schema_version: "1.0"
+domains:
+  - id: sports
+    name: Sports & Athletics
+    sub_types:
+      - id: team_field_sports
+        name: team field sports
+        scene_cues: ["wide grass or turf pitch with team players", "soccer or football players running on field"]
+      - id: court_sports
+        name: court sports
+        scene_cues: ["indoor or outdoor basketball volleyball court floor", "players moving near hoop or net on marked court"]
+      - id: racket_sports
+        name: racket sports
+        scene_cues: ["tennis badminton pickleball net court with rackets", "players hitting ball across court net"]
+      - id: combat
+        name: combat
+        scene_cues: ["boxing ring martial arts mat grappling bout", "two athletes sparring on arena mat or ring"]
+      - id: athletics
+        name: athletics
+        scene_cues: ["running track lanes stadium track sprint field", "athletes running jumping throwing on track"]
+      - id: other
+        name: other
+        scene_cues: ["gym swimming pool skatepark outdoor sporting activity", "athletes training with sporting equipment"]
+    description: "Athletic games, courts, fields, rings, and training venues focusing on player spatial dynamics, ball interaction, and clothing-based team grouping."
+    typical_object_classes:
+      coco: ["person", "sports ball", "tennis racket", "baseball bat", "baseball glove", "frisbee", "bench"]
+      extended_non_coco: ["goalpost", "hoop", "net", "scoreboard", "whistle_gesture"]
+    typical_scene_cues:
+      - "marked court lines turf pitch track lanes or arena floor"
+      - "multiple active players moving with rapid speed changes"
+      - "ball or racket trajectories shared across tracked athletes"
+    planned_agents:
+      - sports-player-ball-proximity
+      - sports-possession-pass-links
+      - sports-jersey-color-team-grouping
+      - sports-player-speed-spacing
+      - sports-court-zone-presence
+      - sports-referee-action-vlm
+      - sports-scoreboard-ocr-custom
+    licensing_and_ethics_notes: "Apache-2.0 COCO+pose+HSV color histograms only. Strict anonymity: track IDs only, team clustering strictly by torso clothing HSV histogram—no biometric identification, age, gender, ethnicity, or emotion inference."
+
+  - id: hospital_healthcare
+    name: Hospital & Healthcare
+    sub_types:
+      - id: ward
+        name: ward
+        scene_cues: ["hospital patient room beds medical bay", "person beside or lying on hospital bed"]
+      - id: corridor
+        name: corridor
+        scene_cues: ["clinical hallway tiled corridor doors", "people walking along bright indoor hospital corridor"]
+      - id: waiting_area
+        name: waiting area
+        scene_cues: ["hospital clinic lobby rows of waiting chairs", "seated and arriving visitors in clinic waiting room"]
+      - id: icu_nursing_station
+        name: ICU/nursing station
+        scene_cues: ["intensive care clinical monitors bedside equipment desk", "stationed staff around clinical desk and monitored beds"]
+      - id: reception
+        name: reception
+        scene_cues: ["medical front desk reception counter triage window", "visitors checking in at healthcare reception desk"]
+    description: "Clinical care environments analyzing occupancy, posture, bed proximity, corridor transit, and wait-area density without diagnosing health conditions."
+    typical_object_classes:
+      coco: ["person", "bed", "chair", "bench", "tv", "laptop", "bottle"]
+      extended_non_coco: ["wheelchair", "gurney", "iv_stand", "medical_cart", "sanitizer_dispenser"]
+    typical_scene_cues:
+      - "clinical lighting beds chairs reception counters and tiled corridors"
+      - "mix of stationary seated or lying people and moving corridor flow"
+      - "high indoor brightness and calm structured walking trajectories"
+    planned_agents:
+      - hospital-bed-occupancy-dwell
+      - hospital-lying-posture-pose
+      - hospital-corridor-flow-metrics
+      - hospital-seating-waiting-density
+      - hospital-bedside-care-proximity
+      - hospital-hand-hygiene-custom
+      - hospital-clinical-equipment-vlm
+    licensing_and_ethics_notes: "Apache-2.0 detector/pose/geometry only. Non-negotiable prohibition on medical/health-condition diagnosis, patient identity, age, gender, race, or pain/emotion inference; posture checks record strictly geometric bbox aspect ratio and skeletal angle."
+
+  - id: traffic_road
+    name: Traffic & Roadways
+    sub_types:
+      - id: highway
+        name: highway
+        scene_cues: ["multi-lane highway expressway moving cars trucks", "continuous fast traffic along paved road lanes"]
+      - id: intersection
+        name: intersection
+        scene_cues: ["road junction crosswalk traffic lights turning vehicles", "crossing traffic streams at urban intersection"]
+      - id: urban_street
+        name: urban street
+        scene_cues: ["city street sidewalks pedestrians cars bicycles", "mixed pedestrians cyclists and street vehicles"]
+      - id: toll_checkpoint
+        name: toll/checkpoint
+        scene_cues: ["toll booth barrier lane queued cars checkpoint", "vehicles slowing and stopping in structured booth lane"]
+    description: "Public road corridors, streets, junctions, and checkpoints measuring multi-class vehicle counts, directional flow, headway, stops, and vulnerable-road-user proximity."
+    typical_object_classes:
+      coco: ["car", "truck", "bus", "motorcycle", "bicycle", "person", "traffic light", "stop sign"]
+      extended_non_coco: ["lane_line", "crosswalk", "license_plate", "toll_barrier", "road_cone"]
+    typical_scene_cues:
+      - "paved asphalt lanes road markings intersections traffic signals"
+      - "predominance of cars trucks buses bicycles along dominant directional axis"
+      - "clear directional velocity vectors and inter-vehicle following gaps"
+    planned_agents:
+      - traffic-directional-vehicle-count
+      - traffic-following-distance-gap
+      - traffic-stopped-vehicle-dwell
+      - traffic-wrong-way-flow-check
+      - traffic-vru-crosswalk-proximity
+      - traffic-plate-read-custom
+      - traffic-lane-violation-vlm
+    licensing_and_ethics_notes: "Apache-2.0 COCO-80 vehicle+person classes. No automatic license-plate OCR or driver profiling in default pipeline; plates and faces stay blurred in crops."
+
+  - id: manufacturing_industrial
+    name: Manufacturing & Industrial
+    sub_types:
+      - id: production_line
+        name: production line
+        scene_cues: ["factory assembly conveyor belt industrial machinery", "workers and parts moving along factory production line"]
+      - id: assembly
+        name: assembly
+        scene_cues: ["industrial workbench station manufacturing assembly tools", "workers assembling components at fixed stations"]
+      - id: machining
+        name: machining
+        scene_cues: ["cnc machine metalworking robotic arm shop floor", "enclosed heavy machinery with operator station"]
+      - id: packaging
+        name: packaging
+        scene_cues: ["packaging bottling conveyor cartons boxing station", "items bottles moving on industrial packaging line"]
+      - id: plant_floor
+        name: plant floor
+        scene_cues: ["wide factory plant floor overhead steel trusses bays", "industrial plant floor with walkways equipment and personnel"]
+    description: "Factory floors, assembly cells, machining zones, and packaging conveyors measuring station dwell, human-equipment proximity, aisle flow, and line throughput proxies."
+    typical_object_classes:
+      coco: ["person", "bottle", "truck", "chair", "laptop"]
+      extended_non_coco: ["forklift", "robotic_arm", "conveyor_belt", "pallet", "hard_hat", "hi_vis_vest"]
+    typical_scene_cues:
+      - "indoor high-bay industrial hall concrete floor overhead lighting piping"
+      - "fixed workstations stationary heavy machines and repetitive worker motion"
+      - "linear walkways separating pedestrian paths from machine cells"
+    planned_agents:
+      - manufacturing-station-dwell-balance
+      - manufacturing-walkway-flow-direction
+      - manufacturing-item-count-conveyor
+      - manufacturing-worker-clustering
+      - manufacturing-ppe-compliance-custom
+      - manufacturing-machine-state-vlm
+    licensing_and_ethics_notes: "COCO+tracker+geometry agents are Apache-2.0; forklift/PPE agents explicitly require named custom ONNX or active VLM and skip honestly otherwise. No worker productivity scoring tied to identity or protected traits."
+
+  - id: warehouse_logistics
+    name: Warehouse & Logistics
+    sub_types:
+      - id: loading_dock
+        name: loading dock
+        scene_cues: ["warehouse loading dock bay doors parked truck trailers", "freight dock platform with trucks pallets and loaders"]
+      - id: aisle_racking
+        name: aisle/racking
+        scene_cues: ["tall warehouse storage racks narrow pallet aisle", "shelves and high-bay storage aisles with moving workers"]
+      - id: sorting
+        name: sorting
+        scene_cues: ["parcel sorting warehouse tables conveyors bins", "workers moving parcels across sorting floor"]
+      - id: yard
+        name: yard
+        scene_cues: ["outdoor logistics container yard semi trucks paved lot", "trucks and trailers staging in freight yard"]
+    description: "Distribution centers, high-bay aisles, loading docks, and freight yards tracking staging dwell, truck-bay interaction, aisle traffic, and crew co-movement."
+    typical_object_classes:
+      coco: ["person", "truck", "car", "backpack", "suitcase"]
+      extended_non_coco: ["forklift", "pallet_jack", "cardboard_box", "wooden_pallet", "shipping_container"]
+    typical_scene_cues:
+      - "storage racking bay doors trucks crates and concrete warehouse lanes"
+      - "back-and-forth shuttling trajectories between bays and staging areas"
+      - "co-presence of personnel and heavy transport vehicles"
+    planned_agents:
+      - warehouse-bay-vehicle-dwell
+      - warehouse-aisle-throughput-flow
+      - warehouse-crew-vehicle-proximity
+      - warehouse-staging-congestion
+      - warehouse-forklift-safety-custom
+      - warehouse-pallet-inventory-vlm
+    licensing_and_ethics_notes: "Apache-2.0 base kinematics; forklift and parcel barcode/OCR remain custom/VLM gated. Workers tracked solely via anonymous short-lived camera track IDs."
+
+  - id: retail_store
+    name: Retail Store
+    sub_types:
+      - id: aisle
+        name: aisle
+        scene_cues: ["supermarket store aisle stocked shelves shopping carts", "shoppers walking past retail display shelves"]
+      - id: checkout
+        name: checkout
+        scene_cues: ["retail store cashier checkout counter point of sale queue", "customers waiting and transacting near store register"]
+      - id: entrance
+        name: entrance
+        scene_cues: ["retail shop glass entrance doorway lobby doors", "customers entering and exiting store doorway"]
+      - id: stockroom
+        name: stockroom
+        scene_cues: ["retail store backroom stacked boxes utility shelves", "staff moving merchandise in narrow store backroom"]
+    description: "Customer-facing retail floors, aisles, checkouts, and stockrooms capturing foot-traffic counts, shelf dwell time, queue clustering, and store-entry directional flow."
+    typical_object_classes:
+      coco: ["person", "bottle", "handbag", "backpack", "cell phone", "chair", "tv"]
+      extended_non_coco: ["shopping_cart", "basket", "cash_register", "display_rack"]
+    typical_scene_cues:
+      - "brightly lit interior aisles display shelving price signs counters"
+      - "stop-and-go pedestrian trajectories pausing along shelves or registers"
+      - "entry/exit crossing at store boundary regions"
+    planned_agents:
+      - retail-aisle-stop-dwell
+      - retail-queue-clustering-density
+      - retail-entry-exit-balance
+      - retail-shelf-item-interaction
+      - retail-pos-activity-vlm
+      - retail-cart-tracking-custom
+    licensing_and_ethics_notes: "Strictly anonymous occupancy & dwell analytics. No demographic profiling (age/gender/race), mood/emotion scoring, or cross-visit shopper Re-ID."
+
+  - id: office_corporate
+    name: Office & Corporate
+    sub_types:
+      - id: open_office
+        name: open office
+        scene_cues: ["office desks computer monitors office chairs cubicles", "people seated at desks or walking between workstations"]
+      - id: meeting_room
+        name: meeting room
+        scene_cues: ["conference room long table chairs screen whiteboard", "seated attendees gathered around meeting table"]
+      - id: lobby
+        name: lobby
+        scene_cues: ["corporate building reception lobby elevators glass walls", "visitors crossing indoor corporate reception hall"]
+      - id: corridor
+        name: corridor
+        scene_cues: ["office building interior hallway glass doors carpet", "people walking along indoor office corridor"]
+    description: "Corporate workspaces, lobbies, meeting rooms, and corridors monitoring space utilization, workstation/seating occupancy, meeting co-presence, and hallway flow."
+    typical_object_classes:
+      coco: ["person", "chair", "dining table", "laptop", "tv", "backpack", "cell phone", "book"]
+      extended_non_coco: ["badge_reader", "printer", "whiteboard", "turnstile"]
+    typical_scene_cues:
+      - "desks chairs laptops screens conference tables and acoustic ceilings"
+      - "long static seated stays paired with brief corridor transit tracks"
+      - "indoor lighting and structured doorway transitions"
+    planned_agents:
+      - office-seating-utilization
+      - office-laptop-workstation-pairing
+      - office-corridor-directional-flow
+      - office-group-gathering-overlap
+      - office-badge-tailgating-custom
+      - office-meeting-occupancy-vlm
+    licensing_and_ethics_notes: "Apache-2.0 workspace geometry/COCO only. Never scores employee attentiveness, sentiment, or emotion; focuses exclusively on aggregate space usage and trajectory flow."
+
+  - id: home_residential
+    name: Home & Residential
+    sub_types:
+      - id: backyard
+        name: backyard
+        scene_cues: ["residential backyard lawn patio fence trees porch", "yard outdoor camera monitoring patio lawn or garden"]
+      - id: driveway
+        name: driveway
+        scene_cues: ["house residential driveway parked car garage door night IR", "driveway CCTV view with parked vehicle house front and walkway"]
+      - id: indoor
+        name: indoor
+        scene_cues: ["home living room couch dining table indoor sofa kitchen", "domestic indoor room with furniture household items"]
+      - id: entrance
+        name: entrance
+        scene_cues: ["house front door porch steps doorbell camera doorstep", "visitor approaching residential front doorway or porch"]
+    description: "Residential porches, driveways, yards, and interior rooms capturing approach/departure vectors, vehicle/package proximity, pet detection, and stationary dwell."
+    typical_object_classes:
+      coco: ["person", "car", "dog", "cat", "bicycle", "backpack", "chair", "couch", "potted plant", "bench"]
+      extended_non_coco: ["delivery_package", "garage_door", "mailbox"]
+    typical_scene_cues:
+      - "residential house exterior porch driveway lawn or home furniture"
+      - "sparse events, single visitors approaching parked vehicles or doorways"
+      - "daylight color or monochrome night-IR illumination"
+    planned_agents:
+      - home-driveway-vehicle-approach
+      - home-porch-dwell-departure
+      - home-pet-person-cooccurrence
+      - home-night-ir-motion-profile
+      - home-package-delivery-custom
+      - home-visitor-context-vlm
+    licensing_and_ethics_notes: "Runs 100% locally with zero cloud calls by default. No face recognition, resident identity tagging, or age/gender inference; faces in crops stay blurred."
+
+  - id: construction_site
+    name: Construction Site
+    sub_types:
+      - id: excavation
+        name: excavation
+        scene_cues: ["dirt trench earthmoving construction dirt pit soil", "excavation ground work outdoors with barriers and crew"]
+      - id: building
+        name: building
+        scene_cues: ["building under construction scaffolding concrete framing rebar", "unfinished multi-story structure with scaffolding and crew"]
+      - id: crane_heavy_equipment
+        name: crane/heavy equipment
+        scene_cues: ["construction crane heavy machinery excavator truck earthmover", "heavy vehicles and equipment operating on unpaved work site"]
+      - id: site_entrance
+        name: site entrance
+        scene_cues: ["construction site perimeter fence gate truck entry booth", "access gate for trucks and workers entering job site"]
+    description: "Active civil engineering and building worksites analyzing worker-vehicle spatial proximity, entry/exit counts, zone staging, and crane/PPE gaps transparently."
+    typical_object_classes:
+      coco: ["person", "truck", "car", "stop sign"]
+      extended_non_coco: ["excavator", "crane", "scaffolding", "hard_hat", "hi_vis_vest", "concrete_mixer"]
+    typical_scene_cues:
+      - "exposed soil scaffolding concrete rebar heavy trucks high contrast sunlight"
+      - "co-presence of slow heavy trucks and moving ground personnel"
+      - "unpaved staging zones and perimeter temporary fencing"
+    planned_agents:
+      - construction-equipment-person-proximity
+      - construction-site-entry-flow
+      - construction-static-machinery-dwell
+      - construction-crew-clustering
+      - construction-ppe-hardhat-custom
+      - construction-crane-swing-vlm
+    licensing_and_ethics_notes: "Base COCO vehicle+person proximity is Apache-2.0; PPE/hard-hat/excavator agents require custom weights or active VLM and must never fabricate compliance scores."
+
+  - id: banking_atm
+    name: Banking & ATM
+    sub_types:
+      - id: atm
+        name: ATM
+        scene_cues: ["bank ATM vestibule kiosk cash machine vestibule door", "person standing in front of wall-mounted ATM kiosk"]
+      - id: branch_floor
+        name: branch floor
+        scene_cues: ["bank branch lobby teller counter queue stanchions", "customers queued before bank teller counter booths"]
+      - id: vault_corridor
+        name: vault corridor
+        scene_cues: ["narrow secure interior corridor reinforced door hallway", "low-traffic secured indoor bank corridor"]
+    description: "ATM vestibules, bank teller halls, and secure corridors tracking vestibule occupancy, dwell near terminals, queue spacing, and entry/exit timing."
+    typical_object_classes:
+      coco: ["person", "chair", "backpack", "handbag", "cell phone", "tv", "laptop"]
+      extended_non_coco: ["atm_terminal", "teller_window", "cash_tray", "security_door"]
+    typical_scene_cues:
+      - "compact vestibule teller counters indoor signage security glazing"
+      - "stationary dwell at kiosk/counter followed by crisp entry/exit"
+      - "single or tightly spaced visitor trajectories"
+    planned_agents:
+      - banking-terminal-dwell-duration
+      - banking-vestibule-single-occupancy
+      - banking-teller-queue-spacing
+      - banking-corridor-direction-check
+      - banking-atm-tampering-vlm
+    licensing_and_ethics_notes: "Zero facial/biometric identity, zero age/gender/race/emotion inference. Outputs purely track dwell durations, occupancy counts, and spatial intervals."
+
+  - id: education_campus
+    name: Education & Campus
+    sub_types:
+      - id: classroom
+        name: classroom
+        scene_cues: ["school classroom desks chairs whiteboard students seated", "indoor lecture classroom with desks chairs and screen"]
+      - id: corridor
+        name: corridor
+        scene_cues: ["school university hallway lockers interior corridor", "students walking along campus indoor hallway between classes"]
+      - id: playground
+        name: playground
+        scene_cues: ["outdoor school playground court open yard students", "children or students moving in outdoor campus recreation area"]
+      - id: campus_road
+        name: campus road
+        scene_cues: ["university campus walkway road bicycles pedestrians cars", "outdoor campus path with mixed pedestrians bicycles and shuttles"]
+    description: "Classrooms, lecture halls, school hallways, playgrounds, and campus walkways quantifying room seating occupancy, transition surges, and outdoor path interactions."
+    typical_object_classes:
+      coco: ["person", "chair", "dining table", "laptop", "backpack", "book", "bicycle", "car", "sports ball"]
+      extended_non_coco: ["whiteboard", "projector_screen", "locker", "school_bus"]
+    typical_scene_cues:
+      - "rows of desks chairs laptops books classroom whiteboard or outdoor campus green"
+      - "high static seated density in classrooms or wave-like hallway transitions"
+      - "multi-person clusters around seating or campus walkways"
+    planned_agents:
+      - education-classroom-seating-occupancy
+      - education-hallway-transition-surge
+      - education-desk-device-cooccurrence
+      - education-campus-path-vru-mix
+      - education-playground-activity-balance
+      - education-classroom-presentation-vlm
+    licensing_and_ethics_notes: "Strong privacy guardrail: strictly forbidden to infer student age, minor/adult classification, gender, ethnicity, engagement, or emotion. Anonymous track geometry only."
+
+  - id: hospitality
+    name: Hospitality & Food Service
+    sub_types:
+      - id: hotel_lobby
+        name: hotel lobby
+        scene_cues: ["hotel lobby reception luggage sofa waiting lounge", "guests with suitcases walking through hotel foyer"]
+      - id: restaurant
+        name: restaurant
+        scene_cues: ["restaurant dining room tables chairs plates diners seated", "tables chairs bowls cups bottles in dining area"]
+      - id: kitchen
+        name: kitchen
+        scene_cues: ["commercial kitchen stainless steel counter oven sink chef", "indoor commercial food prep kitchen appliances counters"]
+      - id: corridor
+        name: corridor
+        scene_cues: ["hotel carpeted hallway room doors indoor corridor", "quiet indoor hotel guest floor corridor"]
+    description: "Hotels, dining halls, commercial kitchens, and corridors monitoring table occupancy, luggage co-presence, kitchen station movement, and lobby flow."
+    typical_object_classes:
+      coco: ["person", "chair", "dining table", "couch", "suitcase", "cup", "bottle", "bowl", "oven", "sink", "refrigerator"]
+      extended_non_coco: ["luggage_cart", "serving_tray", "service_counter"]
+    typical_scene_cues:
+      - "dining tables chairs couches suitcases or stainless steel kitchen counters"
+      - "mixed seated table groups and pacing service/lobby tracks"
+      - "warm indoor lighting across rooms or commercial kitchens"
+    planned_agents:
+      - hospitality-table-seating-occupancy
+      - hospitality-luggage-person-pairing
+      - hospitality-lobby-corridor-flow
+      - hospitality-station-dwell-balance
+      - hospitality-hygiene-gloves-custom
+      - hospitality-service-bottleneck-vlm
+    licensing_and_ethics_notes: "Apache-2.0 COCO furniture/kitchen/luggage classes only. Prohibits guest sentiment, emotion, demographic, or identity inference."
+
+  - id: public_transport
+    name: Public Transport
+    sub_types:
+      - id: station_platform
+        name: station platform
+        scene_cues: ["train subway rail platform yellow safety line commuters", "transit station platform with trains or waiting passengers"]
+      - id: airport
+        name: airport
+        scene_cues: ["airport terminal concourse gates luggage travelers", "large indoor airport terminal hall with suitcases and passengers"]
+      - id: bus_stop
+        name: bus stop
+        scene_cues: ["roadside bus stop shelter bench waiting passengers bus", "street curb shelter with bus and boarding commuters"]
+      - id: concourse
+        name: concourse
+        scene_cues: ["large transit station concourse pedestrian hall ticket gates", "high-volume multi-directional pedestrian crowd in terminal hall"]
+    description: "Rail platforms, airport terminals, bus shelters, and transit concourses quantifying bidirectional commuter throughput, crowd density, luggage co-travel, and dwell."
+    typical_object_classes:
+      coco: ["person", "train", "bus", "suitcase", "backpack", "handbag", "bench", "chair"]
+      extended_non_coco: ["ticket_barrier", "platform_edge_line", "baggage_carousel"]
+    typical_scene_cues:
+      - "wide terminal halls railway platforms bus stops benches signage"
+      - "dominant bi-directional commuter streams with luggage items"
+      - "periodic boarding/alighting crowd density waves"
+    planned_agents:
+      - transit-concourse-flow-directions
+      - transit-platform-dwell-density
+      - transit-vehicle-boarding-proximity
+      - transit-luggage-accompaniment
+      - transit-unattended-bag-custom
+      - transit-crowd-bottleneck-vlm
+    licensing_and_ethics_notes: "Apache-2.0 tracking + spatial pairing only. No passenger facial matching, demographics, or unattended-bag false alarms without explicit custom/VLM confirmation."
+
+  - id: parking_lot
+    name: Parking Lot & Garage
+    sub_types:
+      - id: surface_lot
+        name: surface lot
+        scene_cues: ["outdoor parking lot painted bays parked cars asphalt", "overhead outdoor view of parked and driving vehicles"]
+      - id: garage
+        name: garage
+        scene_cues: ["indoor concrete multi-story parking garage pillars ramps", "covered concrete parking structure ceiling pipes parked cars"]
+      - id: entry_exit
+        name: entry/exit
+        scene_cues: ["parking lot barrier gate booth entering exiting cars", "vehicles queueing and passing through parking gate arm"]
+    description: "Surface parking lots, enclosed concrete garages, and barrier gates measuring parked vs circulating vehicle counts, stall dwell, and pedestrian-vehicle proximity."
+    typical_object_classes:
+      coco: ["car", "truck", "bus", "motorcycle", "person", "bicycle"]
+      extended_non_coco: ["parking_stall_line", "barrier_arm", "ev_charger", "license_plate"]
+    typical_scene_cues:
+      - "striped parking bays concrete columns overhead garage ducts or outdoor asphalt"
+      - "combination of long-dwell static vehicles and brief walking pedestrian paths"
+      - "daylight outdoor asphalt or dim indoor/IR garage lighting"
+    planned_agents:
+      - parking-static-vehicle-dwell
+      - parking-entry-exit-balance
+      - parking-pedestrian-vehicle-proximity
+      - parking-moving-vs-parked-ratio
+      - parking-plate-ocr-custom
+      - parking-stall-violation-vlm
+    licensing_and_ethics_notes: "Apache-2.0 vehicle+person classes. Faces and license plates remain blurred/unindexed; no identity or demographic attributes stored."
+
+  - id: perimeter_infrastructure
+    name: Perimeter & Infrastructure
+    sub_types:
+      - id: fence_line
+        name: fence line
+        scene_cues: ["chain link perimeter fence outdoor boundary strip ground", "outdoor security camera watching boundary fence line"]
+      - id: gate
+        name: gate
+        scene_cues: ["industrial perimeter sliding gate guard booth checkpoint", "exterior facility gate roadway entry boundary"]
+      - id: substation
+        name: substation
+        scene_cues: ["electrical power substation transformers high voltage yard", "fenced industrial utility yard with transformers and pylons"]
+      - id: pipeline
+        name: pipeline
+        scene_cues: ["outdoor industrial pipeline valves refinery utility corridor", "long exterior pipes utility corridor maintenance road"]
+      - id: yard
+        name: yard
+        scene_cues: ["industrial facility outdoor compound yard storage perimeter", "open paved or gravel compound yard outside industrial buildings"]
+    description: "Critical utility boundaries, gates, substations, pipelines, and compounds measuring boundary dwell, approach paths, gate crossings, and low-light persistence."
+    typical_object_classes:
+      coco: ["person", "car", "truck", "dog", "bird"]
+      extended_non_coco: ["perimeter_fence", "security_gate", "transformer", "valve_manifold"]
+    typical_scene_cues:
+      - "fences gates gravel/asphalt compounds transformers utility pipes trees"
+      - "predominantly empty outdoor static frames with infrequent perimeter approaches"
+      - "frequent night-IR or wide-angle outdoor surveillance viewpoints"
+    planned_agents:
+      - perimeter-boundary-approach-vector
+      - perimeter-static-dwell-duration
+      - perimeter-gate-vehicle-person-cooccurrence
+      - perimeter-low-light-track-continuity
+      - perimeter-thermal-anomaly-custom
+      - perimeter-fence-breach-vlm
+    licensing_and_ethics_notes: "Apache-2.0 detection/kinematics only. Emits zero alerts and zero biometric identities; thermal/custom intrusion inspection stays gated on explicit requirements."
+
+  - id: general
+    name: General (Fallback)
+    is_fallback: true
+    sub_types:
+      - id: general_scene
+        name: general scene
+        scene_cues: ["everyday video scene people or objects indoor outdoor", "general surveillance camera scene"]
+      - id: outdoor_open
+        name: outdoor open
+        scene_cues: ["outdoor courtyard tree park open street daylight", "open outdoor area with sky vegetation or walkway"]
+      - id: indoor_mixed
+        name: indoor mixed
+        scene_cues: ["mixed indoor room hallway general interior camera", "unspecialized indoor space with moving actors"]
+    description: "Domain-agnostic baseline pipeline activated automatically when visual+detector+scene confidence is low or ambiguous between top-2 specializations."
+    typical_object_classes:
+      coco: ["person", "car", "bicycle", "chair", "backpack", "dog"]
+      extended_non_coco: []
+    typical_scene_cues:
+      - "mixed or ambiguous visual environment below specialization margin"
+      - "generic indoor or outdoor camera geometry"
+    planned_agents:
+      - general-entity-counts-by-class
+      - general-track-dwell-time
+      - general-dominant-flow-direction
+      - general-spatial-density-profile
+      - general-pair-interaction-summary
+      - general-co-movement-grouping
+      - general-scene-lighting-profile
+      - general-vlm-scene-narrative
+    licensing_and_ethics_notes: "100% Apache-2.0 detector, tracker, and spatial geometry. Zero mock output, zero protected traits, and strictly anonymous track IDs."

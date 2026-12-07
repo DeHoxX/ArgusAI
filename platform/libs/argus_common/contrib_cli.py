@@ -21,12 +21,17 @@ VALID_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 PROHIBITED_TRAIT_RE = re.compile(
     r"\b(race|racial|ethnicity|ethnic|nationality|religion|religious|caste|"
     r"skin[_\s-]?tone|sexual[_\s-]?orientation|facial[_\s-]?recognition|face[_\s-]?id|"
-    r"biometric[_\s-]?identity|disability[_\s-]?guess|gender[_\s-]?guess)\b",
+    r"biometric[_\s-]?identity|patient[_\s-]?identity|disability[_\s-]?guess|"
+    r"gender([_\s-]?(guess|infer|predict|detect|class\w*))?|"
+    r"age[_\s-]?(guess|group|estimate|bracket|infer|predict|detect|class\w*)|"
+    r"health[_\s-]?(condition|status|diagnosis|infer|predict)|"
+    r"medical[_\s-]?diagnosis|disease[_\s-]?(detect|predict|class\w*))\b",
     re.IGNORECASE,
 )
 EMOTION_RE = re.compile(
-    r"\b(emotion|emotional[_\s-]?state|facial[_\s-]?expression|sentiment[_\s-]?face|"
-    r"micro[_\s-]?expression|mood[_\s-]?detector)\b",
+    r"\b(emotion|emotional[_\s-]?state|facial[_\s-]?expression|pain[_\s-]?expression|"
+    r"sentiment[_\s-]?face|micro[_\s-]?expression|mood[_\s-]?detector|"
+    r"affect[_\s-]?recognition)\b",
     re.IGNORECASE,
 )
 INJECTION_RE = re.compile(
@@ -147,6 +152,10 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
     root = repo_root or REPO_ROOT
     agent_schema = json.loads((root / "catalog" / "schemas" / "agent.schema.json").read_text(encoding="utf-8"))
     skill_schema = json.loads((root / "catalog" / "schemas" / "capability-skill.schema.json").read_text(encoding="utf-8"))
+    domains_schema_path = root / "catalog" / "schemas" / "domains.schema.json"
+    if not domains_schema_path.exists():
+        domains_schema_path = REPO_ROOT / "catalog" / "schemas" / "domains.schema.json"
+    domains_schema = json.loads(domains_schema_path.read_text(encoding="utf-8")) if domains_schema_path.exists() else None
     models_doc = yaml.safe_load((root / "catalog" / "models" / "models.yaml").read_text(encoding="utf-8"))
     models_by_id = {m["model_id"]: m for m in models_doc.get("models", [])}
     manifest_doc = yaml.safe_load((root / "evals" / "fixtures" / "clips_manifest.yaml").read_text(encoding="utf-8"))
@@ -189,7 +198,38 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
             errors.append(f"Expected YAML mapping root in '{fpath.name}'")
             continue
 
-        # Detect kind: Agent, Capability Skill, or Industry
+        # Detect kind: Domain Registry, Capability Skill, Industry, or Agent
+        if "domains" in doc:
+            if domains_schema is not None:
+                try:
+                    jsonschema.validate(instance=doc, schema=domains_schema)
+                except jsonschema.ValidationError as exc:
+                    errors.append(f"[{fpath.name}] DomainRegistry schema error: {exc.message}")
+            seen_domains: set[str] = set()
+            for entry in doc.get("domains", []):
+                if not isinstance(entry, dict):
+                    continue
+                did = str(entry.get("id", ""))
+                if did in seen_domains:
+                    errors.append(f"[{fpath.name}] Duplicate domain id '{did}'")
+                seen_domains.add(did)
+                seen_sub: set[str] = set()
+                for st in entry.get("sub_types", []):
+                    if isinstance(st, dict):
+                        sid = str(st.get("id", ""))
+                        if sid in seen_sub:
+                            errors.append(f"[{fpath.name}] Duplicate sub_type '{sid}' in domain '{did}'")
+                        seen_sub.add(sid)
+                check_slice = {k: v for k, v in entry.items() if k != "licensing_and_ethics_notes"}
+                slice_json = json.dumps(check_slice)
+                if PROHIBITED_TRAIT_RE.search(slice_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in domain '{did}': prohibited protected-trait language")
+                if EMOTION_RE.search(slice_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in domain '{did}': emotion/expression inference")
+            if "general" not in seen_domains:
+                errors.append(f"[{fpath.name}] DomainRegistry must include fallback domain 'general'")
+            continue
+
         if "skill_id" in doc and "workflow" in doc:
             try:
                 jsonschema.validate(instance=doc, schema=skill_schema)

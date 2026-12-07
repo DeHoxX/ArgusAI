@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArgusDomainRegistry",
+  "type": "object",
+  "required": ["schema_version", "domains"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "enum": ["1.0"] },
+    "domains": {
+      "type": "array",
+      "minItems": 16,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sub_types",
+          "description",
+          "typical_object_classes",
+          "typical_scene_cues",
+          "planned_agents",
+          "licensing_and_ethics_notes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_]{1,48}[a-z0-9]$" },
+          "name": { "type": "string", "minLength": 3, "maxLength": 80 },
+          "is_fallback": { "type": "boolean" },
+          "sub_types": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "name", "scene_cues"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_]{1,48}[a-z0-9]$" },
+                "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+                "scene_cues": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string", "minLength": 3, "maxLength": 140 }
+                }
+              }
+            }
+          },
+          "description": { "type": "string", "minLength": 15, "maxLength": 500 },
+          "typical_object_classes": {
+            "type": "object",
+            "required": ["coco", "extended_non_coco"],
+            "additionalProperties": false,
+            "properties": {
+              "coco": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 2, "maxLength": 40 }
+              },
+              "extended_non_coco": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 2, "maxLength": 60 }
+              }
+            }
+          },
+          "typical_scene_cues": {
+            "type": "array",
+            "minItems": 2,
+            "items": { "type": "string", "minLength": 3, "maxLength": 160 }
+          },
+          "planned_agents": {
+            "type": "array",
+            "minItems": 2,
+            "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{2,64}$" }
+          },
+          "licensing_and_ethics_notes": { "type": "string", "minLength": 15, "maxLength": 600 }
+        }
+      }
+    }
+  }
+}

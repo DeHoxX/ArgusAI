@@ -835,3 +835,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Live Ollama/llama.cpp inference on this host awaits either freeing >= 2.8 GB RAM + pulling `moondream:v2` or configuring an opt-in cloud API key in the UI.
 - **Revisit trigger**: If `>= 16 GB` RAM hosts or an official lightweight Apache-2.0 Kinetics/AVA ONNX model becomes available.
 - **Source**: Item 3 implementation, Ollama/RAM inspection & action model evaluation
+
+
+## D-054 — Hierarchical Domain Registry (`domains.yaml`), JSON Schema & Contributor Ethics Guardrails
+- **Date**: 2026-12-07
+- **Phase**: v0.5.0 Hierarchical Domain Specialization (Item 1)
+- **Status**: accepted
+- **Context**: User requested a declarative, community-extensible hierarchy over the analysis-only pipeline (`Level 1` domain across 15 named specializations + `"general"` fallback, `Level 2` sub-type inside each domain) plus schema validation and strict privacy/ethics enforcement through `argus_common.contrib_cli`.
+- **Decision**:
+  - Created `platform/registry/domains.yaml` (`schema_version: "1.0"`) defining all 15 specializations (`sports`, `hospital_healthcare`, `traffic_road`, `manufacturing_industrial`, `warehouse_logistics`, `retail_store`, `office_corporate`, `home_residential`, `construction_site`, `banking_atm`, `education_campus`, `hospitality`, `public_transport`, `parking_lot`, `perimeter_infrastructure`) with every specified sub-type plus `general` (`is_fallback: true`).
+  - Added `catalog/schemas/domains.schema.json` requiring `id`, `name`, `sub_types` (`id`, `name`, `scene_cues`), `description`, `typical_object_classes` (`coco`, `extended_non_coco`), `typical_scene_cues`, `planned_agents`, and `licensing_and_ethics_notes`.
+  - Extended `platform/libs/argus_common/contrib_cli.py` (`validate-contribution`) to validate `domains.yaml` against `domains.schema.json`, enforce uniqueness of domain and sub-type IDs and presence of `"general"`, and expanded `PROHIBITED_TRAIT_RE` / `EMOTION_RE` to block protected traits plus `age`, `gender`, `health_condition` / `medical_diagnosis`, and emotion/pain inference.
+- **Alternatives considered**: Replacing `catalog/industries/industries.yaml` directly; rejected because keeping the 8 legacy industry IDs intact prevents breaking existing Phase 1–3 tests while separating the new 16-domain analysis hierarchy cleanly under `platform/registry/`.
+- **Reasoning**: Gives contributors a clean declarative schema checked offline without code execution and enforces strict non-negotiable ethics rules at contribution time.
+- **Code/files affected**: `platform/registry/domains.yaml`, `catalog/schemas/domains.schema.json`, `platform/libs/argus_common/contrib_cli.py`, `tests/unit/test_domain_registry.py`, `docs/decisions.md`.
+- **Consequences and risks**: Non-fallback domain additions in community forks only need a PR editing `domains.yaml` + matching agent YAML passes.
+- **Revisit trigger**: When community contributions expand beyond 16 specializations or add regional sub-types.
+- **Source**: User Hierarchical Domain Specialization spec (Item 1)
+
