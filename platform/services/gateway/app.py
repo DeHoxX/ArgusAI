@@ -405,6 +405,47 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         audits = [a for a in rt.store.list_profiling_audits() if a.feed_id == feed_id]
         return [a.model_dump(mode="json") for a in audits]
 
+    @app.post("/api/v1/feeds/{feed_id}/reprofile")
+    def reprofile_feed(
+        feed_id: str,
+        caller: AuthCaller,
+        trigger: str = Query(default="manual_recheck"),
+    ) -> dict[str, Any]:
+        _ensure_roles(rt, caller, "operator", "admin")
+        feed = rt.store.get_feed(feed_id)
+        if feed is None:
+            raise HTTPException(status_code=404, detail="Feed not found")
+        site = rt.store.get_site(feed.site_id)
+        if site is None:
+            raise HTTPException(status_code=404, detail="Site not found")
+        decrypted_uri = rt.cipher.decrypt_uri(feed.source_uri)
+        video_path = Path(decrypted_uri)
+        if not video_path.is_absolute():
+            video_path = (rt.repo_root / video_path).resolve()
+        plain_feed = feed.model_copy(update={"source_uri": decrypted_uri})
+        site, plain_feed, audit = rt.profiler.profile_site_feed(
+            site,
+            plain_feed,
+            video_path=video_path if video_path.exists() else None,
+            trigger=trigger,
+        )
+        encrypted_feed = plain_feed.model_copy(update={"source_uri": rt.cipher.encrypt_uri(decrypted_uri)})
+        rt.store.upsert_feed(encrypted_feed)
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "operator")),
+                action="feed_reprofiled",
+                resource_type="feed",
+                resource_id=feed_id,
+                details={"trigger": trigger, "industry": site.inferred_industry_id},
+            )
+        )
+        return {
+            "site": site.model_dump(mode="json"),
+            "feed": {**encrypted_feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(decrypted_uri)},
+            "audit": audit.model_dump(mode="json"),
+        }
+
     @app.get("/api/v1/feeds/{feed_id}/health")
     def feed_health(
         feed_id: str, _caller: AuthCaller

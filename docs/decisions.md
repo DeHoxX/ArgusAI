@@ -387,3 +387,16 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: Phase 2 Item 12 & `docs/plan/16-security-privacy-ops.md`
 
 
+
+## D-028 — Site Profiler Multi-Sample Windows and Scene-Shift Re-Check
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 13)
+- **Status**: accepted
+- **Context**: Single-shot profiling at onboarding misses temporal variations and camera repositioning/scene repurposing.
+- **Decision**: Added `SceneShiftDetector` (HSV histogram Bhattacharyya distance against per-feed baseline) and `sample_multi_window_frames` in `SiteProfilerService` (6 evenly spaced timestamps recorded in `vote_summary["sample_timestamps_sec"]`, automatic `check_scene_shift_and_reprofile` appending `trigger="scene_shift"` audits while maintaining per-feed latest-vote aggregation), plus `POST /api/v1/feeds/{feed_id}/reprofile`.
+- **Alternatives considered**: Fixed periodic full-VLM polling every minute regardless of scene change (wasteful compute and redundant audits).
+- **Reasoning**: Zero-cost CPU histogram drift check triggers VLM re-evaluation only when lighting/camera view meaningfully changes, preserving auditability.
+- **Code/files affected**: `platform/services/ingest/pipeline.py`, `platform/services/site_profiler/profiler.py`, `platform/services/gateway/app.py`, `tests/unit/test_site_profiler_upgrade.py`.
+- **Consequences and risks**: Extreme sudden day/night exposure shifts may cross `0.35` threshold and trigger a benign re-profile audit; acceptable and debounced via baseline refresh.
+- **Revisit trigger**: Night-mode IR camera profiles if false re-profiling spikes during dusk/dawn.
+- **Source**: Phase 2 Item 13 & `docs/plan/13-site-profiler.md`
