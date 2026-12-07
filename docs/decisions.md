@@ -356,4 +356,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: If interactive pan/zoom across all 200 agents inside the Sankey diagram is requested later.
 - **Source**: Phase 2 Item 10 & `docs/plan/14-ui-ux.md`
 
+## D-026 — Hardened Scheduler: RAM Budgets, LRU Eviction, Batching & Hysteresis
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 11)
+- **Status**: accepted
+- **Context**: Running multiple ONNX models across 42+ feeds on CPU requires strict RAM budgeting, P0 pinning, cross-feed batching, and hysteresis against oscillation.
+- **Decision**: Added `ModelResidencyManager` (enforces `cpu_ram_budget_mb`, pins `priority <= 10` safety models, evicts LRU unpinned models), `build_cross_feed_batches` (`max_batch_size` grouping by `(model_id, tier)`), hysteresis recovery (1 degrade level per check), and Prometheus metrics (`argus_scheduler_ram_used_mb`, `argus_scheduler_queue_depth`, `argus_model_evictions_total`, `argus_inference_batch_size`).
+- **Alternatives considered**: Stateless per-frame scheduling (causes thrashing and unbounded RAM growth).
+- **Reasoning**: Bounds peak RSS on CPU machines while guaranteeing life-safety models remain resident and never blocking `SQLiteEventBus`.
+- **Code/files affected**: `platform/libs/argus_common/observability.py`, `platform/services/orchestrator/scheduler.py`, `tests/unit/test_scheduler_hardening.py`.
+- **Consequences and risks**: Batching across feeds assumes uniform input resolution per `model_id` (satisfied by 640x640 letterbox in YOLOX).
+- **Revisit trigger**: Adding GPU VRAM tracking when CUDA workers are enabled.
+- **Source**: Phase 2 Item 11 & `docs/plan/11-scheduler.md`
+
 

@@ -1,11 +1,19 @@
-"""Orchestrator service: Agent Resolver and Compute-Aware Scheduler."""
+"""Orchestrator service: Agent Resolver, Capability Skill DAG Coordinator, and Hardened Scheduler."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
-from argus_common.observability import SCHEDULER_DEGRADE_LEVEL, get_logger
+from argus_common.observability import (
+    INFERENCE_BATCH_SIZE,
+    MODEL_EVICTIONS_TOTAL,
+    SCHEDULER_DEGRADE_LEVEL,
+    SCHEDULER_QUEUE_DEPTH,
+    SCHEDULER_RAM_USED_MB,
+    get_logger,
+)
 from argus_common.schemas import FeedConfig, SiteConfig
 
 logger = get_logger("argus.orchestrator")
@@ -24,20 +32,97 @@ class ScheduledAgentPlan:
 
 
 @dataclass
+class LoadedModelEntry:
+    """Tracks a resident model inside the worker RAM budget."""
+
+    model_id: str
+    ram_mb: int
+    pinned: bool
+    loaded_at: float
+    last_used_at: float
+
+
+@dataclass
+class InferenceJob:
+    """Single queued frame inference task for cross-feed batching."""
+
+    feed_id: str
+    model_id: str
+    tier: int
+    priority: int
+    payload: Any
+
+
+@dataclass
 class SchedulerState:
-    """Tracks current resource load and degrade level (0..4)."""
+    """Tracks current resource load, RAM residency, and degrade level (0..4)."""
 
     degrade_level: int = 0
     queue_lag_ms: float = 0.0
     cpu_util_pct: float = 20.0
-    vram_free_mb: int = 0
+    ram_budget_mb: int = 2048
+    ram_used_mb: int = 0
     active_models: list[str] = field(default_factory=list)
+    evictions_count: int = 0
+
+
+class ModelResidencyManager:
+    """Manages resident models with P0 pinning, RAM budget enforcement, and LRU eviction."""
+
+    def __init__(self, ram_budget_mb: int = 2048, cooldown_sec: float = 10.0) -> None:
+        self.ram_budget_mb = max(128, ram_budget_mb)
+        self.cooldown_sec = cooldown_sec
+        self._resident: dict[str, LoadedModelEntry] = {}
+        self._last_evicted_at: dict[str, float] = {}
+
+    @property
+    def ram_used_mb(self) -> int:
+        return sum(m.ram_mb for m in self._resident.values())
+
+    def ensure_loaded(
+        self, model_id: str, ram_mb: int, pinned: bool = False, now: float | None = None
+    ) -> list[str]:
+        """Ensure model_id is resident, evicting LRU unpinned models if over RAM budget."""
+        ts = now if now is not None else time.monotonic()
+        if model_id in self._resident:
+            entry = self._resident[model_id]
+            entry.last_used_at = ts
+            entry.pinned = entry.pinned or pinned
+            SCHEDULER_RAM_USED_MB.set(self.ram_used_mb)
+            return []
+
+        evicted: list[str] = []
+        while self.ram_used_mb + ram_mb > self.ram_budget_mb:
+            candidates = [
+                m for m in self._resident.values() if not m.pinned and m.model_id != model_id
+            ]
+            if not candidates:
+                break
+            candidates.sort(key=lambda m: m.last_used_at)
+            victim = candidates[0]
+            del self._resident[victim.model_id]
+            self._last_evicted_at[victim.model_id] = ts
+            evicted.append(victim.model_id)
+            MODEL_EVICTIONS_TOTAL.labels(model_id=victim.model_id).inc()
+
+        self._resident[model_id] = LoadedModelEntry(
+            model_id=model_id,
+            ram_mb=ram_mb,
+            pinned=pinned,
+            loaded_at=ts,
+            last_used_at=ts,
+        )
+        SCHEDULER_RAM_USED_MB.set(self.ram_used_mb)
+        return evicted
+
+    def resident_model_ids(self) -> list[str]:
+        return sorted(self._resident.keys())
 
 
 class AgentResolver:
     """Resolves compatible agents for a feed from site industry, feed type, and fallback rules."""
 
-    FALLBACK_AGENT_IDS = frozenset(
+    FALLBACK_AGENT_IDS: ClassVar[frozenset[str]] = frozenset(
         {
             "fire-smoke-detector",
             "person-tracker-core",
@@ -157,28 +242,82 @@ class CapabilitySkillCoordinator:
 
 
 class ComputeScheduler:
-    """Basic Phase 1 CPU/GPU-aware scheduler implementing priority bands and FPS-first degrade ladder."""
+    """Hardened CPU/RAM-aware scheduler: LRU residency, cross-feed batching, priority bands, and degrade ladder."""
 
-    def __init__(self, device: str = "cpu") -> None:
+    def __init__(
+        self,
+        device: str = "cpu",
+        ram_budget_mb: int = 2048,
+        max_batch_size: int = 16,
+    ) -> None:
         self.device = device
-        self.state = SchedulerState()
+        self.max_batch_size = max_batch_size
+        self.residency = ModelResidencyManager(ram_budget_mb=ram_budget_mb)
+        self.state = SchedulerState(ram_budget_mb=ram_budget_mb)
 
-    def update_load(self, queue_lag_ms: float, cpu_util_pct: float = 25.0) -> int:
-        """Adjust degrade level (0-4) based on observed queue lag."""
+    def update_load(
+        self,
+        queue_lag_ms: float,
+        cpu_util_pct: float = 25.0,
+        queue_depth_t1: int = 0,
+        queue_depth_t2: int = 0,
+    ) -> int:
+        """Adjust degrade level (0-4) using lag, CPU %, and RAM residency pressure."""
         self.state.queue_lag_ms = queue_lag_ms
         self.state.cpu_util_pct = cpu_util_pct
-        if queue_lag_ms >= 1500:
-            self.state.degrade_level = 4
-        elif queue_lag_ms >= 900:
-            self.state.degrade_level = 3
-        elif queue_lag_ms >= 400:
-            self.state.degrade_level = 2
-        elif queue_lag_ms >= 150:
-            self.state.degrade_level = 1
+        self.state.ram_used_mb = self.residency.ram_used_mb
+        self.state.active_models = self.residency.resident_model_ids()
+
+        SCHEDULER_QUEUE_DEPTH.labels(tier="1").set(queue_depth_t1)
+        SCHEDULER_QUEUE_DEPTH.labels(tier="2").set(queue_depth_t2)
+
+        ram_pct = (self.state.ram_used_mb / max(self.state.ram_budget_mb, 1)) * 100.0
+        if queue_lag_ms >= 1500 or cpu_util_pct >= 96.0:
+            target = 4
+        elif queue_lag_ms >= 900 or cpu_util_pct >= 90.0 or ram_pct >= 95.0:
+            target = 3
+        elif queue_lag_ms >= 400 or cpu_util_pct >= 82.0 or ram_pct >= 85.0:
+            target = 2
+        elif queue_lag_ms >= 150 or cpu_util_pct >= 72.0:
+            target = 1
         else:
-            self.state.degrade_level = 0
+            target = 0
+
+        # Immediate step-up on pressure, step-down 1 level at a time (hysteresis)
+        if target > self.state.degrade_level:
+            self.state.degrade_level = target
+        elif target < self.state.degrade_level:
+            self.state.degrade_level = max(0, self.state.degrade_level - 1)
+
         SCHEDULER_DEGRADE_LEVEL.set(self.state.degrade_level)
         return self.state.degrade_level
+
+    def build_cross_feed_batches(self, jobs: list[InferenceJob]) -> list[list[InferenceJob]]:
+        """Group queued jobs by (model_id, tier) up to max_batch_size, highest priority first."""
+        ordered = sorted(jobs, key=lambda j: (j.priority, j.tier, j.feed_id))
+        grouped: dict[tuple[str, int], list[InferenceJob]] = {}
+        for job in ordered:
+            grouped.setdefault((job.model_id, job.tier), []).append(job)
+
+        batches: list[list[InferenceJob]] = []
+        for (model_id, _tier), items in grouped.items():
+            for i in range(0, len(items), self.max_batch_size):
+                chunk = items[i : i + self.max_batch_size]
+                batches.append(chunk)
+                INFERENCE_BATCH_SIZE.labels(model_id=model_id).observe(len(chunk))
+        return batches
+
+    def ensure_model_resident(
+        self, model_id: str, ram_mb: int, priority: int
+    ) -> list[str]:
+        """Load model into residency tracker; P0 safety models (priority <= 10) are pinned."""
+        evicted = self.residency.ensure_loaded(
+            model_id=model_id, ram_mb=ram_mb, pinned=(priority <= 10)
+        )
+        self.state.evictions_count += len(evicted)
+        self.state.ram_used_mb = self.residency.ram_used_mb
+        self.state.active_models = self.residency.resident_model_ids()
+        return evicted
 
     def build_execution_plan(
         self, feed: FeedConfig, agents: list[dict[str, Any]]

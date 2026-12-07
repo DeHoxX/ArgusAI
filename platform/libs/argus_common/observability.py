@@ -25,6 +25,18 @@ ALERTS_FIRED = Counter(
 SCHEDULER_DEGRADE_LEVEL = Gauge(
     "argus_scheduler_degrade_level", "Current scheduler degrade ladder level (0-4)"
 )
+SCHEDULER_RAM_USED_MB = Gauge(
+    "argus_scheduler_ram_used_mb", "Estimated RAM used by resident models in MB"
+)
+SCHEDULER_QUEUE_DEPTH = Gauge(
+    "argus_scheduler_queue_depth", "Pending inference jobs in scheduler queue", ["tier"]
+)
+MODEL_EVICTIONS_TOTAL = Counter(
+    "argus_model_evictions_total", "LRU model evictions under RAM budget pressure", ["model_id"]
+)
+INFERENCE_BATCH_SIZE = Histogram(
+    "argus_inference_batch_size", "Cross-feed inference batch sizes", ["model_id"]
+)
 INFERENCE_LATENCY = Histogram(
     "argus_inference_latency_seconds", "Inference latency by model", ["model_id"]
 )
