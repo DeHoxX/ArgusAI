@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from collections import deque
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import cv2
+import httpx
 import imageio_ffmpeg
 import numpy as np
-from argus_common.observability import FRAMES_PROCESSED, get_logger
+from argus_common.observability import FRAMES_DROPPED, FRAMES_PROCESSED, get_logger
 from argus_common.storage import ObjectStore
 
 logger = get_logger("argus.ingest")
@@ -199,3 +202,164 @@ def read_video_samples(
         extra={"extra_fields": {"feed_id": feed_id, "total_frames": frame_idx, "passed_t0": len(sampled)}},
     )
     return sampled
+
+
+@dataclass
+class FeedHealthStatus:
+    """Per-feed ingest health and backpressure telemetry."""
+
+    feed_id: str
+    status: str = "active"  # active | reconnecting | error | paused
+    reconnect_attempts: int = 0
+    frames_decoded: int = 0
+    frames_dropped: int = 0
+    last_frame_at: datetime | None = None
+    last_error: str | None = None
+    backoff_history_sec: list[float] = field(default_factory=list)
+
+
+class BoundedFrameBuffer:
+    """Bounded FIFO queue that drops oldest frames on downstream backpressure."""
+
+    def __init__(self, feed_id: str, max_frames: int = 16) -> None:
+        self.feed_id = feed_id
+        self.max_frames = max(1, max_frames)
+        self._buf: deque[SampledFrame] = deque()
+        self.dropped_count = 0
+
+    def push(self, frame: SampledFrame) -> None:
+        if len(self._buf) >= self.max_frames:
+            self._buf.popleft()
+            self.dropped_count += 1
+            FRAMES_DROPPED.labels(feed_id=self.feed_id).inc()
+        self._buf.append(frame)
+
+    def drain(self, limit: int | None = None) -> list[SampledFrame]:
+        out: list[SampledFrame] = []
+        while self._buf and (limit is None or len(out) < limit):
+            out.append(self._buf.popleft())
+        return out
+
+    def __len__(self) -> int:
+        return len(self._buf)
+
+
+def iter_mjpeg_http_frames(url: str, timeout: float = 5.0) -> Iterator[np.ndarray]:
+    """Decode frames from an HTTP multipart MJPEG stream."""
+    buf = bytearray()
+    with httpx.stream("GET", url, timeout=timeout) as resp:
+        resp.raise_for_status()
+        for chunk in resp.iter_bytes(chunk_size=4096):
+            buf.extend(chunk)
+            while True:
+                soi = buf.find(b"\xff\xd8")
+                eoi = buf.find(b"\xff\xd9", soi + 2) if soi != -1 else -1
+                if soi == -1 or eoi == -1:
+                    break
+                jpg = bytes(buf[soi : eoi + 2])
+                del buf[: eoi + 2]
+                arr = np.frombuffer(jpg, dtype=np.uint8)
+                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if img is not None:
+                    yield img
+
+
+class LiveStreamIngestor:
+    """Ingests RTSP, webcam, or HTTP web streams with exponential backoff and health tracking."""
+
+    def __init__(
+        self,
+        base_backoff_sec: float = 0.05,
+        max_backoff_sec: float = 5.0,
+        max_retries: int = 4,
+    ) -> None:
+        self.base_backoff_sec = base_backoff_sec
+        self.max_backoff_sec = max_backoff_sec
+        self.max_retries = max_retries
+        self.health: dict[str, FeedHealthStatus] = {}
+
+    def ingest_stream(
+        self,
+        site_id: str,
+        feed_id: str,
+        source_type: str,
+        source_uri: str,
+        max_frames: int = 10,
+        queue_capacity: int = 8,
+        target_fps: float = 5.0,
+        motion_gate: Tier0MotionGate | None = None,
+        ring_buffer: ClipRingBuffer | None = None,
+    ) -> tuple[BoundedFrameBuffer, FeedHealthStatus]:
+        """Consume up to max_frames from a live stream with reconnect backoff and frame-drop policy."""
+        health = self.health.setdefault(feed_id, FeedHealthStatus(feed_id=feed_id))
+        queue = BoundedFrameBuffer(feed_id=feed_id, max_frames=queue_capacity)
+        gate = motion_gate or Tier0MotionGate(motion_threshold=0.002)
+
+        attempt = 0
+        decoded = 0
+        while decoded < max_frames:
+            try:
+                if source_type == "web_stream" and source_uri.startswith("http"):
+                    frame_iter: Iterator[np.ndarray] = iter_mjpeg_http_frames(source_uri)
+                else:
+                    cap_target: int | str = int(source_uri) if source_type == "webcam" else source_uri
+                    cap = cv2.VideoCapture(cap_target)
+                    if not cap.isOpened():
+                        raise ConnectionError(f"Failed to open {source_type} source: {source_uri}")
+
+                    def _cap_iter(capture: cv2.VideoCapture = cap) -> Iterator[np.ndarray]:
+                        try:
+                            while True:
+                                ok, frame = capture.read()
+                                if not ok:
+                                    break
+                                yield frame
+                        finally:
+                            capture.release()
+
+                    frame_iter = _cap_iter()
+
+                got_any = False
+                for img in frame_iter:
+                    got_any = True
+                    health.status = "active"
+                    health.last_error = None
+                    ts = datetime.now(UTC)
+                    health.frames_decoded += 1
+                    health.last_frame_at = ts
+                    if ring_buffer is not None:
+                        ring_buffer.push(decoded, ts, img)
+                    FRAMES_PROCESSED.labels(feed_id=feed_id, tier="0").inc()
+                    passed, score, hb = gate.evaluate(feed_id, img)
+                    if passed:
+                        queue.push(
+                            SampledFrame(
+                                feed_id=feed_id,
+                                site_id=site_id,
+                                frame_index=decoded,
+                                timestamp=ts,
+                                fps=target_fps,
+                                image_bgr=img,
+                                motion_score=score,
+                                is_heartbeat=hb,
+                            )
+                        )
+                    decoded += 1
+                    if decoded >= max_frames:
+                        break
+                if not got_any:
+                    raise ConnectionError(f"Stream yielded zero frames: {source_uri}")
+            except (ConnectionError, httpx.HTTPError, ValueError) as exc:
+                attempt += 1
+                health.reconnect_attempts += 1
+                health.last_error = str(exc)
+                if attempt > self.max_retries:
+                    health.status = "error"
+                    break
+                health.status = "reconnecting"
+                delay = min(self.max_backoff_sec, self.base_backoff_sec * (2 ** (attempt - 1)))
+                health.backoff_history_sec.append(delay)
+                time.sleep(delay)
+
+        health.frames_dropped = queue.dropped_count
+        return queue, health

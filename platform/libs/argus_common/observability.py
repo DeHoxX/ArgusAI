@@ -16,6 +16,9 @@ EVENTS_PUBLISHED = Counter(
 FRAMES_PROCESSED = Counter(
     "argus_frames_processed_total", "Frames evaluated by Tier 0/1", ["feed_id", "tier"]
 )
+FRAMES_DROPPED = Counter(
+    "argus_ingest_frames_dropped_total", "Frames dropped under bounded queue backpressure", ["feed_id"]
+)
 ALERTS_FIRED = Counter(
     "argus_alerts_fired_total", "Alerts created or updated", ["severity", "event_type"]
 )

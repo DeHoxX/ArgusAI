@@ -262,4 +262,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Hardware NVENC or GStreamer/PyAV direct H.264 encoding in later phases.
 - **Source**: Phase 2 Item 3 + `imageio-ffmpeg` license verification
 
+## D-019 — Live Stream Ingest & Local HTTP MJPEG Test Harness
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 4)
+- **Status**: accepted
+- **Context**: Need live RTSP, webcam, and web-stream ingestion with exponential reconnect backoff, per-feed health tracking, and bounded frame-drop policy testable locally without Docker RTSP containers.
+- **Decision**: Implemented `LiveStreamIngestor` + `BoundedFrameBuffer` + `FeedHealthStatus` supporting `web_stream` (HTTP multipart MJPEG via `httpx.stream`), `rtsp`, and `webcam` (via `cv2.VideoCapture`), exponential backoff (`base * 2**attempt`), and drop-oldest queue backpressure. Tested against a Python `ThreadingHTTPServer` MJPEG stream that injects 503 drops before streaming.
+- **Alternatives considered**: Bundling `mediamtx` binary in repo (violates no-large-binaries / zero-external-service goal).
+- **Reasoning**: 100% pure-Python test server verifies real TCP HTTP streaming, reconnect backoff sequence, health state transitions, and frame-drop metrics.
+- **Code/files affected**: `platform/libs/argus_common/observability.py`, `platform/services/ingest/pipeline.py`, `platform/services/gateway/app.py`, `tests/unit/test_live_ingest.py`.
+- **Consequences and risks**: Live RTSP transport is routed through OpenCV FFmpeg backend and verified structurally, while live stream reconnect behavior is verified via HTTP MJPEG in local CI.
+- **Revisit trigger**: When testing against physical ONVIF/RTSP IP cameras.
+- **Source**: Phase 2 Item 4
+
 

@@ -31,7 +31,12 @@ from services.event_writer.writer import EventStoreWriter
 from services.graph_builder.builder import GraphBuilder
 from services.inference_worker.vlm_client import HttpVLMProvider, MockVLMProvider, VLMProvider
 from services.inference_worker.worker import InferencePipelineWorker
-from services.ingest.pipeline import ClipRingBuffer, Tier0MotionGate, read_video_samples
+from services.ingest.pipeline import (
+    ClipRingBuffer,
+    LiveStreamIngestor,
+    Tier0MotionGate,
+    read_video_samples,
+)
 from services.orchestrator.scheduler import AgentResolver, ComputeScheduler
 from services.query_service.router import create_query_router
 from services.registry_sync.sync import sync_catalog
@@ -76,6 +81,7 @@ class ArgusRuntime:
     event_writer: EventStoreWriter
     alert_engine: AlertEngine
     graph_builder: GraphBuilder
+    live_ingestor: LiveStreamIngestor
 
 
 def build_runtime(
@@ -120,6 +126,7 @@ def build_runtime(
     event_writer = EventStoreWriter(bus, store)
     alert_engine = AlertEngine(bus, store)
     graph_builder = GraphBuilder(bus, graph_store)
+    live_ingestor = LiveStreamIngestor()
 
     return ArgusRuntime(
         settings=cfg,
@@ -137,6 +144,7 @@ def build_runtime(
         event_writer=event_writer,
         alert_engine=alert_engine,
         graph_builder=graph_builder,
+        live_ingestor=live_ingestor,
     )
 
 
@@ -270,6 +278,23 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     def feed_profiling_audit(feed_id: str) -> list[dict[str, Any]]:
         audits = [a for a in rt.store.list_profiling_audits() if a.feed_id == feed_id]
         return [a.model_dump(mode="json") for a in audits]
+
+    @app.get("/api/v1/feeds/{feed_id}/health")
+    def feed_health(feed_id: str) -> dict[str, Any]:
+        feed = rt.store.get_feed(feed_id)
+        if feed is None:
+            raise HTTPException(status_code=404, detail="Feed not found")
+        h = rt.live_ingestor.health.get(feed_id)
+        if h is None:
+            return {"feed_id": feed_id, "status": feed.status, "reconnect_attempts": 0, "frames_dropped": 0}
+        return {
+            "feed_id": h.feed_id,
+            "status": h.status,
+            "reconnect_attempts": h.reconnect_attempts,
+            "frames_decoded": h.frames_decoded,
+            "frames_dropped": h.frames_dropped,
+            "last_error": h.last_error,
+        }
 
     @app.get("/api/v1/catalog/agents")
     def list_catalog_agents() -> list[dict[str, Any]]:
