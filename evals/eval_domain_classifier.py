@@ -12,7 +12,6 @@ from typing import Any
 import cv2
 import psutil
 import yaml
-
 from services.inference_worker.detectors import HybridCpuDetector
 from services.inference_worker.domain_classifier import classify_clip_domain
 from services.inference_worker.tracker import ByteKalmanTracker

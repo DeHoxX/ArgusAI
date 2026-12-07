@@ -172,3 +172,16 @@ models:
     enabled_by_default: true
     version: "1.0.0"
     notes: "Opt-in cross-camera crop appearance embedding extractor (disabled unless site.reid_opt_in=true)."
+
+  - model_id: siglip-base-patch16-224
+    model_type: classifier
+    runtime: onnx
+    vram_mb: 0
+    ram_mb: 140
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: true
+    version: "int8"
+    local_filename: siglip_vision_int8.onnx
+    download_url: https://huggingface.co/Xenova/siglip-base-patch16-224/resolve/main/onnx/vision_model_quantized.onnx
+    notes: "Apache-2.0 INT8 zero-shot vision/text domain classifier (Xenova/siglip-base-patch16-224, lazy load/unload <150 MB delta RAM)."

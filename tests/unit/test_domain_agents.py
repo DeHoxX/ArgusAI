@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import pytest
 import yaml
+from argus_common.config import ArgusSettings
 from argus_common.contrib_cli import validate_contribution
 from argus_common.schemas import GraphNode
 from fastapi.testclient import TestClient
-
-from argus_common.config import ArgusSettings
 from services.gateway.app import build_runtime, create_app
 from services.inference_worker.domain_agents import (
     aggregate_pair_edges,
@@ -57,7 +56,7 @@ def _mk_track(
 
 
 def _mk_node(run_id: str, t: EntityTrackSummary) -> GraphNode:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return GraphNode(
         node_id=f"{run_id}:track:{t.track_id}",
         run_id=run_id,
@@ -168,7 +167,8 @@ def test_scheduler_selects_domain_and_skips_unmet_requirements() -> None:
     assert "warehouse-crew-vehicle-proximity" in ran_ids
     assert "sports-jersey-color-team-grouping" in na_ids
     assert "hospital-lying-posture-pose" in na_ids
-    assert "needs_vlm" or "skipped: needs vlm" in skipped_map.get("general-vlm-scene-narrative", "")
+    vlm_skip = skipped_map.get("general-vlm-scene-narrative", "")
+    assert ("needs_vlm" in vlm_skip) or ("skipped: needs vlm" in vlm_skip)
     assert "forklift" in skipped_map.get("warehouse-forklift-safety-custom", "")
     assert all(e.source_system != "warehouse-forklift-safety-custom" for e in bundle.edges)
 
@@ -277,6 +277,7 @@ def test_domain_sankey_registry_counts(tmp_path: Path) -> None:
 
 def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path) -> None:
     import time
+
     import cv2
 
     clip_path = tmp_path / "office_test.mp4"

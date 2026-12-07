@@ -221,8 +221,8 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
             errors.append(f"Expected YAML mapping root in '{fpath.name}'")
             continue
 
-        # Detect kind: Domain Agent Pack (or single Domain Agent), Domain Registry, Capability Skill, Industry, or legacy Agent
-        if "agents" in doc or ("id" in doc and "requires" in doc and "maturity" in doc):
+        # Detect kind: Capability Skill (has skill_id + workflow + legacy agent ID list), Domain Agent Pack, Domain Registry, Industry, or legacy Agent
+        if ("agents" in doc and "skill_id" not in doc) or ("id" in doc and "requires" in doc and "maturity" in doc):
             pack = doc if "agents" in doc else {"schema_version": doc.get("schema_version", "1.0"), "agents": [doc]}
             if dom_agent_schema is not None:
                 try:

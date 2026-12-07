@@ -2,6 +2,21 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.5.0] - 2026-12-07 (Hierarchical Domain Specialization, Classifier & Honest Domain Agents)
+
+### Added & Changed
+- **Declarative 16-Domain Registry & Contributor Guardrails (`D-054`)**:
+  - Added [`platform/registry/domains.yaml`](platform/registry/domains.yaml) and [`catalog/schemas/domains.schema.json`](catalog/schemas/domains.schema.json) defining all 15 domain specializations (`sports`, `hospital_healthcare`, `traffic_road`, `manufacturing_industrial`, `warehouse_logistics`, `retail_store`, `office_corporate`, `home_residential`, `construction_site`, `banking_atm`, `education_campus`, `hospitality`, `public_transport`, `parking_lot`, `perimeter_infrastructure`) and sub-types plus `"general"` fallback.
+  - Extended `argus_common.contrib_cli` (`validate-contribution`) to validate domain registries and domain agent packs against JSON Schemas, reject race/ethnicity/nationality/religion/health-condition/age/gender/emotion/biometric-identity inference, and prevent non-COCO custom classes from falsely claiming `maturity: real`.
+- **Level 1 & Level 2 Domain Classifier (`D-055`)**:
+  - Built [`platform/services/inference_worker/domain_classifier.py`](platform/services/inference_worker/domain_classifier.py) combining lazy-load/unload Apache-2.0 `SigLIP Base INT8` ONNX (`<150 MB` delta RSS; `435.4 MB` peak RSS combined benchmark), clip-wide COCO-80 detector/motion statistics, optical-flow camera ego-motion and IR/lighting cues, plus optional real VLM alignment.
+  - Falls back conservatively to `"general"` when OOD distractors dominate, top confidence `< 0.35`, or top-2 margin `< 0.04`. Evaluated on a frozen 14-clip manifest ([`evals/domain_eval_manifest.yaml`](evals/domain_eval_manifest.yaml)): `71.4%` (`5/7`) strict / `85.7%` (`6/7`) acceptable on `dev`, `57.1%` (`4/7`) on frozen `held_out`, `64.3%` (`9/14`) strict / `71.4%` (`10/14`) acceptable combined (indicative only due to sample size).
+- **101 Declarative Domain Agents & Requirement-Gated Scheduler (`D-056`)**:
+  - Added 16 declarative packs under [`platform/registry/domain_agents/`](platform/registry/domain_agents/) (`71 real`, `16 needs_vlm`, `13 needs_custom_model`, `1 planned`).
+  - Scheduler (`platform/services/inference_worker/domain_agents.py`) runs only `selected_domain + general` agents whose requirements are met, records `"skipped: needs ..."` for unmet capabilities (forklift/PPE/OCR/VLM/pose) with zero faked output, aggregates repeated `(src, rel_type, dst)` edges with `time_ranges`, and serves real registry counts via `/api/v1/domains` and `/api/v1/catalog/sankey?scope=domains`.
+- **UI Domain Header, Override Audit, Agents Report & Dynamic Graph Filters (`D-057`)**:
+  - Added domain header card with top-2 signals, reasons, domain/sub-type override + `POST /api/v1/runs/{run_id}/rerun` preserving original classifier output for audit, `"Agents"` report (`ran`, `skipped`, `not_applicable`), dynamic edge-type legend & filters showing only active-run edge types, node flash card domain attributes, and Playwright verification across user + CC0 clips (`docs/argus-v05-*.png`).
+
 ## [0.4.1] - 2026-12-07 (P0 Multi-Upload Run Isolation Fix, Clean Server Launcher & Real Sequential VLM)
 
 ### Fixed & Changed

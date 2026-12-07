@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import psutil
 import pytest
-
 from services.inference_worker.domain_classifier import (
     SiglipZeroShotClassifier,
     classify_clip_domain,

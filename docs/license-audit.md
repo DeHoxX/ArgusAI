@@ -1,10 +1,10 @@
-# Dependency & Model License Audit Report (v0.4.1)
+# Dependency & Model License Audit Report (v0.5.0)
 
 Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 
-- **Python dependencies audited**: 56 (0 GPL/AGPL Python libraries)
+- **Python dependencies audited**: 65 (0 GPL/AGPL Python libraries)
 - **Node UI lockfile packages audited**: 185
-- **Model registry entries audited**: 15 (all AGPL/non-commercial models disabled by default)
+- **Model registry entries audited**: 16 (all AGPL/non-commercial models disabled by default)
 - **External subprocess note**: `imageio-ffmpeg` (BSD-2-Clause) invokes a bundled `ffmpeg` executable cleanly out-of-process over subprocess pipes (`H.264` encoding).
 
 ## Model SPDX Status
@@ -26,6 +26,7 @@ Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 | `qwen2.5vl-3b` | `Apache-2.0` | `True` | `True` | Recommended Apache-2.0 local VLM (~3.2 GB download) on hosts with >=12 GB RAM and >=6 GB free headroom. |
 | `qwen2.5-vl-7b` | `Apache-2.0` | `True` | `True` | Configurable VLM interface; defaults to MockVLMProvider on CPU. |
 | `osnet-reid-local` | `Apache-2.0` | `True` | `True` | Opt-in cross-camera crop appearance embedding extractor (disabled unless site.reid_opt_in=true). |
+| `siglip-base-patch16-224` | `Apache-2.0` | `True` | `True` | Apache-2.0 INT8 zero-shot vision/text domain classifier (Xenova/siglip-base-patch16-224, lazy load/unload <150 MB delta RAM). |
 
 ## Python Packages
 
@@ -44,12 +45,18 @@ Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 | `cryptography` | `46.0.7` | `Apache-2.0 OR BSD-3-Clause` |
 | `duckdb` | `1.5.6` | `MIT License` |
 | `fastapi` | `0.165.2` | `MIT` |
+| `filelock` | `4.3.3` | `MIT` |
 | `flatbuffers` | `25.12.19` | `Apache 2.0` |
+| `fsspec` | `2026.9.0` | `BSD-3-Clause` |
 | `greenlet` | `3.5.6` | `MIT AND PSF-2.0` |
 | `h11` | `0.16.0` | `MIT` |
+| `hf-xet` | `1.8.0` | `Apache-2.0` |
 | `httpcore` | `1.0.9` | `BSD-3-Clause` |
+| `httpcore2` | `2.18.1` | `BSD-3-Clause` |
 | `httptools` | `0.9.0` | `MIT` |
 | `httpx` | `0.29.0` | `BSD-3-Clause` |
+| `httpx2` | `2.18.1` | `BSD-3-Clause` |
+| `huggingface_hub` | `2.6.0` | `Apache-2.0` |
 | `idna` | `3.21` | `BSD-3-Clause` |
 | `imageio-ffmpeg` | `0.8.2` | `BSD-2-Clause` |
 | `iniconfig` | `2.3.1` | `MIT` |
@@ -82,6 +89,9 @@ Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 | `ruff` | `0.17.6` | `MIT` |
 | `sqlite-vec` | `0.1.9` | `MIT License, Apache License, Version 2.0` |
 | `starlette` | `1.10.0` | `BSD-3-Clause` |
+| `tokenizers` | `0.23.3` | `Apache Software License` |
+| `tqdm` | `4.70.1` | `MPL-2.0 AND MIT` |
+| `truststore` | `0.10.5` | `MIT` |
 | `typing-inspection` | `0.4.5` | `MIT` |
 | `typing_extensions` | `4.16.0` | `PSF-2.0` |
 | `uvicorn` | `0.55.0` | `BSD-3-Clause` |

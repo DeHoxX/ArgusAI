@@ -908,5 +908,23 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: User Hierarchical Domain Specialization spec (Item 4)
 
 
+## D-058 — Release v0.5.0 Bump, SBOM/License/Manifest Sync, and Full E2E Verification
+- **Date**: 2026-12-07
+- **Phase**: v0.5.0 Hierarchical Domain Specialization (Item 5)
+- **Status**: accepted
+- **Context**: Finalized Item 5 release readiness for Hierarchical Domain Specialization (`v0.5.0`), including end-to-end Playwright UI verification across 5 real clips, documentation & SBOM alignment, Ed25519 manifest signing, and resolving two integration regressions caught during full-suite testing.
+- **Decision**:
+  - **Playwright 5-Clip E2E & UI Verification (`tests/e2e/test_hierarchical_domains_e2e.py`)**: Verified full browser workflow across 5 real clips (`8MP-4K-Dahua-SnapYT.App.mp4`, factory floor + manual override to `manufacturing_industrial > packaging`, `tareno-media.mp4`, `highway-traffic.webm`, `nsf-basketball-game.webm`), asserting Domain Header Card outputs/reasons/override audit, `"Agents"` transparency (`ran`, `skipped: needs ...`), absence of mock strings, clean `header.topbar`, run-isolated graph node counts, off-nav `Advanced` registry view, and saving 5 screenshots (`docs/argus-v05-{driveway,factory-override,office,traffic,sports}.png`). Added `GET /favicon.ico -> 204` in `platform/services/gateway/app.py` for 0 console errors.
+  - **Full-Suite Regression & Guardrail Fixes**: Fixed `argus_common.contrib_cli.validate_contribution()` so capability skills declaring an `agents:` ID list validate against `capability-skill.schema.json` instead of `domain-agent.schema.json`; summarized `agent_report` in `run_feed_pipeline()` return dict (keeping `ran`, `skipped`, and `not_applicable_count` without leaking unrelated domain IDs into run outputs); cleaned ruff lint checks across Item 2–5 modules/tests (`B023` lambda loop bindings in `domain_agents.py`, test assertions/imports); and raised Playwright E2E wait timeouts (`300_000ms` / `180_000ms`) to accommodate CPU execution of 180-frame clips such as `nsf-basketball-game.webm` (`~144s` backend runtime).
+  - **Release `v0.5.0` Bump, SBOM & Manifest**: Added `siglip-base-patch16-224` (`Apache-2.0`, `int8`, `models == 16`) to `catalog/models/models.yaml`; bumped `0.4.1 -> 0.5.0` across `pyproject.toml`, `uv.lock`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/test_release_and_hygiene.py`, `NOTICE`, `CHANGELOG.md`, `README.md`, and `.agents/skills/argus-video-intelligence/SKILL.md`; generated `docs/sbom-0.5.0.cdx.json` (`65` Python packages, `185` npm packages, `16` models, `0` secret/license issues), removed superseded `docs/sbom-0.4.1.cdx.json`, updated `docs/license-audit.md`, and signed `releases/v0.5.0-manifest.json`.
+- **Alternatives considered**: Lowering `target_fps` on real clips in E2E tests just to keep shorter Playwright waits; rejected so tests continue exercising real 10 fps ingestion behavior faithfully.
+- **Reasoning**: Full 77-test execution caught real capability-skill schema precedence and `run_feed_pipeline` payload leakage bugs before release.
+- **Code/files affected**: `platform/services/gateway/app.py`, `platform/libs/argus_common/contrib_cli.py`, `platform/services/inference_worker/{domain_agents,domain_classifier}.py`, `tests/e2e/{test_hierarchical_domains_e2e,test_three_upload_isolation}.py`, `tests/unit/test_domain_agents.py`, `catalog/models/models.yaml`, `pyproject.toml`, `uv.lock`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/test_release_and_hygiene.py`, `NOTICE`, `CHANGELOG.md`, `README.md`, `.agents/skills/argus-video-intelligence/SKILL.md`, `docs/{sbom-0.5.0.cdx.json,license-audit.md,decisions.md,argus-v05-*.png}`, `releases/v0.5.0-manifest.json`.
+- **Consequences and risks**: 6 of the 15 specialized domains (`hospital_healthcare`, `banking_atm`, `construction_site`, `hospitality`, `public_transport`, `perimeter_infrastructure`) remain verified by synthetic track fixtures + real `pose_mp.onnx` only, without raw open-licensed test clips; `14`-clip SigLIP classifier benchmark accuracy (`9/14` strict `64.3%`, `10/14` acceptable `71.4%`) is indicative only on a small convenience set.
+- **Revisit trigger**: Addition of raw open-licensed videos for the remaining 6 domains or Apache-2.0 custom ONNX weights for `needs_custom_model` agents.
+- **Source**: User Hierarchical Domain Specialization spec (Item 5)
+
+
+
 
 

@@ -457,7 +457,13 @@ def run_feed_pipeline(
             "domain_confidence": run_rec.domain_confidence,
             "domain_classification": run_rec.domain_classification,
             "domain_override": run_rec.domain_override,
-            "agent_report": run_rec.agent_report,
+            "agent_report": {
+                "ran": run_rec.agent_report.get("ran", []),
+                "skipped": run_rec.agent_report.get("skipped", []),
+                "ran_count": run_rec.agent_report.get("ran_count", 0),
+                "skipped_count": run_rec.agent_report.get("skipped_count", 0),
+                "not_applicable_count": run_rec.agent_report.get("not_applicable_count", 0),
+            },
         }
         _update_job(
             rt,
@@ -1098,6 +1104,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         """Re-run analysis for run_id under a user-overridden domain/sub-type while preserving classifier output for audit."""
         _ensure_roles(rt, caller, "operator", "admin")
         from datetime import UTC, datetime
+
         from services.inference_worker.domain_classifier import load_domain_registry
 
         run_rec = rt.store.get_analysis_run(run_id)
@@ -1618,6 +1625,10 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         assets_dir = ui_dist / "assets"
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=assets_dir), name="ui-assets")
+
+        @app.get("/favicon.ico", include_in_schema=False)
+        def serve_favicon() -> Response:
+            return Response(status_code=204)
 
         @app.get("/")
         def serve_index() -> FileResponse:

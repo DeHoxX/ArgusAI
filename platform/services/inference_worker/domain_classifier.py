@@ -322,8 +322,7 @@ class SiglipZeroShotClassifier:
                 if key not in subtype_best or s > subtype_best[key]:
                     subtype_best[key] = s
             elif kind == "ood":
-                if s > ood_max:
-                    ood_max = s
+                ood_max = max(ood_max, s)
             elif kind == "env":
                 env_scores[dom_tag] = s
 
@@ -515,9 +514,7 @@ def classify_clip_domain(
 
         # Scene cue compatibility adjustment [0..0.10]
         sc_score = 0.02
-        if cues.environment == "indoor" and did in INDOOR_DOMAINS:
-            sc_score += 0.04
-        elif cues.environment == "outdoor" and did in OUTDOOR_DOMAINS:
+        if cues.environment == "indoor" and did in INDOOR_DOMAINS or cues.environment == "outdoor" and did in OUTDOOR_DOMAINS:
             sc_score += 0.04
         if cues.camera_motion == "moving_camera" and did == "traffic_road":
             sc_score += 0.04
@@ -541,9 +538,13 @@ def classify_clip_domain(
         best_st = sub_types[0]
         if sig_available and sub_types:
             best_st = max(sub_types, key=lambda s: sig_sub_scores.get((did, str(s["id"])), -1.0))
-        if did == "traffic_road" and cues.camera_motion == "moving_camera" and "highway" in {s["id"] for s in sub_types}:
-            if sig_sub_scores.get((did, "highway"), -1.0) >= sig_sub_scores.get((did, str(best_st["id"])), -1.0) - 0.01:
-                best_st = next(s for s in sub_types if s["id"] == "highway")
+        if (
+            did == "traffic_road"
+            and cues.camera_motion == "moving_camera"
+            and "highway" in {s["id"] for s in sub_types}
+            and sig_sub_scores.get((did, "highway"), -1.0) >= sig_sub_scores.get((did, str(best_st["id"])), -1.0) - 0.01
+        ):
+            best_st = next(s for s in sub_types if s["id"] == "highway")
 
         candidates.append(
             DomainCandidate(

@@ -6,7 +6,7 @@ license: Apache-2.0
 compatibility: Local Python 3.11+ (uv), Node.js 20+, CPU-only (optional local Ollama OpenAI endpoint)
 metadata:
   author: Project Argus Maintainers
-  version: "0.4.1"
+  version: "0.5.0"
 ---
 
 # Project Argus Control-Plane Skill
@@ -15,7 +15,7 @@ Project Argus analyzes local video feeds on CPU (no Docker, no mock output) and 
 
 ## Architecture Split (Skill vs. Platform — D-001 / D-037 / D-047)
 
-- **Default Pipeline (Analysis-Only — `D-047`)**: `video -> frame sampling (higher tracking FPS, IR grayscale aware) -> ONNX YOLOX-S (COCO-80) -> ByteKalmanTracker (tracklet merge) -> deterministic kinematic/spatial relationships -> annotated H.264 MP4 + run-isolated D3 graph`. Legacy alert/catalog/profiler features stay disabled unless `ARGUS_LEGACY_AGENT_MODE=true`.
+- **Default Pipeline (Analysis-Only + Hierarchical Domains — `D-047`, `D-054..D-057`)**: `video -> frame sampling -> ONNX YOLOX-S (COCO-80) -> ByteKalmanTracker -> Level 1/2 Domain Classifier (SigLIP INT8 + detector + scene cues) -> Requirement-Gated Domain + General Agents -> Pair-Aggregated D3 Graph + Annotated H.264 MP4`. Legacy alert/catalog/profiler features stay disabled unless `ARGUS_LEGACY_AGENT_MODE=true`.
 - **This Skill** (`.agents/skills/argus-video-intelligence/`): Portable agent instructions, schemas, templates, examples, and validator/scaffolding scripts loaded progressively on demand.
 - **Argus Platform** (`platform/`, `catalog/`, `evals/`, `scripts/`): FastAPI/React service, SQLite WAL + DuckDB + NetworkX stores, `AsyncClipEncoderPool`, `ByteKalmanTracker`, and CPU ONNX pipelines.
 - **Install / Update Flow**: Workspace clones auto-discover `.agents/skills/argus-video-intelligence/`; standalone copies can also be installed into `~/.gemini/config/` (or `~/.claude/skills/argus-video-intelligence/`) using only relative paths and bundled `schemas/` & `templates/`.
@@ -27,6 +27,7 @@ Project Argus analyzes local video feeds on CPU (no Docker, no mock output) and 
 | Object Detection (`yolox-s-coco`) | **Real (`Apache-2.0`)** | OpenCV Zoo YOLOX-S COCO-80 ONNX (CPU, ~`35.8 MB`, ~`256 MB` RAM) with IR 3-channel normalization and per-class confidence tiers. |
 | Tracking (`ByteKalmanTracker`) | **Real (`ByteTrack` + Kalman)** | 8-state Kalman predictor, two-stage high (`0.32`) / low (`0.18`) confidence association, `18`-frame buffer, motion + appearance tracklet merger (`D-049`). |
 | Relationships & Summary | **Deterministic Geometry** | `NEAR`, `STAYS_NEAR`, `MOVES_TOWARD`, `MOVES_AWAY`, `OVERLAPS`, `CROSSES_PATH`, `ENTERS_FRAME`, `LEAVES_FRAME`, plus timeline summary built strictly from track data. |
+| Domain Specialization | **Real (16 Domains, 101 Agents)** | Level 1/2 `SigLIP Base INT8` + detector + optical-flow classifier (`D-055`) selecting domain + general agents (`71 real`, `16 needs_vlm`, `13 needs_custom_model`, `1 planned`) with requirement gating & override audit (`D-056`, `D-057`). |
 | Open-Vocabulary / VLM | **Disabled by Default (`no VLM`)** | `OWL-ViT`/`OWLv2` (`1.5–3 GB` RAM) & `GroundingDINO-Tiny` (`2–4 GB`) exceed low-RAM CPUs (`<1 GB` free headroom on host); `YOLO-World` is `GPL-3.0`. Local HTTP VLM optional; zero mock output in real runs. |
 | Local Auth | **Real (Argon2id)** | Local users, CLI bootstrap (`scripts/init_admin.py`), rate-limited login, refresh rotation, AES-256-GCM feed URIs. |
 

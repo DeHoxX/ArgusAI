@@ -30,9 +30,12 @@ from services.inference_worker.detectors import (
     compute_appearance_embedding,
     is_ir_grayscale,
 )
-from services.inference_worker.prompt_builder import render_prompt_template
-from services.inference_worker.domain_agents import aggregate_pair_edges, select_and_run_domain_agents
+from services.inference_worker.domain_agents import (
+    aggregate_pair_edges,
+    select_and_run_domain_agents,
+)
 from services.inference_worker.domain_classifier import classify_clip_domain, load_domain_registry
+from services.inference_worker.prompt_builder import render_prompt_template
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
 from services.inference_worker.vlm_client import VLMProvider, blur_person_heads_jpeg

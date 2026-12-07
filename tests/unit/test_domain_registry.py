@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 import yaml
-
 from argus_common.contrib_cli import validate_contribution
-
 
 REQUIRED_DOMAINS = {
     "sports",

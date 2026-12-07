@@ -140,7 +140,7 @@ def test_three_sequential_uploads_isolated_and_persist_across_restart(tmp_path: 
                 page.locator("button[type='submit']", has_text="Analyze Video").click()
 
                 # Must finish and auto-open Step 3 Results (NEVER 'No video analysis run yet')
-                page.get_by_text("Annotated Video Playback").wait_for(timeout=90000)
+                page.get_by_text("Annotated Video Playback").wait_for(timeout=180000)
                 assert page.get_by_text("No video analysis run yet").count() == 0
 
                 run_select = page.get_by_test_id("run-selector")

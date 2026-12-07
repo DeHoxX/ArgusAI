@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gc
-import hashlib
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -17,9 +16,14 @@ import yaml
 from argus_common.schemas import GraphEdge, GraphNode
 
 from services.inference_worker.detectors import COCO_CLASSES
-from services.inference_worker.domain_classifier import REPO_ROOT, sample_evenly_spaced
-from services.inference_worker.relationships import _box_edge_gap, _contiguous_intervals, _edge_id, _fmt_mmss, _sync_pairs
-from services.inference_worker.tracker import EntityTrackSummary, bbox_iou
+from services.inference_worker.domain_classifier import REPO_ROOT
+from services.inference_worker.relationships import (
+    _contiguous_intervals,
+    _edge_id,
+    _fmt_mmss,
+    _sync_pairs,
+)
+from services.inference_worker.tracker import EntityTrackSummary
 
 DEFAULT_DOMAIN_AGENTS_DIR = REPO_ROOT / "platform" / "registry" / "domain_agents"
 DEFAULT_DOMAINS_YAML = REPO_ROOT / "platform" / "registry" / "domains.yaml"
@@ -702,7 +706,8 @@ def select_and_run_domain_agents(
                     if cos < 0.72:
                         continue
                     synced = _sync_pairs(cands[i], cands[j], max_dt=0.35)
-                    close = _contiguous_intervals(synced, lambda s: s["d_gap"] <= (0.28 if is_traffic else 0.18))
+                    thr = 0.28 if is_traffic else 0.18
+                    close = _contiguous_intervals(synced, lambda s, _thr=thr: s["d_gap"] <= _thr)
                     for grp in close:
                         t0, t1 = float(grp[0]["t_sec"]), float(grp[-1]["t_sec"])
                         min_gap = min(float(s["d_gap"]) for s in grp)
@@ -807,7 +812,7 @@ def select_and_run_domain_agents(
                     if aid == "home-driveway-vehicle-approach" and not a.is_moving:
                         continue
                     synced = _sync_pairs(a, b, max_dt=0.35)
-                    near = _contiguous_intervals(synced, lambda s: s["d_gap"] <= gap_thr)
+                    near = _contiguous_intervals(synced, lambda s, _thr=gap_thr: s["d_gap"] <= _thr)
                     for grp in near:
                         t0, t1 = float(grp[0]["t_sec"]), float(grp[-1]["t_sec"])
                         min_gap = min(float(s["d_gap"]) for s in grp)
