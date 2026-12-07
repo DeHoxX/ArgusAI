@@ -123,7 +123,7 @@ def test_gateway_api_end_to_end(tmp_path: Path) -> None:
     client = TestClient(app)
 
     assert client.get("/healthz").status_code == 200
-    assert client.get("/readyz").json()["approved_agents"] == 10
+    assert client.get("/readyz").json()["approved_agents"] == 60
 
     resp = client.post(
         "/api/v1/feeds",

@@ -138,3 +138,14 @@ models:
     enabled_by_default: true
     version: "2.5.0"
     notes: "Configurable VLM interface; defaults to MockVLMProvider on CPU."
+
+  - model_id: osnet-reid-local
+    model_type: reid
+    runtime: cpu_rule
+    vram_mb: 0
+    ram_mb: 64
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: true
+    version: "1.0.0"
+    notes: "Opt-in cross-camera crop appearance embedding extractor (disabled unless site.reid_opt_in=true)."

@@ -1,0 +1,51 @@
+schema_version: '1.0'
+metadata:
+  agent_id: spark-weld-flash-detector
+  version: 1.0.0
+  display_name: Spark & Weld Flash Detector
+  category_id: fire-hazard-emergency
+  description: Declarative observable-only agent for spark & weld flash detector.
+  author: argus-core
+execution:
+  tier: 1
+  priority: 8
+  target_fps: 2.0
+  min_degraded_fps: 0.5
+model_binding:
+  primary_model_id: yolo11n-fire-smoke
+  fallback_cpu_model_id: cpu-hog-motion
+  license_spdx: Apache-2.0
+  commercial_use_allowed: true
+prompt:
+  prompt_id: null
+  prompt_version: null
+  required_context_vars: []
+io:
+  inputs:
+  - stream: sampled_frames
+  claim_kind: detection
+  emitted_event_types:
+  - unshielded_spark
+triggers:
+  mode: motion_gated
+  cooldown_sec: 15
+  min_confidence: 0.55
+compatibility:
+  supported_industries:
+  - manufacturing
+  - construction
+  feed_types:
+  - production-line
+  - construction-zone
+  default_thresholds:
+    confidence_min: 0.55
+guardrails:
+  privacy_mode: anonymous_track
+  prohibited_trait_attestation: true
+  risk_level: standard
+evaluation:
+  eval_clips:
+  - clip_id: eval-synth-fire-01
+    expected_event_type: unshielded_spark
+    min_precision: 0.8
+    min_recall: 0.75

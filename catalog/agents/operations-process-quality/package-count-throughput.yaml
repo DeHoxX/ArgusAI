@@ -1,0 +1,52 @@
+schema_version: '1.0'
+metadata:
+  agent_id: package-count-throughput
+  version: 1.0.0
+  display_name: Package Line-Cross Throughput Counter
+  category_id: operations-process-quality
+  description: Declarative observable-only agent for package line-cross throughput
+    counter.
+  author: argus-core
+execution:
+  tier: 1
+  priority: 70
+  target_fps: 2.0
+  min_degraded_fps: 0.5
+model_binding:
+  primary_model_id: yolox-s-coco
+  fallback_cpu_model_id: cpu-hog-motion
+  license_spdx: Apache-2.0
+  commercial_use_allowed: true
+prompt:
+  prompt_id: null
+  prompt_version: null
+  required_context_vars: []
+io:
+  inputs:
+  - stream: sampled_frames
+  claim_kind: detection
+  emitted_event_types:
+  - throughput_count
+triggers:
+  mode: periodic
+  cooldown_sec: 15
+  min_confidence: 0.55
+compatibility:
+  supported_industries:
+  - warehousing-logistics
+  - manufacturing
+  feed_types:
+  - loading-dock
+  - production-line
+  default_thresholds:
+    confidence_min: 0.55
+guardrails:
+  privacy_mode: aggregate_only
+  prohibited_trait_attestation: true
+  risk_level: standard
+evaluation:
+  eval_clips:
+  - clip_id: eval-synth-wh-01
+    expected_event_type: throughput_count
+    min_precision: 0.8
+    min_recall: 0.75

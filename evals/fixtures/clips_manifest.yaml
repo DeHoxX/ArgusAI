@@ -1,0 +1,25 @@
+clips:
+  - clip_id: eval-synth-wh-01
+    source: synthetic_generator
+    privacy_status: synthetic_no_pii
+    expected_events: [person_detected, vehicle_detected, near_miss, fire_detected, zone_intrusion, ppe_violation]
+  - clip_id: eval-synth-fire-01
+    source: synthetic_generator
+    privacy_status: synthetic_no_pii
+    expected_events: [fire_detected]
+  - clip_id: eval-synth-fall-01
+    source: synthetic_generator
+    privacy_status: synthetic_no_pii
+    expected_events: [person_fall]
+  - clip_id: eval-synth-safe-01
+    source: synthetic_generator
+    privacy_status: synthetic_no_pii
+    expected_events: [person_detected]
+  - clip_id: eval-synth-retail-01
+    source: synthetic_generator
+    privacy_status: synthetic_no_pii
+    expected_events: [person_detected, abandoned_object]
+  - clip_id: eval-synth-health-01
+    source: synthetic_generator
+    privacy_status: synthetic_no_pii
+    expected_events: [person_fall]

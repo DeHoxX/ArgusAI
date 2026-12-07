@@ -102,12 +102,14 @@ def test_local_object_store_blocks_path_traversal(tmp_path: Path) -> None:
         obj.put_bytes("../../escape.txt", b"bad")
 
 
-def test_registry_sync_loads_mvp_10_agents(tmp_path: Path) -> None:
+def test_registry_sync_loads_60_agents(tmp_path: Path) -> None:
     store = StateStore(tmp_path / "argus.db")
     result = sync_catalog(CATALOG_DIR, store)
-    assert len(result["approved"]) == 10
+    assert len(result["approved"]) == 60
     assert result["rejected"] == []
-    assert len(store.list_agents()) == 10
+    agents = store.list_agents()
+    assert len(agents) == 60
+    assert len({a["metadata"]["category_id"] for a in agents}) == 10
     assert len(store.list_audit_logs()) >= 1
 
 

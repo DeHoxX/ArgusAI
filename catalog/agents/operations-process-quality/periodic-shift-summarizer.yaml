@@ -1,0 +1,54 @@
+schema_version: '1.0'
+metadata:
+  agent_id: periodic-shift-summarizer
+  version: 1.0.0
+  display_name: Periodic Shift Summary VLM Reporter
+  category_id: operations-process-quality
+  description: Declarative observable-only agent for periodic shift summary vlm reporter.
+  author: argus-core
+execution:
+  tier: 2
+  priority: 90
+  target_fps: 0.5
+  min_degraded_fps: 0.5
+model_binding:
+  primary_model_id: qwen2.5-vl-7b
+  fallback_cpu_model_id: cpu-hog-motion
+  license_spdx: Apache-2.0
+  commercial_use_allowed: true
+prompt:
+  prompt_id: general-vlm-check
+  prompt_version: 1.0.0
+  required_context_vars:
+  - industry_display_name
+  - feed_type
+  - local_time
+  - capability_skill_name
+  - trigger_event_summary
+io:
+  inputs:
+  - stream: evidence_clip_frames
+  claim_kind: detection
+  emitted_event_types:
+  - shift_summary
+triggers:
+  mode: periodic
+  cooldown_sec: 15
+  min_confidence: 0.55
+compatibility:
+  supported_industries:
+  - '*'
+  feed_types:
+  - '*'
+  default_thresholds:
+    confidence_min: 0.55
+guardrails:
+  privacy_mode: aggregate_only
+  prohibited_trait_attestation: true
+  risk_level: standard
+evaluation:
+  eval_clips:
+  - clip_id: eval-synth-wh-01
+    expected_event_type: shift_summary
+    min_precision: 0.8
+    min_recall: 0.75

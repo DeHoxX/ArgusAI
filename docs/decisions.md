@@ -275,4 +275,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: When testing against physical ONVIF/RTSP IP cameras.
 - **Source**: Phase 2 Item 4
 
+## D-020 — Expansion to 60 Guardrail-Validated Declarative Agents
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 5)
+- **Status**: accepted
+- **Context**: Phase 2 requires expanding the catalog from 10 to 40–60 declarative agents across all 10 categories per `08-agent-catalog.md`.
+- **Decision**: Added 50 declarative agent YAMLs (#11–#60) across all 10 categories (`catalog/agents/<category>/<agent>.yaml`), bringing the catalog to 60 agents, each validated against `agent.schema.json`, bound to `Apache-2.0` models, paired with synthetic eval clip references (`evals/fixtures/clips_manifest.yaml`), and checked by `registry_sync` guardrails.
+- **Alternatives considered**: Keeping only 10 agents or binding AGPL-3.0 models.
+- **Reasoning**: Gives realistic coverage for capability skills, Sankey cross-industry reuse, and 42+ feed scheduling without violating Apache-2.0 licensing or ethical guardrails.
+- **Code/files affected**: `catalog/agents/**/*.yaml`, `catalog/models/models.yaml`, `catalog/prompts/general-vlm-check/v1.0.0.md`, `evals/fixtures/clips_manifest.yaml`, `tests/unit/test_common_and_registry.py`, `tests/unit/test_consumers_and_api.py`.
+- **Consequences and risks**: Agents #11–#60 beyond the core 10 rely on the shared Tier 1 ONNX/CPU detector, geometry rules, or MockVLM/OCR stubs until specialized per-task ONNX models are trained in future phases.
+- **Revisit trigger**: Phase 3 specialized model bindings.
+- **Source**: Phase 2 Item 5 & `docs/plan/08-agent-catalog.md`
+
 
