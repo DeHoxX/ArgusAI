@@ -304,6 +304,37 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     def list_catalog_industries() -> list[dict[str, Any]]:
         return rt.store.list_industries()
 
+    @app.get("/api/v1/catalog/capability-skills")
+    def list_capability_skills(
+        industry: str | None = None, category: str | None = None
+    ) -> list[dict[str, Any]]:
+        skills = rt.store.list_capability_skills()
+        agents_by_id = {a["metadata"]["agent_id"]: a for a in rt.store.list_agents(approved_only=False)}
+        feeds = rt.store.list_feeds()
+        sites = {s.site_id: s for s in rt.store.list_sites()}
+        out: list[dict[str, Any]] = []
+        for sk in skills:
+            inds = sk.get("supported_industries", [])
+            if industry and "*" not in inds and industry not in inds:
+                continue
+            member_ids = [a["agent_id"] for a in sk.get("agents", [])]
+            if category:
+                member_cats = {
+                    agents_by_id[aid]["metadata"]["category_id"]
+                    for aid in member_ids
+                    if aid in agents_by_id
+                }
+                if category not in member_cats:
+                    continue
+            matching_feeds = [
+                f.feed_id
+                for f in feeds
+                if "*" in inds
+                or (f.site_id in sites and sites[f.site_id].inferred_industry_id in inds)
+            ]
+            out.append({**sk, "active_feed_count": len(matching_feeds), "active_feeds": matching_feeds})
+        return out
+
     @app.get("/api/v1/alerts")
     def list_alerts(feed_id: str | None = None) -> list[dict[str, Any]]:
         return [a.model_dump(mode="json") for a in rt.store.list_alerts(feed_id=feed_id)]

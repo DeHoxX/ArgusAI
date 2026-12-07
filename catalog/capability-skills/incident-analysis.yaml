@@ -1,0 +1,46 @@
+schema_version: '1.0'
+skill_id: incident-analysis
+version: 1.0.0
+display_name: Incident & Emergency Analysis
+description: Detects fire, smoke, falls, collisions, and verifies high-severity emergencies
+  via VLM.
+supported_industries:
+- '*'
+default_feed_types:
+- '*'
+agents:
+- agent_id: fire-smoke-detector
+  required: true
+  role: primary_detector
+- agent_id: person-fall-posture
+  required: true
+  role: primary_detector
+- agent_id: forklift-person-near-miss
+  required: false
+  role: domain_detector
+- agent_id: vehicle-collision-detector
+  required: false
+  role: domain_detector
+- agent_id: vlm-scene-incident-verifier
+  required: true
+  role: verifier
+workflow:
+  mode: dag
+  steps:
+  - id: detect
+    run_parallel:
+    - fire-smoke-detector
+    - person-fall-posture
+    - forklift-person-near-miss
+    - vehicle-collision-detector
+  - id: verify
+    depends_on:
+    - detect
+    trigger_condition: any.confidence >= 0.45
+    agent_id: vlm-scene-incident-verifier
+    merge_strategy: corroborate_or_downgrade
+alert_rules:
+- name: verified_emergency
+  condition: verify.confirmed == true or detect.confidence >= 0.85
+  severity: critical
+  cooldown_sec: 30

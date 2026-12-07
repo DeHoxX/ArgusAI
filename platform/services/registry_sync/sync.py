@@ -248,13 +248,53 @@ def sync_catalog(
                 extra={"extra_fields": {"agent_id": res.agent_id, "errors": res.errors}},
             )
 
+    # Capability skills
+    skill_schema = json.loads(
+        (catalog_dir / "schemas" / "capability-skill.schema.json").read_text(encoding="utf-8")
+    )
+    skills_dir = catalog_dir / "capability-skills"
+    approved_skills: list[str] = []
+    rejected_skills: list[dict[str, Any]] = []
+    approved_agent_set = set(approved)
+
+    if skills_dir.exists():
+        for spath in sorted(skills_dir.glob("*.yaml")):
+            sspec = yaml.safe_load(spath.read_text(encoding="utf-8"))
+            skill_id = str(sspec.get("skill_id", spath.stem)) if isinstance(sspec, dict) else spath.stem
+            errs: list[str] = []
+            try:
+                jsonschema.validate(instance=sspec, schema=skill_schema)
+            except jsonschema.ValidationError as exc:
+                errs.append(f"Schema error: {exc.message}")
+            if isinstance(sspec, dict):
+                for a_ref in sspec.get("agents", []):
+                    aid = a_ref.get("agent_id", "")
+                    if aid not in approved_agent_set:
+                        errs.append(f"References unapproved/missing agent '{aid}'")
+            if errs:
+                rejected_skills.append({"skill_id": skill_id, "errors": errs})
+            else:
+                store.upsert_capability_skill(skill_id, sspec["display_name"], sspec)
+                approved_skills.append(skill_id)
+
     store.append_audit_log(
         AuditLogRecord(
             actor_id=actor_id,
             action="catalog_sync",
             resource_type="catalog",
             resource_id="default",
-            details={"approved_count": len(approved), "rejected": rejected},
+            details={
+                "approved_count": len(approved),
+                "rejected": rejected,
+                "approved_skills_count": len(approved_skills),
+                "rejected_skills": rejected_skills,
+            },
         )
     )
-    return {"approved": approved, "rejected": rejected, "models_count": len(models_by_id)}
+    return {
+        "approved": approved,
+        "rejected": rejected,
+        "approved_skills": approved_skills,
+        "rejected_skills": rejected_skills,
+        "models_count": len(models_by_id),
+    }

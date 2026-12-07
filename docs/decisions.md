@@ -288,4 +288,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Phase 3 specialized model bindings.
 - **Source**: Phase 2 Item 5 & `docs/plan/08-agent-catalog.md`
 
+## D-021 — Declarative Capability Skills, Workflow DAG Coordinator & Catalog Discovery
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 6)
+- **Status**: accepted
+- **Context**: Operators need high-level capability skills (bundling coordinated agents, workflow DAGs, and alert rules) alongside category browsing, without duplicating model runs.
+- **Decision**: Added `capability-skill.schema.json`, all 8 planned capability skills under `catalog/capability-skills/*.yaml`, validation in `registry_sync`, deduplicated skill-vs-category resolution and `CapabilitySkillCoordinator` in `orchestrator/scheduler.py`, `GET /api/v1/catalog/capability-skills`, and a Capability Skills tab in `platform/ui/`.
+- **Alternatives considered**: Hard-coding multi-agent pipelines in Python (breaks community extensibility).
+- **Reasoning**: Declarative DAG workflows allow community-contributed skills to compose existing agents safely with automatic deduplication.
+- **Code/files affected**: `catalog/schemas/capability-skill.schema.json`, `catalog/capability-skills/*.yaml`, `platform/services/registry_sync/sync.py`, `platform/services/orchestrator/scheduler.py`, `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `tests/unit/test_capability_skills.py`.
+- **Consequences and risks**: Workflow condition expressions in Phase 2 use deterministic structured evaluator fields rather than arbitrary `eval()`.
+- **Revisit trigger**: Complex multi-branch DAG conditions in later phases.
+- **Source**: Phase 2 Item 6 & `docs/plan/07-capability-skills.md`
+
 

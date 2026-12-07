@@ -1,0 +1,46 @@
+schema_version: '1.0'
+skill_id: crowd-flow-safety
+version: 1.0.0
+display_name: Crowd Flow & Public Safety
+description: Monitors crowd density, slip/fall hazards, unattended objects, and physical
+  altercations.
+supported_industries:
+- retail
+- transportation
+- healthcare
+- banking-finance
+default_feed_types:
+- retail-aisle
+- lobby
+- concourse
+agents:
+- agent_id: person-tracker-core
+  required: true
+  role: primary_detector
+- agent_id: crowd-density-estimator
+  required: true
+  role: primary_detector
+- agent_id: abandoned-object-detector
+  required: true
+  role: primary_detector
+- agent_id: aggression-fight-posture
+  required: false
+  role: domain_detector
+- agent_id: slip-fall-hazard
+  required: true
+  role: primary_detector
+workflow:
+  mode: dag
+  steps:
+  - id: detect
+    run_parallel:
+    - person-tracker-core
+    - crowd-density-estimator
+    - abandoned-object-detector
+    - aggression-fight-posture
+    - slip-fall-hazard
+alert_rules:
+- name: public_safety_incident
+  condition: detect.confidence >= 0.65
+  severity: high
+  cooldown_sec: 45

@@ -1,0 +1,45 @@
+schema_version: '1.0'
+skill_id: gauge-meter-inspection
+version: 1.0.0
+display_name: Gauge, Meter & Spill Inspection
+description: Performs periodic digital/analog meter reads paired with leak and equipment
+  anomaly checks.
+supported_industries:
+- manufacturing
+- warehousing-logistics
+- construction
+default_feed_types:
+- meter
+- production-line
+agents:
+- agent_id: ocr-digital-meter-reader
+  required: true
+  role: primary_detector
+- agent_id: analog-gauge-needle-reader
+  required: false
+  role: domain_detector
+- agent_id: fluid-leak-spill-detector
+  required: true
+  role: primary_detector
+- agent_id: vlm-equipment-anomaly
+  required: true
+  role: verifier
+workflow:
+  mode: dag
+  steps:
+  - id: detect
+    run_parallel:
+    - ocr-digital-meter-reader
+    - analog-gauge-needle-reader
+    - fluid-leak-spill-detector
+  - id: verify
+    depends_on:
+    - detect
+    trigger_condition: any.confidence >= 0.45
+    agent_id: vlm-equipment-anomaly
+    merge_strategy: enrich_and_corroborate
+alert_rules:
+- name: gauge_or_leak_alert
+  condition: detect.confidence >= 0.65
+  severity: high
+  cooldown_sec: 60

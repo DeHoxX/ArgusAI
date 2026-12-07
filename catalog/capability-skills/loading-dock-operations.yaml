@@ -1,0 +1,52 @@
+schema_version: '1.0'
+skill_id: loading-dock-operations
+version: 1.0.0
+display_name: Loading Dock Operations & Safety
+description: Tracks dock occupancy, trailer OCR IDs, load completeness, and forklift
+  near-misses.
+supported_industries:
+- warehousing-logistics
+- manufacturing
+- transportation
+default_feed_types:
+- loading-dock
+- gate
+agents:
+- agent_id: vehicle-tracker-core
+  required: true
+  role: primary_detector
+- agent_id: person-tracker-core
+  required: true
+  role: primary_detector
+- agent_id: dock-bay-occupancy
+  required: true
+  role: primary_detector
+- agent_id: forklift-person-near-miss
+  required: true
+  role: primary_detector
+- agent_id: ocr-plate-badge-reader
+  required: true
+  role: verifier
+- agent_id: loading-verification-vlm
+  required: false
+  role: verifier
+workflow:
+  mode: dag
+  steps:
+  - id: detect
+    run_parallel:
+    - vehicle-tracker-core
+    - person-tracker-core
+    - dock-bay-occupancy
+    - forklift-person-near-miss
+  - id: verify
+    depends_on:
+    - detect
+    trigger_condition: any.confidence >= 0.45
+    agent_id: ocr-plate-badge-reader
+    merge_strategy: enrich_and_corroborate
+alert_rules:
+- name: dock_safety_near_miss
+  condition: detect.event_type == 'near_miss'
+  severity: high
+  cooldown_sec: 30

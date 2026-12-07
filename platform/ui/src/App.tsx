@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import cytoscape from "cytoscape";
 
-type Tab = "graph" | "alerts" | "feeds";
+type Tab = "graph" | "alerts" | "feeds" | "catalog";
 
 interface GraphNode {
   node_id: string;
@@ -58,12 +58,23 @@ interface FeedConfig {
   status: string;
 }
 
+interface CapabilitySkill {
+  skill_id: string;
+  display_name: string;
+  description: string;
+  supported_industries: string[];
+  active_feed_count: number;
+  agents: { agent_id: string; required: boolean; role: string }[];
+  workflow: { mode: string; steps: Record<string, unknown>[] };
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("graph");
   const [feeds, setFeeds] = useState<FeedConfig[]>([]);
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [edges, setEdges] = useState<GraphEdge[]>([]);
+  const [skills, setSkills] = useState<CapabilitySkill[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
 
   // Filters
@@ -84,10 +95,11 @@ export default function App() {
     const params = new URLSearchParams({ min_confidence: String(minConf), window_start: since });
     if (feedFilter) params.set("feed_id", feedFilter);
 
-    const [fRes, aRes, gRes] = await Promise.all([
+    const [fRes, aRes, gRes, sRes] = await Promise.all([
       fetch("/api/v1/feeds"),
       fetch("/api/v1/alerts"),
-      fetch(`/api/v1/graph/subgraph?${params.toString()}`)
+      fetch(`/api/v1/graph/subgraph?${params.toString()}`),
+      fetch("/api/v1/catalog/capability-skills")
     ]);
     if (fRes.ok) setFeeds(await fRes.json());
     if (aRes.ok) setAlerts(await aRes.json());
@@ -96,6 +108,7 @@ export default function App() {
       setNodes(data.nodes || []);
       setEdges(data.edges || []);
     }
+    if (sRes.ok) setSkills(await sRes.json());
   }
 
   useEffect(() => {
@@ -230,6 +243,9 @@ export default function App() {
           </button>
           <button className={`tab ${tab === "feeds" ? "active" : ""}`} onClick={() => setTab("feeds")}>
             Feeds ({feeds.length})
+          </button>
+          <button className={`tab ${tab === "catalog" ? "active" : ""}`} onClick={() => setTab("catalog")}>
+            Capability Skills ({skills.length})
           </button>
         </div>
       </header>
@@ -407,6 +423,34 @@ export default function App() {
               </tbody>
             </table>
           </div>
+        )}
+        {tab === "catalog" && (
+          <table>
+            <thead>
+              <tr>
+                <th>Skill</th>
+                <th>Description</th>
+                <th>Supported Industries</th>
+                <th>Workflow DAG Agents</th>
+                <th>Active Feeds</th>
+              </tr>
+            </thead>
+            <tbody>
+              {skills.map((s) => (
+                <tr key={s.skill_id}>
+                  <td>
+                    <strong>{s.display_name}</strong>
+                    <br />
+                    <code>{s.skill_id}</code>
+                  </td>
+                  <td>{s.description}</td>
+                  <td>{s.supported_industries.join(", ")}</td>
+                  <td>{s.agents.map((a) => `${a.agent_id} (${a.role})`).join(", ")}</td>
+                  <td>{s.active_feed_count}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </main>
     </div>

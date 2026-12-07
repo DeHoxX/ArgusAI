@@ -1,0 +1,50 @@
+schema_version: '1.0'
+skill_id: perimeter-security
+version: 1.0.0
+display_name: Perimeter & Gate Security
+description: Monitors restricted zones, loitering, after-hours presence, and gate
+  tailgating.
+supported_industries:
+- '*'
+default_feed_types:
+- '*'
+agents:
+- agent_id: person-tracker-core
+  required: true
+  role: primary_detector
+- agent_id: vehicle-tracker-core
+  required: false
+  role: domain_detector
+- agent_id: intrusion-zone-breach
+  required: true
+  role: primary_detector
+- agent_id: loitering-dwell-detector
+  required: false
+  role: domain_detector
+- agent_id: tailgating-gate-detector
+  required: false
+  role: domain_detector
+- agent_id: vlm-perimeter-context
+  required: true
+  role: verifier
+workflow:
+  mode: dag
+  steps:
+  - id: detect
+    run_parallel:
+    - person-tracker-core
+    - vehicle-tracker-core
+    - intrusion-zone-breach
+    - loitering-dwell-detector
+    - tailgating-gate-detector
+  - id: verify
+    depends_on:
+    - detect
+    trigger_condition: any.confidence >= 0.45
+    agent_id: vlm-perimeter-context
+    merge_strategy: corroborate_or_downgrade
+alert_rules:
+- name: perimeter_breach
+  condition: verify.confirmed == true or detect.confidence >= 0.70
+  severity: high
+  cooldown_sec: 60
