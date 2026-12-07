@@ -2,6 +2,19 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.4.1] - 2026-12-07 (P0 Multi-Upload Run Isolation Fix, Clean Server Launcher & Real Sequential VLM)
+
+### Fixed & Changed
+- **P0 Multi-Upload Run Isolation & Persistence Fix (`D-051`, `D-052`)**:
+  - `POST /api/v1/jobs/analyze` now unconditionally runs the `analysis_runs` pipeline (`force_analysis_only=True`), even if the server was initialized with legacy demo flags, preventing `404 /api/v1/runs/{run_id}/results` errors and `"No video analysis run yet"` states after job completion.
+  - Removed automatic fallback querying of un-scoped global `/api/v1/graph/subgraph?limit=400` in default mode (`App.tsx` + `query_service/router.py`), stopping `"Network Graph (400)"` legacy demo node leakage across uploads.
+  - Added clean local server launcher [`scripts/serve.py`](scripts/serve.py) (`ARGUS_LEGACY_AGENT_MODE=false`) and updated `scripts/run_demo.py --serve` to drop out of active legacy UI mode after seeding `is_demo` fixtures.
+  - Added **Delete Run** (`DELETE /api/v1/runs/{run_id}` + GraphStore `delete_run`), timestamped Run Selector metadata, explicit `DEMO` toggle, incremental detecting progress callbacks, and adaptive FPS budgeting (`<=180` frames) so multi-minute videos complete reliably on CPU.
+- **Real Sequential VLM Setup & Pipeline Integration (`D-053`)**:
+  - Added **Enable VLM** / **Test VLM** UI workflow (`GET`/`POST /api/v1/vlm/config`, `POST /api/v1/vlm/test`) with persisted encrypted cloud API key storage (`CredentialCipher` + SQLite `app_settings`), RAM headroom gating (`psutil`), local Ollama/llama.cpp diagnostics, and zero mock fallback (`VLM: off` vs `VLM: <model> active`).
+  - Added sequential lazy VLM batching inside `InferencePipelineWorker.run_video_analysis` (`describe_scene_keyframe`, `describe_entity_crop`, `unload_model` / `keep_alive=0`), upper-head face blurring on all VLM-bound keyframes and entity crops (`blur_person_heads_jpeg`), observable-only prompt guardrails + `sanitize_vlm_text`, `"VLM-described (<model>)"` summaries/flash cards, and dashed `semantic` graph edges (`basis_type="semantic"`, `stroke-dasharray="5,4"`).
+- **Regression & E2E Suites**: Added [`tests/e2e/test_three_upload_isolation.py`](tests/e2e/test_three_upload_isolation.py) (3 sequential real-clip uploads, nav count isolation, run switching, run deletion, server restart persistence) and [`tests/e2e/test_vlm_pipeline_and_ui.py`](tests/e2e/test_vlm_pipeline_and_ui.py) (opt-in VLM UI config, blur/trait guardrails, semantic dashed edges against fake OpenAI server).
+
 ## [0.4.0] - 2026-12-07 (Analysis-Only Video Relationship Engine, ByteKalman Tracker & Night-IR Verification)
 
 ### Added & Changed

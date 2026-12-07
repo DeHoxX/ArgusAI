@@ -37,11 +37,12 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
    uv run pytest -v
    ```
 
-4. **Run the demo & open the UI (one command):**
+4. **Start the local Video Analysis UI (one command, clean analysis-only default):**
    ```powershell
-   uv run python scripts/run_demo.py --serve
+   uv run python scripts/serve.py
    ```
    Open `http://127.0.0.1:8000` in your browser (status summary at `http://127.0.0.1:8000/status`, Prometheus metrics at `http://127.0.0.1:8000/metrics`).
+   *(To seed synthetic demo warehouse clips instead, run `uv run python scripts/run_demo.py --serve`.)*
 
 5. **Run the synthetic pipeline-correctness check:**
    ```powershell
@@ -70,11 +71,11 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
    ```powershell
    uv run python scripts/setup_local_vlm.py --verify
    ```
-   *(Prints hardware RAM/CPU fit and manual `ollama` / `llama-server` setup steps without installing anything silently. Defaults safely to `MockVLMProvider` when free RAM `< 2.6 GB` headroom or endpoint is offline.)*
+   *(Prints hardware RAM/CPU fit and manual `ollama` / `llama-server` setup steps without installing anything silently. Defaults safely to `VLM: off` (`DisabledVLMProvider`) when free RAM `< 2.8 GB` headroom or endpoint is offline; click **Enable VLM** in the UI to configure local Ollama/llama.cpp or explicit cloud opt-in.)*
 
 ---
 
-## Honest Status & Known Limits (`v0.4.0`)
+## Honest Status & Known Limits (`v0.4.1`)
 
 | Area | Current Status | Details & Evidence |
 | :--- | :--- | :--- |
@@ -83,7 +84,7 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 | **Open-Vocabulary Evaluation** | **Evaluated — Deferred on Low-RAM CPU** | Measured `0.63 GB` free RAM (`7.84 GB` total). `YOLO-World` is `GPL-3.0` (excluded by default policy); `OWLv2` (`1.5–3 GB` RAM) and `GroundingDINO-Tiny` (`2–4 GB` RAM) exceed CPU headroom. Argus uses COCO-80 cleanly and states this class scope honestly (`D-048`). |
 | **Multi-Object Tracker** | **ByteKalman + Tracklet Merger** | 8-state `[cx, cy, w, h, vx, vy, vw, vh]` Kalman predictor, high/low confidence two-stage association, `18`-frame lost buffer, motion+appearance tracklet merging, coarse vehicle class unification (`car`/`truck`/`bus`), and face-blurred thumbnail crops. |
 | **UI & Synchronized D3 Graph** | **Video + Time Slider + Flash Cards** | 3-step analysis flow with run-ID isolation, synchronized video/graph time scrubber, data-built timeline chips, interactive D3 network graph, entity flash cards (class, first/last seen, duration, face-blurred crop, connections with `basis` + `Play Clip`), and no mock labels. |
-| **Local VLM (`Tier 2` / NL)** | **`no VLM` by default (Optional HTTP)** | Defaults to `ARGUS_VLM_PROVIDER=none` (`"no VLM active"`). Never emits `"mock"` output on real runs. Real local `Ollama`/`llama.cpp` endpoints are opt-in when hardware RAM allows. |
+| **Local VLM (`Tier 2` / NL)** | **`VLM: off` by default (Local or Opt-In Cloud)** | Defaults to `ARGUS_VLM_PROVIDER=none` (`VLM: off`). Never emits `"mock"` output on real runs. When enabled via **Enable VLM**, runs sequentially (`load -> <=3 face-blurred keyframes & entity crops -> unload`) via local Ollama (`moondream:v2` / `qwen2.5vl:3b` Apache-2.0 when free RAM >= 2.8 GB) or opt-in cloud API key (encrypted at rest; all crops/keyframes face-blurred before send). Added dashed `semantic` VLM relationship edges & entity flash card badges. Evaluated Apache-2.0 CPU action-recognition ONNX models; no official pre-packaged Kinetics ONNX asset meets accuracy/size goals better than pose + kinematic velocity + VLM crop descriptions (`D-053`). |
 | **Real-Footage Observed Behavior** | **Verified on Real Clips (No Bundled Ground-Truth Dataset)** | Verified end-to-end on user's night-IR `640x360` 15fps driveway clip (`8MP-4K-Dahua-SnapYT.App.mp4`, `11.9s`): **1 continuous moving person (`Person-1`), 1 static parked car (`Car-1`), `3` graph nodes total (`<= 6`), `6–7` geometric/kinematic edges with exact basis strings, `0` fake forklifts/trailers/PPE/fire/alert nodes**. Also verified on OpenCV `vtest.avi`, `tree.avi`, and `VID00003-20100701-2204.avi`. Ground-truth precision/recall metrics require labeled local clips via `review_sheet.csv`. |
 | **Authentication & Security** | **Real Local Accounts (`Argon2id`)** | Argon2id password hashing, first-run admin bootstrap, `429` brute-force lockouts, rotating refresh tokens, and AES-256-GCM feed secret encryption. |
 
@@ -98,8 +99,8 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
 - **Contribution CLI & Guardrails**: Scaffold new agents, capability skills, industries, and prompts via `scripts/argus_cli.py`, and read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/clip-privacy-rules.md`](docs/clip-privacy-rules.md).
 - **Governance, Security & Release Verification**:
   - [`GOVERNANCE.md`](GOVERNANCE.md) | [`SECURITY.md`](SECURITY.md) | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | [`NOTICE`](NOTICE) | [`CHANGELOG.md`](CHANGELOG.md)
-  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.4.0.cdx.json`](docs/sbom-0.4.0.cdx.json)
-  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.4.0-manifest.json`
+  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.4.1.cdx.json`](docs/sbom-0.4.1.cdx.json)
+  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.4.1-manifest.json`
 
 > **Trademark & Naming Note**: Before launching commercial offerings, hosted services, or public brand domains under the name **"Argus"** / **"Project Argus"**, maintainers or adopters should independently verify trademark registrations and domain availability in their target jurisdictions.
 

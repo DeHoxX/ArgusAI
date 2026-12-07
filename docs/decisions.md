@@ -800,3 +800,38 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Requires a clean non-demo local serve entrypoint (keep `run_demo.py` legacy-only if needed or add explicit `scripts/serve.py` / `make run` that runs analysis-only default with zero seeded demo nodes), strict `analysis_only` execution for `/api/v1/jobs/analyze`, explicit DEMO toggle only, and sequential lazy real VLM support.
 - **Revisit trigger**: After implementing `D-052` fixes and passing the 3-upload E2E regression tests.
 - **Source**: User P0 bug report + Playwright repro (`task-2316`) + `PID 3120` inspection
+
+
+## D-052 — Enforce Run-Scoped Jobs/Graphs, Delete Run, Adaptive Sampling & Clean Server Launcher
+- **Date**: 2026-12-07
+- **Phase**: v0.4.1 Hotfix
+- **Status**: accepted
+- **Context**: Root-cause findings documented in `D-051` showed UI uploads failed when `legacy_agent_mode=True` (such as `scripts/run_demo.py --serve`), `/api/v1/graph/subgraph` leaked un-scoped legacy nodes into the default graph (`Network Graph (400)`), long clips stalled at `55% detecting`, and users lacked a Run Delete action and a clean non-demo server entrypoint.
+- **Decision**:
+  - Updated `run_feed_pipeline(..., force_analysis_only=True)` in `platform/services/gateway/app.py` so `POST /api/v1/jobs/analyze` unconditionally creates an isolated `AnalysisRunRecord` and run-scoped graph nodes/edges regardless of server legacy flags.
+  - Gated `GET /api/v1/graph/subgraph` (`platform/services/query_service/router.py`) so non-legacy calls without `run_id` or `include_demo=true` return empty `{nodes:[], edges:[], communities:[]}`, and removed the legacy `isLegacy` global `limit=400` graph fetch from `platform/ui/src/App.tsx`.
+  - Added `DELETE /api/v1/runs/{run_id}` + `StateStore.delete_analysis_run` + `GraphStore.delete_run` across in-memory and SQLite+NetworkX stores (`platform/libs/argus_common/storage.py`), rich run selector labels, explicit `DEMO` toggle, per-frame progress updates, and adaptive FPS cap (`max_frames_budget=180` for long clips while short clips keep `>= 10 fps`).
+  - Added `scripts/serve.py` as the primary clean local launcher (`ARGUS_LEGACY_AGENT_MODE=False`), updated `scripts/run_demo.py --serve` to drop `legacy_agent_mode=False` after seeding synthetic fixtures, and updated `README.md` / `SKILL.md`.
+- **Alternatives considered**: Deleting SQLite `graph.db` rows automatically on startup when legacy mode is off; rejected because keeping `is_demo` / legacy data isolated behind `run_id` and `include_demo=true` preserves clean opt-in inspection without destructive migration.
+- **Reasoning**: Eliminates P0 regression completely and ensures restart durability, zero cross-run leakage, and responsive CPU completion on arbitrary-length user uploads.
+- **Code/files affected**: `platform/libs/argus_common/storage.py`, `platform/services/gateway/app.py`, `platform/services/query_service/router.py`, `platform/services/inference_worker/worker.py`, `platform/ui/src/{App.tsx,components/NetworkGraphClone.tsx}`, `scripts/{serve.py,run_demo.py}`, `tests/e2e/test_three_upload_isolation.py`, `README.md`, `SKILL.md`.
+- **Consequences and risks**: Long clips (`> 18s`) sample fewer frames per second (`<= 180` frames total) by default to protect CPU responsiveness; users wanting higher temporal density on long clips can later adjust a max-frame knob.
+- **Revisit trigger**: When hardware-accelerated decode/inference or configurable max-frame override is added.
+- **Source**: P0 Item 1 & Item 2 fixes and Playwright verification
+
+
+## D-053 — Real Sequential VLM Integration, Privacy Blurring, Cloud Opt-In & CPU Action Model Evaluation
+- **Date**: 2026-12-07
+- **Phase**: v0.4.1 Real VLM & Evaluation
+- **Status**: accepted
+- **Context**: User needs honest real VLM understanding (`local Ollama/llama.cpp -> opt-in cloud -> off`, never mock), visual distinction between system geometry edges and VLM-derived semantic edges, privacy guardrails, UI configuration + diagnostics (`Enable VLM`, `Test VLM`), and evaluation of Apache-2.0 CPU action-recognition ONNX models on the target `8.42 GB` (`7.84 GiB`) host (`0.63–2.48 GB` typically free).
+- **Decision**:
+  - **Local VLM & Host Readiness Audit**: `ollama.exe` (`v0.40.18`) is present at `C:\Users\chief\AppData\Local\Programs\Ollama\ollama.exe`, but `C:\Users\chief\.ollama\models` has `0` pulled weight blobs (only `smolvlm-256m` manifest metadata), GUI tray init timed out (`Unable to init instance`), and available host RAM (`0.63–2.48 GB`) is below safe headroom for `moondream:v2` (`Apache-2.0`, ~`1.7 GB` weight, `>= 2.8 GB` free recommended) and `qwen2.5vl:3b` (`Apache-2.0`, ~`3.2 GB`, `>= 6 GB` free recommended). Local VLM stays guarded by live RAM checks (`1.5–2.6 GB` floor) and explicit setup guidance rather than silently failing or falling back to mock.
+  - **Sequential Lazy VLM Execution**: Added `GET`/`POST /api/v1/vlm/config` (encrypted cloud API key persisted via `CredentialCipher` in SQLite `app_settings`) and `POST /api/v1/vlm/test`, UI `Enable VLM` modal + status pill (`VLM: <model> active` or `VLM: off`), sequential batch jobs inside `InferencePipelineWorker.run_video_analysis` (`describe_scene_keyframe` on `<=3` keyframes, `describe_entity_crop` on up to `5` tracks, `unload_model` / `keep_alive=0` after batch), `blur_person_heads_jpeg` + `sanitize_vlm_text` privacy/safety guardrails on ALL local and cloud calls, `"VLM-described (<model>)"` labels, and dashed `semantic` `GraphEdge`s (`basis_type="semantic"`, `stroke-dasharray="5,4"`).
+  - **Apache-2.0 CPU Action-Recognition ONNX Evaluation**: Audited CPU action classifiers (`MobileNetV3+LSTM` / `MC3-18` Kinetics exports: `~15–45 MB` FP32 / `150–400 MB` runtime RAM). No standard pre-packaged official Apache-2.0 temporal action ONNX weight exists cleanly in the ONNX Model Zoo with calibrated surveillance labels, whereas Argus already has Apache-2.0 `pose_mp.onnx` (`5.5 MB`), `ByteKalmanTracker` motion state (`moving`/`static` + kinematic edges), and sequential VLM track action labels (`describe_entity_crop`). Rejected adding an unverified custom 3D-CNN ONNX binary; adopted trajectory kinematics + VLM track action descriptions cleanly.
+- **Alternatives considered**: Auto-downloading `1.7 GB` Ollama blobs without RAM check or falling back silently to `MockVLMProvider`; rejected because both violate resource limits and user no-mock rules.
+- **Reasoning**: Ships full verified local & opt-in cloud VLM support (verified end-to-end against a fake OpenAI-compatible server in `tests/e2e/test_vlm_pipeline_and_ui.py`) while reporting host constraints transparently.
+- **Code/files affected**: `platform/libs/argus_common/{schemas,storage}.py`, `platform/services/inference_worker/{vlm_client,worker}.py`, `platform/services/gateway/app.py`, `platform/ui/src/{App.tsx,components/NetworkGraphClone.tsx}`, `tests/e2e/test_vlm_pipeline_and_ui.py`, `docs/decisions.md`.
+- **Consequences and risks**: Live Ollama/llama.cpp inference on this host awaits either freeing >= 2.8 GB RAM + pulling `moondream:v2` or configuring an opt-in cloud API key in the UI.
+- **Revisit trigger**: If `>= 16 GB` RAM hosts or an official lightweight Apache-2.0 Kinetics/AVA ONNX model becomes available.
+- **Source**: Item 3 implementation, Ollama/RAM inspection & action model evaluation

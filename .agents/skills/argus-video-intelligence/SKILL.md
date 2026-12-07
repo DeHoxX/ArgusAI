@@ -6,7 +6,7 @@ license: Apache-2.0
 compatibility: Local Python 3.11+ (uv), Node.js 20+, CPU-only (optional local Ollama OpenAI endpoint)
 metadata:
   author: Project Argus Maintainers
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Project Argus Control-Plane Skill
@@ -35,7 +35,7 @@ Project Argus analyzes local video feeds on CPU (no Docker, no mock output) and 
 ### 1. Install & Run Locally (Zero Docker)
 1. Install Python & UI deps: `uv sync --extra dev; cd platform/ui; npm install; npm run build; cd ../..`
 2. Optional Apache-2.0 CPU weights: `uv run python scripts/download_models.py --benchmark`
-3. Start Gateway + UI: `uv run python scripts/run_demo.py --serve` (first-run admin setup via `uv run python scripts/init_admin.py` or UI form).
+3. Start Gateway + UI (analysis-only default, zero demo nodes): `uv run python scripts/serve.py` (first-run admin setup via `uv run python scripts/init_admin.py` or UI form). Use `uv run python scripts/run_demo.py --serve` only for synthetic warehouse demo fixtures.
 4. Optional real local VLM check (prints commands without silent installs): `uv run python scripts/setup_local_vlm.py --verify`
 
 ### 2. Add a Declarative Agent, Industry, Prompt, or Capability Skill

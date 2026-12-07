@@ -1,4 +1,4 @@
-# Dependency & Model License Audit Report (v0.4.0)
+# Dependency & Model License Audit Report (v0.4.1)
 
 Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 

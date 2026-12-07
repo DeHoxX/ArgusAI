@@ -14,7 +14,7 @@ Third-Party Components, Embedded Engines, and Model Attributions
    - Complete audited Python & npm package inventories and SPDX identifiers
      are recorded in:
        - docs/license-audit.md
-       - docs/sbom-0.4.0.cdx.json
+       - docs/sbom-0.4.1.cdx.json
 
 2. Bundled/Optional Video Subprocess Binary
    - imageio-ffmpeg (BSD-2-Clause) invokes a bundled `ffmpeg` executable strictly
