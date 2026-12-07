@@ -891,4 +891,22 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: User Hierarchical Domain Specialization spec (Item 3)
 
 
+## D-057 — Pipeline, Audit Storage, Re-Run Override API, and Dynamic Graph/UI Integration
+- **Date**: 2026-12-07
+- **Phase**: v0.5.0 Hierarchical Domain Specialization (Item 4)
+- **Status**: accepted
+- **Context**: Needed full pipeline integration connecting Level 1/Level 2 domain classification and Level 3 agent execution to `AnalysisRunRecord` persistence, manual UI override + re-run audit, `"Agents"` transparency reporting, pair-level edge aggregation, and dynamic edge-type filtering/legends in `NetworkGraphClone`.
+- **Decision**:
+  - **Run Schema & Worker Pipeline (`platform/libs/argus_common/schemas.py`, `platform/services/inference_worker/worker.py`)**: Extended `AnalysisRunRecord` with `domain_id`, `domain_name`, `sub_type`, `sub_type_name`, `domain_confidence`, `domain_classification`, `domain_override`, `agent_report`, and encrypted internal `source_uri_enc` (excluded from public JSON run payloads). `run_video_analysis()` executes domain classification + `select_and_run_domain_agents()` + `aggregate_pair_edges()` cleanly inside the analysis-only pipeline with zero mock outputs and zero alerts.
+  - **Override Re-Run & Audit (`platform/services/gateway/app.py`)**: Added `POST /api/v1/runs/{run_id}/rerun` accepting `{domain_id, sub_type}`, deleting stale graph records for that `run_id` only, re-running agents against the resolved source clip, preserving original `domain_classification` alongside `domain_override` in `AnalysisRunRecord`, and recording `AuditLogRecord(action="domain_override_rerun")`.
+  - **UI & D3 Graph (`platform/ui/src/App.tsx`, `platform/ui/src/components/NetworkGraphClone.tsx`)**: Added Results header `domain-header-card` (showing `domain > sub-type`, confidence, top-2 signals, reasons, General fallback / override badges, override dropdowns, and `"Re-run with this domain"`), `"Agents"` report (`ran` with outputs count, `skipped` with exact missing requirement, `not_applicable`), dynamic edge-type legend & filter showing only edge types present in the active run, formatted aggregated `time_ranges` + `basis` + `clip_uri`, Node Flash Card domain attributes box, and `"Advanced"` registry view kept off `header.topbar`.
+- **Alternatives considered**: Creating a brand-new `run_id` on domain override; rejected so re-runs keep run history clean and preserve both original classifier output and override side-by-side inside the selected run's audit record.
+- **Reasoning**: Lets users inspect every reason, verify why any unequipped agent was skipped cleanly, override misclassifications in one click, and explore dense graphs cleanly without unrequested UI tabs.
+- **Code/files affected**: `platform/libs/argus_common/schemas.py`, `platform/services/inference_worker/worker.py`, `platform/services/gateway/app.py`, `platform/ui/src/{App.tsx,components/NetworkGraphClone.tsx}`, `tests/unit/test_domain_agents.py`, `docs/decisions.md`.
+- **Consequences and risks**: None.
+- **Revisit trigger**: Adding user-customizable per-domain zone presets on top of the Results override header.
+- **Source**: User Hierarchical Domain Specialization spec (Item 4)
+
+
+
 

@@ -83,6 +83,13 @@ class CreateFeedRequest(BaseModel):
     zones: list[ZonePolygon] = Field(default_factory=list)
     process_now: bool = True
     is_demo: bool = False
+    domain_override: str | None = None
+    sub_type_override: str | None = None
+
+
+class RerunDomainRequest(BaseModel):
+    domain_id: str
+    sub_type: str | None = None
 
 
 class AlertFeedbackRequest(BaseModel):
@@ -307,6 +314,8 @@ def run_feed_pipeline(
     run_id: str | None = None,
     is_demo: bool = False,
     force_analysis_only: bool = False,
+    domain_override: dict[str, Any] | None = None,
+    existing_classifier_output: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute video analysis pipeline (analysis-only default/UI jobs, or legacy agent pipeline when opted in)."""
     decrypted_uri = rt.cipher.decrypt_uri(feed.source_uri)
@@ -362,6 +371,8 @@ def run_feed_pipeline(
             samples,
             ring,
             progress_cb=lambda pct, msg: _update_job(rt, job_id, "detecting", pct, msg),
+            domain_override=domain_override,
+            existing_classifier_output=existing_classifier_output,
         )
 
         _update_job(rt, job_id, "building_graph", 90, "Computing spatial/kinematic relationships & summary...")
@@ -397,6 +408,15 @@ def run_feed_pipeline(
             entity_count=len(analysis["tracks"]),
             edge_count=len(analysis["edges"]),
             is_demo=is_demo,
+            domain_id=str(analysis.get("domain_id", "general")),
+            domain_name=str(analysis.get("domain_name", "General (Fallback)")),
+            sub_type=str(analysis.get("sub_type", "general_scene")),
+            sub_type_name=str(analysis.get("sub_type_name", "general scene")),
+            domain_confidence=float(analysis.get("domain_confidence", 0.0)),
+            domain_classification=dict(analysis.get("domain_classification", {})),
+            domain_override=analysis.get("domain_override"),
+            agent_report=dict(analysis.get("agent_report", {})),
+            source_uri_enc=rt.cipher.encrypt_uri(str(video_path)),
         )
         rt.store.upsert_analysis_run(run_rec)
 
@@ -430,6 +450,14 @@ def run_feed_pipeline(
             "annotated_clip_uri": annotated_clip_uri,
             "active_detector_model": analysis["detector_model"],
             "vlm_mode": run_rec.vlm_mode,
+            "domain_id": run_rec.domain_id,
+            "domain_name": run_rec.domain_name,
+            "sub_type": run_rec.sub_type,
+            "sub_type_name": run_rec.sub_type_name,
+            "domain_confidence": run_rec.domain_confidence,
+            "domain_classification": run_rec.domain_classification,
+            "domain_override": run_rec.domain_override,
+            "agent_report": run_rec.agent_report,
         }
         _update_job(
             rt,
@@ -1007,6 +1035,12 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
                 "message": "Queued video analysis...",
             }
 
+        override_payload = (
+            {"domain_id": req.domain_override, "sub_type": req.sub_type_override or ""}
+            if req.domain_override
+            else None
+        )
+
         def _worker_thread() -> None:
             try:
                 run_feed_pipeline(
@@ -1017,6 +1051,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
                     run_id=run_id,
                     is_demo=req.is_demo,
                     force_analysis_only=True,
+                    domain_override=override_payload,
                 )
             except (FileNotFoundError, RuntimeError, ValueError, OSError) as exc:
                 _update_job(rt, job_id, "failed", 100, str(exc), status="failed", error=str(exc))
@@ -1034,7 +1069,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
 
     @app.get("/api/v1/runs")
     def list_runs(_caller: AuthCaller, include_demo: bool = False) -> list[dict[str, Any]]:
-        return [r.model_dump(mode="json") for r in rt.store.list_analysis_runs(include_demo=include_demo)]
+        return [r.model_dump(mode="json", exclude={"source_uri_enc"}) for r in rt.store.list_analysis_runs(include_demo=include_demo)]
 
     @app.delete("/api/v1/runs/{run_id}")
     def delete_run(run_id: str, caller: AuthCaller) -> dict[str, Any]:
@@ -1054,6 +1089,90 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         )
         return {"deleted": True, "run_id": run_id, "graph_items_removed": deleted_graph}
 
+    @app.post("/api/v1/runs/{run_id}/rerun")
+    def rerun_with_domain_override(
+        run_id: str,
+        req: RerunDomainRequest,
+        caller: AuthCaller,
+    ) -> dict[str, Any]:
+        """Re-run analysis for run_id under a user-overridden domain/sub-type while preserving classifier output for audit."""
+        _ensure_roles(rt, caller, "operator", "admin")
+        from datetime import UTC, datetime
+        from services.inference_worker.domain_classifier import load_domain_registry
+
+        run_rec = rt.store.get_analysis_run(run_id)
+        if run_rec is None:
+            raise HTTPException(status_code=404, detail="Analysis run not found")
+
+        domains_by_id = {str(d["id"]): d for d in load_domain_registry(rt.repo_root / "platform" / "registry" / "domains.yaml")}
+        if req.domain_id not in domains_by_id:
+            raise HTTPException(status_code=400, detail=f"Unknown domain_id '{req.domain_id}'")
+
+        # Locate source clip from encrypted original path or ObjectStore raw_clip_uri
+        src_path = Path(rt.cipher.decrypt_uri(run_rec.source_uri_enc)) if run_rec.source_uri_enc else None
+        if src_path is None or not src_path.exists():
+            feed_rec = rt.store.get_feed(run_rec.feed_id)
+            if feed_rec is not None:
+                cand = Path(rt.cipher.decrypt_uri(feed_rec.source_uri))
+                if cand.exists() and cand.name == run_rec.source_name:
+                    src_path = cand
+        if (src_path is None or not src_path.exists()) and run_rec.raw_clip_uri:
+            raw_bytes = rt.object_store.get_bytes(run_rec.raw_clip_uri)
+            tmp_vid = rt.tmp_dir / f"rerun_{run_id}.mp4"
+            tmp_vid.write_bytes(raw_bytes)
+            src_path = tmp_vid
+        if src_path is None or not src_path.exists():
+            raise HTTPException(status_code=404, detail="Original video source for re-run not available")
+
+        site = rt.store.get_site(run_rec.site_id) or SiteConfig(site_id=run_rec.site_id, name="Local Site")
+        feed_rec = rt.store.get_feed(run_rec.feed_id) or FeedConfig(
+            feed_id=run_rec.feed_id,
+            site_id=run_rec.site_id,
+            name=run_rec.source_name,
+            source_type="file",
+            source_uri=rt.cipher.encrypt_uri(str(src_path)),
+            target_fps=max(5.0, run_rec.fps or 10.0),
+        )
+        feed_for_rerun = feed_rec.model_copy(update={"source_uri": rt.cipher.encrypt_uri(str(src_path))})
+
+        rt.graph_store.delete_run(run_id)
+        override_info = {
+            "domain_id": req.domain_id,
+            "sub_type": req.sub_type or domains_by_id[req.domain_id]["sub_types"][0]["id"],
+            "overridden_by": str(caller.get("sub", "operator")),
+            "overridden_at": datetime.now(UTC).isoformat(),
+        }
+        preserved_clf = dict(run_rec.domain_classification)
+        if not preserved_clf and run_rec.domain_id:
+            preserved_clf = {
+                "domain_id": run_rec.domain_id,
+                "domain_name": run_rec.domain_name,
+                "sub_type": run_rec.sub_type,
+                "sub_type_name": run_rec.sub_type_name,
+                "confidence": run_rec.domain_confidence,
+            }
+
+        run_feed_pipeline(
+            rt,
+            site,
+            feed_for_rerun,
+            run_id=run_id,
+            is_demo=run_rec.is_demo,
+            force_analysis_only=True,
+            domain_override=override_info,
+            existing_classifier_output=preserved_clf,
+        )
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "operator")),
+                action="domain_override_rerun",
+                resource_type="analysis_run",
+                resource_id=run_id,
+                details=override_info,
+            )
+        )
+        return get_run_results(run_id, caller)
+
     @app.get("/api/v1/runs/{run_id}/results")
     def get_run_results(run_id: str, _caller: AuthCaller) -> dict[str, Any]:
         run_rec = rt.store.get_analysis_run(run_id)
@@ -1063,7 +1182,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         graph = enrich_subgraph_louvain(raw_sub)
         playback_uri = run_rec.annotated_clip_uri or run_rec.raw_clip_uri
         return {
-            "run": run_rec.model_dump(mode="json"),
+            "run": run_rec.model_dump(mode="json", exclude={"source_uri_enc"}),
             "graph": graph,
             "annotated_clip_url": f"/api/v1/evidence/clips?uri={quote(playback_uri, safe='')}" if playback_uri else "",
             "raw_clip_url": f"/api/v1/evidence/clips?uri={quote(run_rec.raw_clip_uri, safe='')}" if run_rec.raw_clip_uri else "",
@@ -1084,7 +1203,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             return {
                 "mode": "analysis_only",
                 "run_id": latest_run.run_id,
-                "run": latest_run.model_dump(mode="json"),
+                "run": latest_run.model_dump(mode="json", exclude={"source_uri_enc"}),
                 "feed": {**feed.model_dump(mode="json"), "source_uri": rt.cipher.redact_uri(rt.cipher.decrypt_uri(feed.source_uri))},
                 "annotated_clip_uri": latest_run.annotated_clip_uri,
                 "annotated_clip_url": f"/api/v1/evidence/clips?uri={quote(playback_uri, safe='')}" if playback_uri else "",

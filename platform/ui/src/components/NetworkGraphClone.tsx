@@ -73,7 +73,32 @@ const REL_COLORS: Record<string, string> = {
   ENTERS_FRAME: "#22c55e",
   LEAVES_FRAME: "#94a3b8",
   ENTERED: "#d946ef",
+  CO_MOVES_WITH: "#2dd4bf",
+  PLAYS_WITH_BALL: "#fb923c",
+  PASSES_TO: "#facc15",
+  SAME_TEAM: "#60a5fa",
+  FOLLOWS: "#38bdf8",
+  VRU_NEAR_VEHICLE: "#f87171",
+  AT_BED: "#f472b6",
+  SEATED_AT: "#34d399",
+  OCCUPIES_SEAT: "#34d399",
+  USES_WORKSTATION: "#818cf8",
+  SHARES_TABLE: "#fbbf24",
+  APPROACHES_VEHICLE: "#fb7185",
+  WORKS_NEAR_VEHICLE: "#f97316",
+  WORKS_NEAR: "#22d3ee",
+  WALKS_NEAR_VEHICLE: "#f59e0b",
+  ATTENDS_BEDSIDE: "#c084fc",
+  CARRIES_LUGGAGE: "#4ade80",
 };
+
+const FALLBACK_REL_PALETTE = ["#38bdf8", "#a78bfa", "#fb7185", "#34d399", "#fbbf24", "#f472b6"];
+function relTypeColor(relType: string): string {
+  if (REL_COLORS[relType]) return REL_COLORS[relType];
+  let hash = 0;
+  for (let i = 0; i < relType.length; i++) hash = (hash * 31 + relType.charCodeAt(i)) >>> 0;
+  return FALLBACK_REL_PALETTE[hash % FALLBACK_REL_PALETTE.length];
+}
 
 function fmtMmSs(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -143,7 +168,8 @@ export default function NetworkGraphClone({
     scene: true,
     event: true,
   });
-  const [colorBy, setColorBy] = useState<ColorByMode>("category");
+  const [hiddenRelTypes, setHiddenRelTypes] = useState<Record<string, boolean>>({});
+  const [colorBy, setColorBy] = useState<ColorByMode>("relationship");
   const [density, setDensity] = useState<DensityPreset>("full");
   const [minConnections, setMinConnections] = useState(0);
   const [egoMode, setEgoMode] = useState(false);
@@ -171,6 +197,20 @@ export default function NetworkGraphClone({
     return { min, max: max === min ? min + 1000 : max };
   }, [edges]);
   const [timeWindowPct, setTimeWindowPct] = useState<[number, number]>([0, 100]);
+
+  const presentRelTypes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of edges) {
+      counts.set(e.rel_type, (counts.get(e.rel_type) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([rel_type, count]) => ({ rel_type, count, color: relTypeColor(rel_type) }))
+      .sort((a, b) => b.count - a.count || a.rel_type.localeCompare(b.rel_type));
+  }, [edges]);
+
+  useEffect(() => {
+    setHiddenRelTypes({});
+  }, [edges]);
 
   // '/' keyboard shortcut focuses search input cleanly
   useEffect(() => {
@@ -201,6 +241,7 @@ export default function NetworkGraphClone({
 
     const baseEdges = edges.filter((e) => {
       if (!visibleNodesById.has(e.src_id) || !visibleNodesById.has(e.dst_id)) return false;
+      if (hiddenRelTypes[e.rel_type]) return false;
       if (e.confidence < densityMin) return false;
       const ts = Date.parse(e.t_start);
       if (Number.isFinite(ts) && (ts < tMin || ts > tMax)) return false;
@@ -253,7 +294,7 @@ export default function NetworkGraphClone({
     const finalEdges = baseEdges.filter((e) => keepIds.has(e.src_id) && keepIds.has(e.dst_id));
 
     return { filteredNodes: finalNodes, filteredEdges: finalEdges, maxDegree: maxDeg, adjacency: adj };
-  }, [nodes, edges, activeCategories, cameraFilter, density, timeBounds, timeWindowPct, minConnections, egoMode, selectedNodeId, hopDepth]);
+  }, [nodes, edges, activeCategories, hiddenRelTypes, cameraFilter, density, timeBounds, timeWindowPct, minConnections, egoMode, selectedNodeId, hopDepth]);
 
   const selectedNode = useMemo(
     () => filteredNodes.find((n) => n.node_id === selectedNodeId) || nodes.find((n) => n.node_id === selectedNodeId) || null,
@@ -422,7 +463,7 @@ export default function NetworkGraphClone({
           : d.raw.basis_type === "semantic"
             ? "#f59e0b"
             : colorBy === "relationship"
-              ? REL_COLORS[d.raw.rel_type] || edgeStrokeColor(d.raw.confidence)
+              ? relTypeColor(d.raw.rel_type)
               : activeTimeSec != null && isEdgeActiveAtTime(d.raw)
                 ? "#d4a64a"
                 : edgeStrokeColor(d.raw.confidence)
@@ -811,7 +852,7 @@ export default function NetworkGraphClone({
       </div>
 
       {/* Collapsible Filters Bar */}
-      <div className="ng-filter-toggle-row">
+      <div className="ng-filter-toggle-row" style={{ flexWrap: "wrap", gap: 8 }}>
         <button className="ng-filter-toggle-btn" onClick={() => setFiltersOpen((o) => !o)}>
           <span>{filtersOpen ? "v" : ">"}</span>
           <span>FILTERS</span>
@@ -820,6 +861,31 @@ export default function NetworkGraphClone({
           {filteredNodes.length} nodes, {filteredEdges.length} links
           {communities.length > 0 ? ` · ${communities.length} clusters` : ""}
         </span>
+        {presentRelTypes.length > 0 && (
+          <div
+            data-testid="dynamic-edge-legend"
+            style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginLeft: "auto" }}
+            aria-label="Run edge type legend"
+          >
+            {presentRelTypes.map((rt) => {
+              const enabled = !hiddenRelTypes[rt.rel_type];
+              return (
+                <button
+                  key={rt.rel_type}
+                  type="button"
+                  data-testid={`legend-edge-${rt.rel_type}`}
+                  className={`ng-cat-pill ${enabled ? "active" : ""}`}
+                  style={{ fontSize: 10.5, padding: "2px 7px", borderColor: enabled ? rt.color : undefined, opacity: enabled ? 1 : 0.45 }}
+                  onClick={() => setHiddenRelTypes((prev) => ({ ...prev, [rt.rel_type]: !prev[rt.rel_type] }))}
+                  title={`Toggle ${rt.rel_type} edges (${rt.count})`}
+                >
+                  <span style={{ width: 8, height: 3, background: rt.color, display: "inline-block", borderRadius: 2 }} />
+                  {rt.rel_type} ({rt.count})
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Expandable Filter Panel (matches reference layout) */}
@@ -852,6 +918,28 @@ export default function NetworkGraphClone({
                 );
               })}
           </div>
+
+          {presentRelTypes.length > 0 && (
+            <div data-testid="edge-type-filter-pills" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>Edge types in run:</span>
+              {presentRelTypes.map((rt) => {
+                const on = !hiddenRelTypes[rt.rel_type];
+                return (
+                  <button
+                    key={rt.rel_type}
+                    type="button"
+                    data-testid={`edge-filter-${rt.rel_type}`}
+                    className={`ng-cat-pill ${on ? "active" : ""}`}
+                    style={{ borderColor: on ? rt.color : undefined, opacity: on ? 1 : 0.45 }}
+                    onClick={() => setHiddenRelTypes((prev) => ({ ...prev, [rt.rel_type]: !prev[rt.rel_type] }))}
+                  >
+                    <span style={{ width: 9, height: 3, background: rt.color, display: "inline-block" }} />
+                    {rt.rel_type} ({rt.count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <span style={{ fontSize: 12, color: "var(--muted)" }}>Color by:</span>
@@ -1036,6 +1124,27 @@ export default function NetworkGraphClone({
               COMMUNITY CLUSTER: <strong>Cluster #{(selectedNode.community_id ?? 0) + 1}</strong>
             </div>
 
+            {(() => {
+              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "vlm_description", "vlm_action", "vlm_model", "vlm_timestamp_sec"]);
+              const domAttrs = Object.entries(props).filter(([k, v]) => !skipKeys.has(k) && v !== null && v !== undefined && v !== "");
+              if (domAttrs.length === 0) return null;
+              return (
+                <div className="card" data-testid="node-domain-attrs" style={{ padding: 8, background: "var(--panel-elev)", fontSize: 11.5 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4, color: "var(--muted)", fontSize: 10.5, letterSpacing: "0.06em" }}>
+                    DOMAIN ATTRIBUTES
+                  </div>
+                  <div style={{ display: "grid", gap: 3 }}>
+                    {domAttrs.map(([k, v]) => (
+                      <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                        <span style={{ color: "var(--muted)" }}>{k}:</span>
+                        <code>{typeof v === "object" ? JSON.stringify(v) : String(v)}</code>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Optional Operator Annotation */}
             <div style={{ display: "flex", gap: 6 }}>
               <input
@@ -1092,6 +1201,11 @@ export default function NetworkGraphClone({
                       <span className="badge" style={{ padding: "1px 6px", fontSize: 10 }}>{edge.rel_type}</span>
                       <span>{(edge.frame_offset_ms / 1000).toFixed(1)}s</span>
                       {edge.observation_count && edge.observation_count > 1 && <span>({edge.observation_count}×)</span>}
+                      {edge.time_ranges && edge.time_ranges.length > 0 && (
+                        <span>
+                          [{edge.time_ranges.slice(0, 3).map((r) => `${fmtMmSs(r[0])}–${fmtMmSs(r[1])}`).join(", ")}]
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="ghost"
@@ -1141,6 +1255,12 @@ export default function NetworkGraphClone({
                 Time: <strong>{(selectedEdge.frame_offset_ms / 1000).toFixed(1)}s</strong>
                 {selectedEdge.duration_sec ? ` · Duration: ${selectedEdge.duration_sec.toFixed(1)}s` : ""}
                 {selectedEdge.observation_count ? ` · Count: ${selectedEdge.observation_count}` : ""}
+                {selectedEdge.time_ranges && selectedEdge.time_ranges.length > 0 && (
+                  <div>Windows: {selectedEdge.time_ranges.map((r) => `${fmtMmSs(r[0])}–${fmtMmSs(r[1])}`).join(", ")}</div>
+                )}
+                {selectedEdge.clip_uri && (
+                  <div style={{ wordBreak: "break-all" }}>Clip: <code>{selectedEdge.clip_uri}</code></div>
+                )}
               </div>
               {selectedEdge.clip_uri && (
                 <video

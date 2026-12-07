@@ -1,8 +1,63 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import NetworkGraphClone, { GraphEdge, GraphNode } from "./components/NetworkGraphClone";
 
-type MainTab = "analyze" | "graph" | "query" | "adv-legacy";
+type MainTab = "analyze" | "graph" | "query" | "adv-legacy" | "adv-registry";
 type FlowStep = 1 | 2 | 3;
+
+interface DomainSubType {
+  id: string;
+  name: string;
+  scene_cues?: string[];
+}
+
+interface DomainCatalogEntry {
+  id: string;
+  name: string;
+  is_fallback?: boolean;
+  sub_types: DomainSubType[];
+  description?: string;
+  licensing_and_ethics_notes?: string;
+}
+
+interface DomainSankeyData {
+  total_domains: number;
+  total_agents: number;
+  maturity_counts: Record<string, number>;
+  reuse_summary: {
+    agent_id: string;
+    name: string;
+    domains: string[];
+    maturity: string;
+    license: string;
+  }[];
+}
+
+interface AgentRanItem {
+  agent_id: string;
+  name: string;
+  maturity: string;
+  outputs_count: number;
+  basis?: string;
+  metrics?: Record<string, unknown>;
+}
+
+interface AgentSkippedItem {
+  agent_id: string;
+  name: string;
+  maturity: string;
+  reason: string;
+}
+
+interface AgentReport {
+  domain_id: string;
+  sub_type: string;
+  ran: AgentRanItem[];
+  skipped: AgentSkippedItem[];
+  not_applicable: { agent_id: string; name: string; reason: string }[];
+  ran_count: number;
+  skipped_count: number;
+  not_applicable_count: number;
+}
 
 interface AvailableVideo {
   label: string;
@@ -43,6 +98,24 @@ interface AnalysisRun {
   entity_count: number;
   edge_count: number;
   is_demo: boolean;
+  domain_id?: string;
+  domain_name?: string;
+  sub_type?: string;
+  sub_type_name?: string;
+  domain_confidence?: number;
+  domain_classification?: {
+    domain_id?: string;
+    domain_name?: string;
+    sub_type?: string;
+    sub_type_name?: string;
+    confidence?: number;
+    fallback_used?: boolean;
+    fallback_reason?: string;
+    top_domains?: { domain_id: string; domain_name: string; sub_type: string; confidence: number }[];
+    reasons?: string[];
+  };
+  domain_override?: { domain_id: string; sub_type: string; overridden_by?: string; overridden_at?: string } | null;
+  agent_report?: AgentReport;
 }
 
 interface HardwareVLM {
@@ -129,6 +202,12 @@ export default function App() {
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [communities, setCommunities] = useState<{ community_id: number; size: number }[]>([]);
+  const [domainsCatalog, setDomainsCatalog] = useState<DomainCatalogEntry[]>([]);
+  const [domainSankey, setDomainSankey] = useState<DomainSankeyData | null>(null);
+  const [overrideDomainId, setOverrideDomainId] = useState("general");
+  const [overrideSubType, setOverrideSubType] = useState("general_scene");
+  const [rerunBusy, setRerunBusy] = useState(false);
+  const [showNotApplicableAgents, setShowNotApplicableAgents] = useState(false);
 
   // Step 1: Upload / Choose Video
   const [selectedVideoPath, setSelectedVideoPath] = useState("");
@@ -236,6 +315,34 @@ export default function App() {
     setCommunities(data.graph?.communities || []);
     setVideoTimeSec(0);
     setNlResult(null);
+    setOverrideDomainId(data.run.domain_id || "general");
+    setOverrideSubType(data.run.sub_type || "general_scene");
+  }
+
+  async function rerunWithDomainOverride() {
+    if (!activeRunId || !authToken || rerunBusy) return;
+    setRerunBusy(true);
+    setAnalyzeError("");
+    try {
+      const resp = await fetch(`/api/v1/runs/${encodeURIComponent(activeRunId)}/rerun`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ domain_id: overrideDomainId, sub_type: overrideSubType }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        setAnalyzeError(body.detail || "Re-run with domain override failed");
+        return;
+      }
+      const data: RunResultsPayload = await resp.json();
+      setRunResults(data);
+      setNodes(data.graph?.nodes || []);
+      setEdges(data.graph?.edges || []);
+      setCommunities(data.graph?.communities || []);
+      setRuns((prev) => prev.map((r) => (r.run_id === data.run.run_id ? data.run : r)));
+    } finally {
+      setRerunBusy(false);
+    }
   }
 
   async function deleteSelectedRun(runId: string) {
@@ -327,11 +434,12 @@ export default function App() {
   async function loadAll(preferredRunId?: string, includeDemoOverride?: boolean) {
     if (!authToken) return;
     const useDemo = includeDemoOverride !== undefined ? includeDemoOverride : showDemoData;
-    const [capResp, avResp, runsResp, vlmResp] = await Promise.all([
+    const [capResp, avResp, runsResp, vlmResp, domResp] = await Promise.all([
       fetch("/api/v1/capabilities", { headers: authHeaders }),
       fetch("/api/v1/videos/available", { headers: authHeaders }),
       fetch(`/api/v1/runs?include_demo=${useDemo ? "true" : "false"}`, { headers: authHeaders }),
       fetch("/api/v1/vlm/config", { headers: authHeaders }),
+      fetch("/api/v1/domains", { headers: authHeaders }),
     ]);
     if (capResp.status === 401) {
       await signOut();
@@ -350,6 +458,11 @@ export default function App() {
       setVlmModelId(vc.model_id || "moondream:v2");
       setVlmAllowCloud(Boolean(vc.allow_cloud_vlm));
       setVlmHasSavedKey(Boolean(vc.has_api_key));
+    }
+    if (domResp.ok) {
+      const domBody = await domResp.json();
+      if (Array.isArray(domBody.domains)) setDomainsCatalog(domBody.domains);
+      if (domBody.sankey) setDomainSankey(domBody.sankey);
     }
     if (avResp.ok) {
       const vids: AvailableVideo[] = await avResp.json();
@@ -618,6 +731,14 @@ export default function App() {
             />
             DEMO
           </label>
+          <button
+            data-testid="advanced-registry-btn"
+            className="ghost"
+            style={{ fontSize: 11 }}
+            onClick={() => setTab(tab === "adv-registry" ? "analyze" : "adv-registry")}
+          >
+            {tab === "adv-registry" ? "Back to Analysis" : "Advanced"}
+          </button>
           {runs.length > 0 && tab === "analyze" && flowStep !== 3 && (
             <button className="ghost" style={{ fontSize: 12 }} onClick={() => setFlowStep(3)}>
               View Latest Results ({runs.length} run{runs.length === 1 ? "" : "s"})
@@ -951,6 +1072,92 @@ export default function App() {
                       <button className="ghost" onClick={() => setFlowStep(1)}>+ Analyze Another Video</button>
                     </div>
 
+                    {/* Domain Classification Header + Override + Audit */}
+                    <div className="card" data-testid="domain-header-card" style={{ marginBottom: 14 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <strong style={{ fontSize: 15 }}>
+                              Domain: {runResults.run.domain_name || runResults.run.domain_id || "general"} &gt;{" "}
+                              {runResults.run.sub_type_name || runResults.run.sub_type || "general scene"}
+                            </strong>
+                            <span className="badge">
+                              {Math.round((runResults.run.domain_confidence ?? 0) * 100)}% confidence
+                            </span>
+                            {runResults.run.domain_classification?.fallback_used && !runResults.run.domain_override && (
+                              <span className="badge" data-testid="general-fallback-badge">General Fallback</span>
+                            )}
+                            {runResults.run.domain_override && (
+                              <span className="badge" data-testid="domain-override-badge">
+                                Overridden (classifier suggested{" "}
+                                {runResults.run.domain_classification?.domain_id || "general"} &gt;{" "}
+                                {runResults.run.domain_classification?.sub_type || "general_scene"})
+                              </span>
+                            )}
+                          </div>
+
+                          {runResults.run.domain_classification?.top_domains && runResults.run.domain_classification.top_domains.length > 0 && (
+                            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 6, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                              <span>Top-2 classifier signals:</span>
+                              {runResults.run.domain_classification.top_domains.slice(0, 2).map((td, i) => (
+                                <span key={td.domain_id} className="badge">
+                                  #{i + 1} {td.domain_id} ({Math.round(td.confidence * 100)}%)
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {runResults.run.domain_classification?.reasons && runResults.run.domain_classification.reasons.length > 0 && (
+                            <ul data-testid="domain-reasons-list" style={{ margin: "8px 0 0 18px", padding: 0, fontSize: 12, color: "var(--muted)" }}>
+                              {runResults.run.domain_classification.reasons.map((r, i) => (
+                                <li key={i}>{r}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+
+                        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          <select
+                            data-testid="override-domain-select"
+                            value={overrideDomainId}
+                            onChange={(e) => {
+                              const nextDom = e.target.value;
+                              setOverrideDomainId(nextDom);
+                              const entry = domainsCatalog.find((d) => d.id === nextDom);
+                              if (entry && entry.sub_types.length > 0) {
+                                setOverrideSubType(entry.sub_types[0].id);
+                              }
+                            }}
+                          >
+                            {(domainsCatalog.length > 0
+                              ? domainsCatalog
+                              : [{ id: runResults.run.domain_id || "general", name: runResults.run.domain_name || "General", sub_types: [{ id: "general_scene", name: "general scene" }] }]
+                            ).map((d) => (
+                              <option key={d.id} value={d.id}>{d.name} ({d.id})</option>
+                            ))}
+                          </select>
+                          <select
+                            data-testid="override-subtype-select"
+                            value={overrideSubType}
+                            onChange={(e) => setOverrideSubType(e.target.value)}
+                          >
+                            {(domainsCatalog.find((d) => d.id === overrideDomainId)?.sub_types || [{ id: overrideSubType, name: overrideSubType }]).map((st) => (
+                              <option key={st.id} value={st.id}>{st.name}</option>
+                            ))}
+                          </select>
+                          <button
+                            data-testid="rerun-domain-btn"
+                            type="button"
+                            className="primary"
+                            disabled={rerunBusy}
+                            onClick={() => void rerunWithDomainOverride()}
+                          >
+                            {rerunBusy ? "Re-running..." : "Re-run with this domain"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="results-grid">
                       {/* Left Column: Annotated Video + Synchronized Slider + Data-Built Timeline Summary */}
                       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -1065,6 +1272,70 @@ export default function App() {
                         />
                       </div>
                     </div>
+
+                    {/* Agents Execution & Skip Report */}
+                    {runResults.run.agent_report && (
+                      <div className="card" data-testid="agent-report-section" style={{ marginTop: 14 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                          <strong>Agents Report ({runResults.run.domain_id} + general)</strong>
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            <span className="badge">Ran: {runResults.run.agent_report.ran_count}</span>
+                            <span className="badge">Skipped: {runResults.run.agent_report.skipped_count}</span>
+                            <button
+                              type="button"
+                              className="ghost"
+                              style={{ fontSize: 11 }}
+                              onClick={() => setShowNotApplicableAgents((v) => !v)}
+                            >
+                              Not Applicable: {runResults.run.agent_report.not_applicable_count} {showNotApplicableAgents ? "▲" : "▼"}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                          <div>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Ran (Real Executed Agents)</div>
+                            <div style={{ display: "grid", gap: 6 }}>
+                              {runResults.run.agent_report.ran.map((a) => (
+                                <div key={a.agent_id} data-testid={`agent-ran-${a.agent_id}`} style={{ fontSize: 12, padding: 8, borderRadius: 6, background: "var(--panel-elev)" }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+                                    <strong>{a.name}</strong>
+                                    <span className="badge">outputs: {a.outputs_count}</span>
+                                  </div>
+                                  {a.basis && <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}><code>{a.basis}</code></div>}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Skipped (Missing Requirements — Never Faked)</div>
+                            {runResults.run.agent_report.skipped.length === 0 ? (
+                              <div className="help-hint">No skipped agents for this domain.</div>
+                            ) : (
+                              <div style={{ display: "grid", gap: 6 }}>
+                                {runResults.run.agent_report.skipped.map((s) => (
+                                  <div key={s.agent_id} data-testid={`agent-skipped-${s.agent_id}`} style={{ fontSize: 12, padding: 8, borderRadius: 6, background: "var(--panel-elev)" }}>
+                                    <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+                                      <strong>{s.name}</strong>
+                                      <span className="badge">{s.maturity}</span>
+                                    </div>
+                                    <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>{s.reason}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {showNotApplicableAgents && (
+                          <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", fontSize: 11.5, color: "var(--muted)" }}>
+                            <strong>Other Domains (Not Selected for {runResults.run.domain_id}):</strong>{" "}
+                            {runResults.run.agent_report.not_applicable.map((n) => n.agent_id).join(", ")}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1152,6 +1423,41 @@ export default function App() {
                     </tbody>
                   </table>
                 )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "adv-registry" && (
+          <div className="card" data-testid="advanced-registry-view">
+            <h2>Advanced: Hierarchical Domain &amp; Agent Registry</h2>
+            <p className="help-hint">
+              Live declarative counts computed directly from <code>platform/registry/domains.yaml</code> and <code>platform/registry/domain_agents/*.yaml</code>. Kept off default navigation.
+            </p>
+            {domainSankey && (
+              <div style={{ display: "grid", gap: 14 }}>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <span className="badge">Domains: {domainSankey.total_domains}</span>
+                  <span className="badge">Total Agents: {domainSankey.total_agents}</span>
+                  {Object.entries(domainSankey.maturity_counts).map(([k, v]) => (
+                    <span key={k} className="badge">{k}: {v}</span>
+                  ))}
+                </div>
+                <table>
+                  <thead>
+                    <tr><th>Agent ID</th><th>Domains</th><th>Maturity</th><th>License</th></tr>
+                  </thead>
+                  <tbody>
+                    {domainSankey.reuse_summary.map((row) => (
+                      <tr key={row.agent_id}>
+                        <td><code>{row.agent_id}</code></td>
+                        <td>{row.domains.join(", ")}</td>
+                        <td><span className="badge">{row.maturity}</span></td>
+                        <td>{row.license}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

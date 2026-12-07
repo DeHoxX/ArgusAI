@@ -273,3 +273,71 @@ def test_domain_sankey_registry_counts(tmp_path: Path) -> None:
     r = client.get("/api/v1/catalog/sankey?scope=domains", headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 200
     assert r.json()["total_domains"] == 16
+
+
+def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path) -> None:
+    import time
+    import cv2
+
+    clip_path = tmp_path / "office_test.mp4"
+    writer = cv2.VideoWriter(str(clip_path), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (320, 180))
+    for i in range(15):
+        frame = np.full((180, 320, 3), 150, dtype=np.uint8)
+        cv2.rectangle(frame, (40 + i * 5, 40), (90 + i * 5, 140), (30, 80, 200), -1)
+        writer.write(frame)
+    writer.release()
+
+    rt = build_runtime(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "run_data",
+        settings=ArgusSettings(ARGUS_LEGACY_AGENT_MODE=False, ARGUS_VLM_PROVIDER="none"),
+    )
+    client = TestClient(create_app(rt))
+    tok = client.post(
+        "/api/v1/auth/bootstrap-admin", json={"username": "adm2", "password": "TestPass!2026"}
+    ).json()["access_token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    job = client.post(
+        "/api/v1/jobs/analyze",
+        headers=hdr,
+        json={
+            "feed_id": "feed-test-1",
+            "name": "Test Clip",
+            "source_type": "file",
+            "source_uri": str(clip_path),
+            "target_fps": 10.0,
+        },
+    ).json()
+    run_id = job["run_id"]
+    st = {}
+    for _ in range(150):
+        st = client.get(f"/api/v1/jobs/{job['job_id']}", headers=hdr).json()
+        if st["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    assert st.get("status") == "done", st
+
+    res1 = client.get(f"/api/v1/runs/{run_id}/results", headers=hdr)
+    assert res1.status_code == 200, res1.text
+    res1 = res1.json()
+    orig_domain = res1["run"]["domain_id"]
+    assert res1["run"]["domain_classification"]["domain_id"] == orig_domain
+    assert res1["run"]["agent_report"]["ran_count"] >= 6
+    assert any("skipped: needs" in s["reason"] for s in res1["run"]["agent_report"]["skipped"])
+
+    # Override to traffic_road > highway and verify audit preservation
+    rerun = client.post(
+        f"/api/v1/runs/{run_id}/rerun",
+        headers=hdr,
+        json={"domain_id": "traffic_road", "sub_type": "highway"},
+    )
+    assert rerun.status_code == 200
+    body2 = rerun.json()
+    assert body2["run"]["domain_id"] == "traffic_road"
+    assert body2["run"]["sub_type"] == "highway"
+    assert body2["run"]["domain_override"]["domain_id"] == "traffic_road"
+    assert body2["run"]["domain_classification"]["domain_id"] == orig_domain
+    assert any(r["agent_id"] == "traffic-directional-vehicle-count" for r in body2["run"]["agent_report"]["ran"])
+    assert any(s["agent_id"] == "traffic-plate-read-custom" for s in body2["run"]["agent_report"]["skipped"])
+

@@ -147,6 +147,15 @@ class AnalysisRunRecord(BaseModel):
     entity_count: int = 0
     edge_count: int = 0
     is_demo: bool = False
+    domain_id: str = "general"
+    domain_name: str = "General (Fallback)"
+    sub_type: str = "general_scene"
+    sub_type_name: str = "general scene"
+    domain_confidence: float = 0.0
+    domain_classification: dict[str, Any] = Field(default_factory=dict)
+    domain_override: dict[str, Any] | None = None
+    agent_report: dict[str, Any] = Field(default_factory=dict)
+    source_uri_enc: str = ""
 
 
 class ZonePolygon(BaseModel):

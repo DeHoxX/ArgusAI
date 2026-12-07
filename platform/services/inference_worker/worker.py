@@ -31,6 +31,8 @@ from services.inference_worker.detectors import (
     is_ir_grayscale,
 )
 from services.inference_worker.prompt_builder import render_prompt_template
+from services.inference_worker.domain_agents import aggregate_pair_edges, select_and_run_domain_agents
+from services.inference_worker.domain_classifier import classify_clip_domain, load_domain_registry
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
 from services.inference_worker.vlm_client import VLMProvider, blur_person_heads_jpeg
@@ -118,8 +120,10 @@ class InferencePipelineWorker:
         sampled_frames: list[SampledFrame],
         ring_buffer: ClipRingBuffer,
         progress_cb: Callable[[int, str], None] | None = None,
+        domain_override: dict[str, str] | None = None,
+        existing_classifier_output: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Analysis-only default pipeline: detector -> ByteKalmanTracker -> relationships -> annotated MP4 (+ optional real sequential VLM)."""
+        """Analysis-only default pipeline: detector -> ByteKalmanTracker -> domain classifier & agents -> graph (+ optional VLM)."""
         if not sampled_frames:
             return {
                 "run_id": run_id,
@@ -138,6 +142,14 @@ class InferencePipelineWorker:
                 "detector_model": self.detector.active_model_id,
                 "duration_sec": 0.0,
                 "fps": float(feed.target_fps),
+                "domain_id": "general",
+                "domain_name": "General (Fallback)",
+                "sub_type": "general_scene",
+                "sub_type_name": "general scene",
+                "domain_confidence": 0.0,
+                "domain_classification": {},
+                "domain_override": domain_override,
+                "agent_report": {"ran": [], "skipped": [], "not_applicable": [], "ran_count": 0, "skipped_count": 0, "not_applicable_count": 0},
             }
 
         self.byte_tracker.reset_feed(feed.feed_id)
@@ -372,12 +384,85 @@ class InferencePipelineWorker:
             finally:
                 self.vlm.unload_model()
 
+        # Level 1 & Level 2 Hierarchical Domain Classification (preserve prior output on manual override audit)
+        if progress_cb is not None:
+            progress_cb(88, "Classifying footage domain & running specialist agents...")
+
+        raw_cls_counts: dict[str, int] = {}
+        for pfd in per_frame_detections:
+            for d in pfd.get("detections", []):
+                lbl = str(d.get("label", ""))
+                if lbl:
+                    raw_cls_counts[lbl] = raw_cls_counts.get(lbl, 0) + 1
+
+        frames_bgr = [sf.image_bgr for sf in sampled_frames]
+        models_dir = getattr(getattr(self.detector, "onnx_yolox", None), "model_path", None)
+        models_cache = Path(models_dir).parent if models_dir else (Path(__file__).resolve().parents[3] / "models_cache")
+
+        if existing_classifier_output and existing_classifier_output.get("domain_id"):
+            classifier_dict = dict(existing_classifier_output)
+        else:
+            vlm_cap_texts = [str(c.get("caption", "")) for c in scene_captions] if scene_captions else []
+            clf_res = classify_clip_domain(
+                frames_bgr=frames_bgr,
+                tracks=tracks,
+                raw_class_counts=raw_cls_counts,
+                is_ir_hint=grayscale_flag,
+                vlm_captions=vlm_cap_texts,
+                vlm_active=(active_vlm_model != "none"),
+                models_cache_dir=models_cache,
+            )
+            classifier_dict = clf_res.to_dict()
+
+        domains_by_id = {str(d["id"]): d for d in load_domain_registry()}
+        if domain_override and domain_override.get("domain_id") in domains_by_id:
+            active_dom_id = str(domain_override["domain_id"])
+            dom_entry = domains_by_id[active_dom_id]
+            active_dom_name = str(dom_entry["name"])
+            sub_req = str(domain_override.get("sub_type") or "")
+            sub_match = next((s for s in dom_entry.get("sub_types", []) if s["id"] == sub_req), dom_entry["sub_types"][0])
+            active_sub_id = str(sub_match["id"])
+            active_sub_name = str(sub_match["name"])
+            active_conf = 1.0
+        else:
+            active_dom_id = str(classifier_dict.get("domain_id", "general"))
+            active_dom_name = str(classifier_dict.get("domain_name", "General (Fallback)"))
+            active_sub_id = str(classifier_dict.get("sub_type", "general_scene"))
+            active_sub_name = str(classifier_dict.get("sub_type_name", "general scene"))
+            active_conf = float(classifier_dict.get("confidence", 0.0))
+
+        # Level 3: Run domain-matched + general agents whose capabilities are met
+        node_id_by_track = {
+            n.track_id: n.node_id
+            for n in graph_data["nodes"]
+            if n.node_kind == "Entity" and n.track_id
+        }
+        agent_bundle = select_and_run_domain_agents(
+            run_id=run_id,
+            domain_id=active_dom_id,
+            sub_type=active_sub_id,
+            tracks=tracks,
+            node_id_by_track=node_id_by_track,
+            nodes=graph_data["nodes"],
+            frames_bgr=frames_bgr,
+            scene_cues=dict(classifier_dict.get("scene_cues", {})),
+            vlm_active=(active_vlm_model != "none"),
+            vlm_summary=vlm_summary,
+            clip_uri=annotated_clip_uri,
+            video_start_ts=t0_ts,
+            track_records_by_id=rec_by_id,
+            models_cache_dir=models_cache,
+        )
+        all_edges = aggregate_pair_edges(list(graph_data["edges"]) + list(agent_bundle.edges))
+        all_timeline = list(graph_data["timeline_items"]) + list(agent_bundle.timeline_items)
+        all_timeline.sort(key=lambda item: (float(item.get("t_start_sec", 0.0)), str(item.get("rel_type", ""))))
+
         return {
             "run_id": run_id,
             "nodes": graph_data["nodes"],
-            "edges": graph_data["edges"],
+            "edges": all_edges,
             "tracks": tracks,
-            "timeline_items": graph_data["timeline_items"],
+            "timeline_items": all_timeline,
             "scene_captions": scene_captions,
             "summary_text": graph_data["summary_text"],
             "vlm_summary": vlm_summary,
@@ -389,6 +474,14 @@ class InferencePipelineWorker:
             "detector_model": det_model_id,
             "duration_sec": round(total_duration_sec, 2),
             "fps": round(len(sampled_frames) / max(0.1, total_duration_sec), 2),
+            "domain_id": active_dom_id,
+            "domain_name": active_dom_name,
+            "sub_type": active_sub_id,
+            "sub_type_name": active_sub_name,
+            "domain_confidence": active_conf,
+            "domain_classification": classifier_dict,
+            "domain_override": domain_override,
+            "agent_report": agent_bundle.to_agent_report(),
         }
 
     def _is_mock_vlm(self) -> bool:
