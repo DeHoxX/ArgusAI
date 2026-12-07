@@ -20,7 +20,7 @@ from argus_common.storage import (
     ObjectStore,
     StateStore,
 )
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -303,7 +303,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         return target.model_dump(mode="json")
 
     @app.get("/api/v1/evidence/clips")
-    def stream_evidence_clip(uri: str = Query(...)) -> StreamingResponse:
+    def stream_evidence_clip(request: Request, uri: str = Query(...)) -> Response:
         decoded = unquote(uri)
         try:
             data = rt.object_store.get_bytes(decoded)
@@ -318,10 +318,30 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             )
         )
         media_type = "image/jpeg" if decoded.endswith(".jpg") else "video/mp4"
+        total = len(data)
+        range_header = request.headers.get("range")
+        if range_header and range_header.startswith("bytes="):
+            spec = range_header.replace("bytes=", "").split(",")[0].strip()
+            parts = spec.split("-")
+            start = int(parts[0]) if parts[0] else 0
+            end = int(parts[1]) if len(parts) > 1 and parts[1] else total - 1
+            start = max(0, min(start, total - 1))
+            end = max(start, min(end, total - 1))
+            chunk = data[start : end + 1]
+            return Response(
+                content=chunk,
+                status_code=206,
+                media_type=media_type,
+                headers={
+                    "Accept-Ranges": "bytes",
+                    "Content-Range": f"bytes {start}-{end}/{total}",
+                    "Content-Length": str(len(chunk)),
+                },
+            )
         return StreamingResponse(
             iter([data]),
             media_type=media_type,
-            headers={"Accept-Ranges": "bytes", "Content-Length": str(len(data))},
+            headers={"Accept-Ranges": "bytes", "Content-Length": str(total)},
         )
 
     @app.get("/api/v1/audit-logs")

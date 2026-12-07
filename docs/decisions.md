@@ -245,4 +245,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Phase 3 GPU/quantized INT8 fire & PPE ONNX model additions.
 - **Source**: Phase 2 Item 2 + OpenCV Zoo verification
 
+## D-018 — H.264 Evidence Transcoding (`imageio-ffmpeg`) & HTTP 206 Range Streaming
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 3)
+- **Status**: accepted
+- **Context**: Phase 1 `mp4v` (MPEG-4 Part 2) clips do not decode reliably in HTML5 `<video>` across Chromium/Edge browsers, and browsers require HTTP 206 `Range` requests for seeking/playback.
+- **Decision**:
+  1. Transcode flushed ring-buffer clips in `ClipRingBuffer.flush_mp4` to H.264 (`-c:v libx264 -pix_fmt yuv420p -movflags +faststart`) using the `ffmpeg` binary supplied by `imageio-ffmpeg` (`0.8.2`, `ffmpeg-win-x86_64-v9.0.2.exe`), with automatic fallback to `mp4v` if `ffmpeg` exits non-zero.
+  2. Added HTTP 206 `Range` byte-range support on `/api/v1/evidence/clips`.
+  3. Added an automated Playwright browser test (`tests/e2e/test_browser_playback.py`) using system Edge (`channel="msedge"`) since standalone Playwright browser binaries were not pre-downloaded.
+- **Licensing Note**: `imageio-ffmpeg` Python wrapper is BSD-2-Clause, while its bundled `ffmpeg` build includes `libx264` (GPLv2+). Because Argus invokes `ffmpeg` out-of-process as a subprocess and does not bundle `ffmpeg.exe` inside the git repository, our Apache-2.0 source remains clean; binary distributors packaging Argus should swap in a system LGPL/OpenH264 ffmpeg if GPL subprocess bundling is undesirable.
+- **Alternatives considered**: Shipping `ffmpeg` binary in git (violates no-large-binaries rule); Motion-JPEG streaming (breaks MP4 clip download/evidence spec).
+- **Reasoning**: Verified H.264 playback directly inside Chromium/Edge `<video>` (`readyState >= 2`, `duration > 0`, `320x240`).
+- **Code/files affected**: `platform/services/ingest/pipeline.py`, `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `tests/e2e/test_browser_playback.py`.
+- **Consequences and risks**: Adds ~100ms subprocess transcode overhead per flushed evidence clip.
+- **Revisit trigger**: Hardware NVENC or GStreamer/PyAV direct H.264 encoding in later phases.
+- **Source**: Phase 2 Item 3 + `imageio-ffmpeg` license verification
+
 

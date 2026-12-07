@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import cv2
+import imageio_ffmpeg
 import numpy as np
 from argus_common.observability import FRAMES_PROCESSED, get_logger
 from argus_common.storage import ObjectStore
@@ -53,13 +55,42 @@ class ClipRingBuffer:
             raise ValueError("ClipRingBuffer is empty")
 
         tmp_dir.mkdir(parents=True, exist_ok=True)
+        raw_mp4 = tmp_dir / f"{clip_id}_raw.mp4"
         mp4_path = tmp_dir / f"{clip_id}.mp4"
         h, w = frames[0][2].shape[:2]
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(str(mp4_path), fourcc, max(self._fps, 1.0), (w, h))
+        writer = cv2.VideoWriter(str(raw_mp4), fourcc, max(self._fps, 1.0), (w, h))
         for _idx, _ts, img in frames:
             writer.write(img)
         writer.release()
+
+        # Transcode to browser-compatible H.264 (yuv420p + faststart) via bundled ffmpeg
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        proc = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-i",
+                str(raw_mp4),
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-preset",
+                "ultrafast",
+                "-movflags",
+                "+faststart",
+                str(mp4_path),
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not mp4_path.exists():
+            logger.warning(
+                "H.264 transcode failed, falling back to raw mp4v",
+                extra={"extra_fields": {"stderr": proc.stderr.decode("utf-8", errors="ignore")[:300]}},
+            )
+            mp4_path = raw_mp4
 
         clip_key = f"clips/{site_id}/{feed_id}/{clip_id}.mp4"
         clip_uri = object_store.put_bytes(clip_key, mp4_path.read_bytes(), "video/mp4")

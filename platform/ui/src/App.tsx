@@ -185,6 +185,7 @@ export default function App() {
     });
 
     cyRef.current = cy;
+    (window as unknown as { __argusCy?: cytoscape.Core }).__argusCy = cy;
     return () => {
       cy.destroy();
       cyRef.current = null;
