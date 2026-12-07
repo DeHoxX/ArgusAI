@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import cytoscape from "cytoscape";
 
-type Tab = "graph" | "alerts" | "feeds" | "catalog" | "query";
+type Tab = "graph" | "alerts" | "feeds" | "catalog" | "sankey" | "query";
 
 interface GraphNode {
   node_id: string;
@@ -76,6 +76,12 @@ interface NLQueryResult {
   graph_edges: GraphEdge[];
 }
 
+interface SankeyData {
+  nodes: { id: string; label: string; column: number }[];
+  links: { source: string; target: string; value: number }[];
+  reuse_summary: { agent_id: string; category_id: string; tier: number; industry_count: number; industries: string[] }[];
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("graph");
   const [feeds, setFeeds] = useState<FeedConfig[]>([]);
@@ -83,6 +89,7 @@ export default function App() {
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [skills, setSkills] = useState<CapabilitySkill[]>([]);
+  const [sankey, setSankey] = useState<SankeyData | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
   const [nlQuestion, setNlQuestion] = useState("near_miss or fire at dock");
   const [nlResult, setNlResult] = useState<NLQueryResult | null>(null);
@@ -105,11 +112,12 @@ export default function App() {
     const params = new URLSearchParams({ min_confidence: String(minConf), window_start: since });
     if (feedFilter) params.set("feed_id", feedFilter);
 
-    const [fRes, aRes, gRes, sRes] = await Promise.all([
+    const [fRes, aRes, gRes, sRes, skRes] = await Promise.all([
       fetch("/api/v1/feeds"),
       fetch("/api/v1/alerts"),
       fetch(`/api/v1/graph/subgraph?${params.toString()}`),
-      fetch("/api/v1/catalog/capability-skills")
+      fetch("/api/v1/catalog/capability-skills"),
+      fetch("/api/v1/catalog/sankey")
     ]);
     if (fRes.ok) setFeeds(await fRes.json());
     if (aRes.ok) setAlerts(await aRes.json());
@@ -119,6 +127,7 @@ export default function App() {
       setEdges(data.edges || []);
     }
     if (sRes.ok) setSkills(await sRes.json());
+    if (skRes.ok) setSankey(await skRes.json());
   }
 
   useEffect(() => {
@@ -266,6 +275,9 @@ export default function App() {
           </button>
           <button className={`tab ${tab === "catalog" ? "active" : ""}`} onClick={() => setTab("catalog")}>
             Capability Skills ({skills.length})
+          </button>
+          <button className={`tab ${tab === "sankey" ? "active" : ""}`} onClick={() => setTab("sankey")}>
+            Sankey Reuse
           </button>
           <button className={`tab ${tab === "query" ? "active" : ""}`} onClick={() => setTab("query")}>
             NL Query
@@ -474,6 +486,82 @@ export default function App() {
               ))}
             </tbody>
           </table>
+        )}
+
+        {tab === "sankey" && sankey && (
+          <div style={{ display: "grid", gap: 14 }}>
+            <div className="inspector" style={{ overflowX: "auto" }}>
+              <h3>Cross-Industry Agent Reuse Flow (Industries → Categories → Top Reused Agents)</h3>
+              {(() => {
+                const cols = [0, 1, 2].map((c) => sankey.nodes.filter((n) => n.column === c));
+                const pos: Record<string, { x: number; y: number }> = {};
+                cols.forEach((list, cIdx) => {
+                  const x = 40 + cIdx * 360;
+                  list.forEach((n, idx) => {
+                    pos[n.id] = { x, y: 30 + idx * 32 };
+                  });
+                });
+                const svgHeight = Math.max(...cols.map((c) => c.length * 32 + 50), 320);
+                return (
+                  <svg width={980} height={svgHeight} style={{ display: "block" }}>
+                    {sankey.links.map((l, idx) => {
+                      const s = pos[l.source];
+                      const t = pos[l.target];
+                      if (!s || !t) return null;
+                      const x1 = s.x + 180;
+                      const y1 = s.y + 11;
+                      const x2 = t.x;
+                      const y2 = t.y + 11;
+                      const mx = (x1 + x2) / 2;
+                      return (
+                        <path
+                          key={idx}
+                          d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+                          fill="none"
+                          stroke="rgba(56, 189, 248, 0.28)"
+                          strokeWidth={Math.min(8, Math.max(1.5, l.value))}
+                        />
+                      );
+                    })}
+                    {sankey.nodes.map((n) => {
+                      const p = pos[n.id];
+                      if (!p) return null;
+                      return (
+                        <g key={n.id}>
+                          <rect x={p.x} y={p.y} width={180} height={22} rx={4} fill="#1e293b" stroke="#38bdf8" />
+                          <text x={p.x + 8} y={p.y + 15} fill="#e6edf7" fontSize="11">
+                            {n.label}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                );
+              })()}
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Agent ID</th>
+                  <th>Category</th>
+                  <th>Tier</th>
+                  <th>Reuse Count</th>
+                  <th>Supported Industries</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sankey.reuse_summary.slice(0, 20).map((r) => (
+                  <tr key={r.agent_id}>
+                    <td><code>{r.agent_id}</code></td>
+                    <td>{r.category_id}</td>
+                    <td>T{r.tier}</td>
+                    <td>{r.industry_count}</td>
+                    <td>{r.industries.join(", ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {tab === "query" && (

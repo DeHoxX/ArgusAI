@@ -343,4 +343,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Phase 3 semantic vector retrieval over shift summaries.
 - **Source**: Phase 2 Item 9
 
+## D-025 — Cross-Industry Reuse Sankey API & Pure-SVG UI Flow
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 10)
+- **Status**: accepted
+- **Context**: Users need to see how the 60 declarative agents across 10 categories are reused across industries.
+- **Decision**: Added `GET /api/v1/catalog/sankey` computing `Industries -> Categories -> Agents` nodes, weighted links, and `reuse_summary[]` directly from `compatibility.supported_industries`, paired with a zero-dependency responsive SVG Sankey flow + table in `platform/ui/`.
+- **Alternatives considered**: Adding `d3-sankey` + `@types/d3-sankey` (extra bundle weight for a straightforward 3-column flow).
+- **Reasoning**: Zero new JS dependencies, builds cleanly in TypeScript strict mode, and stays driven 100% by the declarative catalog.
+- **Code/files affected**: `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `tests/unit/test_sankey_catalog.py`.
+- **Consequences and risks**: Column 3 displays top 18 reused agents in the SVG to keep height legible while the table lists full reuse counts.
+- **Revisit trigger**: If interactive pan/zoom across all 200 agents inside the Sankey diagram is requested later.
+- **Source**: Phase 2 Item 10 & `docs/plan/14-ui-ux.md`
+
 

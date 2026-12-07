@@ -354,6 +354,54 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             out.append({**sk, "active_feed_count": len(matching_feeds), "active_feeds": matching_feeds})
         return out
 
+    @app.get("/api/v1/catalog/sankey")
+    def catalog_sankey() -> dict[str, Any]:
+        """Compute cross-industry reuse Sankey nodes and links (Industries -> Categories -> Agents)."""
+        agents = rt.store.list_agents(approved_only=True)
+        industries = [
+            i["industry_id"] for i in rt.store.list_industries() if i["industry_id"] != "generic-fallback"
+        ]
+        ind_cat_counts: dict[tuple[str, str], int] = {}
+        cat_agent_counts: dict[tuple[str, str], int] = {}
+        reuse_rows: list[dict[str, Any]] = []
+
+        for ag in agents:
+            aid = ag["metadata"]["agent_id"]
+            cat = ag["metadata"]["category_id"]
+            supp = ag["compatibility"]["supported_industries"]
+            matched_inds = industries if "*" in supp else [i for i in supp if i in industries]
+            for ind in matched_inds:
+                ind_cat_counts[(ind, cat)] = ind_cat_counts.get((ind, cat), 0) + 1
+            cat_agent_counts[(cat, aid)] = len(matched_inds)
+            reuse_rows.append(
+                {
+                    "agent_id": aid,
+                    "category_id": cat,
+                    "tier": ag["execution"]["tier"],
+                    "industry_count": len(matched_inds),
+                    "industries": matched_inds,
+                }
+            )
+
+        categories = sorted({a["metadata"]["category_id"] for a in agents})
+        reuse_rows.sort(key=lambda r: (-r["industry_count"], r["agent_id"]))
+        top_agents = [r["agent_id"] for r in reuse_rows[:18]]
+
+        nodes = (
+            [{"id": f"ind:{i}", "label": i, "column": 0} for i in industries]
+            + [{"id": f"cat:{c}", "label": c, "column": 1} for c in categories]
+            + [{"id": f"agt:{a}", "label": a, "column": 2} for a in top_agents]
+        )
+        links = [
+            {"source": f"ind:{ind}", "target": f"cat:{cat}", "value": val}
+            for (ind, cat), val in sorted(ind_cat_counts.items())
+        ] + [
+            {"source": f"cat:{cat}", "target": f"agt:{aid}", "value": val}
+            for (cat, aid), val in sorted(cat_agent_counts.items())
+            if aid in set(top_agents)
+        ]
+        return {"nodes": nodes, "links": links, "reuse_summary": reuse_rows}
+
     @app.get("/api/v1/alerts")
     def list_alerts(feed_id: str | None = None) -> list[dict[str, Any]]:
         return [a.model_dump(mode="json") for a in rt.store.list_alerts(feed_id=feed_id)]
