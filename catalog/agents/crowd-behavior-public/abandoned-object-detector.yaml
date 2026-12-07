@@ -34,7 +34,7 @@ triggers:
   min_confidence: 0.60
 compatibility:
   supported_industries: [retail, transportation, banking-finance, warehousing-logistics]
-  feed_types: [lobby, corridor, loading-dock, concourse]
+  feed_types: [lobby, corridor, loading-dock, concourse, retail-aisle]
   default_thresholds:
     dwell_sec: 60
     owner_separation_norm: 0.20

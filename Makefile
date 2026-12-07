@@ -9,7 +9,7 @@ test:
 	uv run pytest -v
 
 lint:
-	uv run ruff check platform tests scripts
+	uv run ruff check platform tests scripts evals
 
 run:
 	uv run python scripts/run_demo.py --serve

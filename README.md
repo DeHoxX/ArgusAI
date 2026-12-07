@@ -35,6 +35,24 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
    ```
    Open `http://127.0.0.1:8000` in your browser (status summary at `http://127.0.0.1:8000/status`, Prometheus metrics at `http://127.0.0.1:8000/metrics`).
 
+4. **Run the synthetic evaluation harness (precision, recall, F1, false-alarm rate, 100% graph provenance):**
+   ```powershell
+   uv run python scripts/run_eval.py
+   ```
+
+5. **Run the 42-feed local CPU soak & load benchmark:**
+   ```powershell
+   uv run python evals/benchmarks/soak_42_feeds.py --feeds 42 --cycles 2 --frames 20
+   ```
+
+---
+
+## Security & Authentication
+
+- **RBAC Auth (`ARGUS_AUTH_ENABLED=true`)**: All `/api/v1/*` routes enforce Bearer JWT authentication (`viewer`, `operator`, `analyst`, `analyst_reid`, `admin`) via `POST /api/v1/auth/login`.
+- **Feed Credential Encryption**: RTSP/source URIs are encrypted at rest in SQLite using AES-256-GCM (`ARGUS_ENCRYPTION_KEY` or local 0600 keyfile under `.argus_data/`) and redacted on API reads.
+- **Catalog Verification**: Optional HMAC-SHA256 manifest signing/verification (`sign_catalog_manifest` / `verify_catalog_manifest`) prevents tampered agent or skill definitions.
+
 ---
 
 ## Embedded Local Architecture

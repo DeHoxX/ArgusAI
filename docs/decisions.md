@@ -419,3 +419,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Scaling 42+ feeds to continuous >=2 FPS realtime will benefit from async clip encoding worker pool or multi-process worker sharding in Phase 3.
 - **Revisit trigger**: Phase 3 distributed/multi-worker ONNX execution or hardware video encoding.
 - **Source**: Phase 2 Item 14
+
+## D-030 — Synthetic Evaluation Harness and Clean-Clone Documentation
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 15)
+- **Status**: accepted
+- **Context**: Need an automated one-command evaluation harness measuring per-agent accuracy, false-alarm rate, and 100% graph edge provenance coverage alongside clean-clone local documentation.
+- **Decision**: Added tailored synthetic clip generation (`generate_eval_clip` in `evals/fixtures/sample_video.py`), `scripts/run_eval.py` (executable via `uv run python scripts/run_eval.py` or `make eval`), `tests/unit/test_eval_harness.py`, and fixed missing `retail-aisle` compatibility in `catalog/agents/crowd-behavior-public/abandoned-object-detector.yaml` discovered by the harness.
+- **Measured Eval Run Results** (`uv run python scripts/run_eval.py` over all 6 `clips_manifest.yaml` synthetic clips with `MockVLMProvider`):
+  - Precision: `1.0` | Recall: `1.0` | F1: `1.0` (`12 TP`, `0 FP`, `0 FN`)
+  - False Alarm Rate (`eval-synth-safe-01` + absent hazard classes): `0.0`
+  - Graph Provenance Coverage: `1.0` (`17/17` edges verified with non-empty `basis`, valid `basis_type`, `source_system`, and HTTP 200 playable evidence clip)
+- **Alternatives considered**: Curating non-synthetic copyrighted CCTV clips in git (prohibited by OQ-6 privacy/copyright rules and bloated repo size).
+- **Reasoning**: Deterministic synthetic fixtures verify pipeline precision/recall, false-alarm suppression, agent resolution rules, and graph provenance cleanly without committing binary media assets.
+- **Code/files affected**: `evals/fixtures/sample_video.py`, `catalog/agents/crowd-behavior-public/abandoned-object-detector.yaml`, `scripts/run_eval.py`, `tests/unit/test_eval_harness.py`, `README.md`, `Makefile`.
+- **Consequences and risks**: Synthetic colors/shapes do not replace domain-real CCTV generalization testing; live RTSP/MJPEG validation against real optical footage remains deferred to Phase 3 field evaluations.
+- **Revisit trigger**: Phase 3 privacy-redacted real optical evaluation clip contribution.
+- **Source**: Phase 2 Item 15 & `docs/plan/15-evals-testing.md`
