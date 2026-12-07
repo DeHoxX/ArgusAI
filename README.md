@@ -35,12 +35,25 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
    ```
    Open `http://127.0.0.1:8000` in your browser (status summary at `http://127.0.0.1:8000/status`, Prometheus metrics at `http://127.0.0.1:8000/metrics`).
 
-4. **Run the synthetic evaluation harness (precision, recall, F1, false-alarm rate, 100% graph provenance):**
+4. **Run the synthetic pipeline-correctness check:**
    ```powershell
    uv run python scripts/run_eval.py
    ```
+   > **Note on Evaluation**: `scripts/run_eval.py` runs over procedural synthetic fixtures and serves strictly as a **pipeline-correctness check**, **not** evidence of real-world CCTV accuracy.
 
-5. **Run the 42-feed local CPU soak & load benchmark:**
+5. **Evaluate your own real clips (privacy-local, gitignored):**
+   1. Drop `.mp4` / `.avi` / `.mkv` / `.mov` files into `evals/real_clips/` (gitignored; never committed).
+   2. Generate alerts and review sheets:
+      ```powershell
+      uv run python scripts/eval_real_clips.py
+      ```
+   3. Review `evals/real_clips/review_sheet.html` in your browser (or edit `evals/real_clips/review_sheet.csv` directly), marking each row `correct` or `false_alarm` and listing any `missed_events`. If using the HTML sheet, click **Download Marked CSV** to overwrite `evals/real_clips/review_sheet.csv`.
+   4. Compute per-agent precision/recall into local `evals/agent_scorecard.json`:
+      ```powershell
+      uv run python scripts/eval_real_clips.py --score
+      ```
+
+6. **Run the 42-feed local CPU soak & load benchmark:**
    ```powershell
    uv run python evals/benchmarks/soak_42_feeds.py --feeds 42 --cycles 2 --frames 20
    ```

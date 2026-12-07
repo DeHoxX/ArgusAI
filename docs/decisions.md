@@ -475,3 +475,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: `AgentResolver` schedules only the 19 enabled (`real_detector` + `vlm_dependent`) agents by default; contributors wanting to test experimental specs must pass `include_experimental=True` or graduate them with permissive weights and evals.
 - **Revisit trigger**: When verified Apache-2.0/MIT fire, PPE, or fall ONNX weights are cached and evaluated on real optical clips.
 - **Source**: Phase 2.5 Stage A2
+
+## D-033 — Private Real-Clip Intake Workflow and Local Scorecard (Stage A3)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2.5 (Stage A3)
+- **Status**: accepted
+- **Context**: Needed a workflow for evaluating user-supplied real optical clips safely without ever committing private footage or fabricated metrics, while clearly separating synthetic pipeline checks from empirical accuracy.
+- **Decision**: Added gitignored `evals/real_clips/` and `evals/agent_scorecard.json`; implemented `scripts/eval_real_clips.py` (processes clips -> emits CSV + interactive self-contained HTML review sheet with CSV download; `--score` computes per-agent precision/recall into `evals/agent_scorecard.json`). Updated `README.md` to document exact usage and clarify that `scripts/run_eval.py` synthetic `precision=1.0` metrics verify pipeline wiring rather than real CCTV accuracy.
+- **Empty-Folder Observation**: Executing `uv run python scripts/eval_real_clips.py` on this repository returned `{"status": "empty", "clips_found": 0}` as expected; zero real-clip scores were fabricated.
+- **Alternatives considered**: Bundling sample public webcams/CCTV frames inside git (risks PII/copyright exposure and confuses synthetic benchmarks with empirical calibration).
+- **Reasoning**: Keeps real customer footage, verdicts, and calibration scorecards strictly local and privacy-preserving while offering one-command review tooling.
+- **Code/files affected**: `.gitignore`, `evals/real_clips/.gitkeep`, `scripts/eval_real_clips.py`, `tests/unit/test_real_clip_intake.py`, `README.md`.
+- **Consequences and risks**: Real-world per-agent accuracy awaits operator feedback on `evals/real_clips/`.
+- **Revisit trigger**: Adding pre-blurred CC0 optical benchmarks or VLM calibration datasets.
+- **Source**: Phase 2.5 Stage A3

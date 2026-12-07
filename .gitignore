@@ -19,6 +19,9 @@ platform/ui/dist/
 *.db-shm
 *.sqlite3
 evals/fixtures/*.mp4
+evals/real_clips/*
+!evals/real_clips/.gitkeep
+evals/agent_scorecard.json
 models_cache/
 
 # OS
