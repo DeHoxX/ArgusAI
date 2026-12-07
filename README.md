@@ -24,7 +24,13 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
    uv sync --extra dev; cd platform/ui; npm install; npm run build; cd ../..
    ```
 
-2. **Run the full test suite (one command):**
+2. **(Optional) Download Apache-2.0 ONNX CPU models (`yolox_s`, `person_det`, `pose_mp`):**
+   ```powershell
+   uv run python scripts/download_models.py --benchmark
+   ```
+   *(Without `models_cache/`, Argus runs seamlessly via its zero-weight CPU fallback detector; downloading enables `OnnxYoloxDetector` CPU inference.)*
+
+3. **Run the full test suite (one command):**
    ```powershell
    uv run pytest -v
    ```

@@ -523,3 +523,22 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Login rate-limit state is in-memory per Gateway process; acceptable for single-node local deployment.
 - **Revisit trigger**: Multi-worker deployment or external OIDC/SSO enterprise IdP integration.
 - **Source**: Phase 2.5 Stage A5
+
+## D-036 — Stage A Clean-Clone Verification and README Gap Fix (Stage A6 / Gate)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2.5 (Stage A6 Gate)
+- **Status**: accepted
+- **Context**: Required end-to-end clean-clone verification from `origin` following `README.md` strictly before entering Stage B (Phase 3 public release).
+- **Clean-Clone Observations** (fresh clone into `%TEMP%\argus_clean_clone_20261207124958`):
+  - `uv sync --extra dev`: 56 packages installed cleanly in `1.82s`.
+  - `cd platform/ui && npm install && npm run build`: 69 packages installed in `5s`, UI compiled cleanly in `2.35s`.
+  - `uv run ruff check platform tests scripts evals`: `All checks passed!`.
+  - `uv run pytest -v`: **`47 passed, 1 skipped` in 83.66s**. The 1 skipped case (`test_onnx_yolox_cpu_detector_and_checksum`) skipped because `models_cache/yolox_s.onnx` is gitignored and `README.md` omitted the optional `uv run python scripts/download_models.py --benchmark` step.
+  - `uv run python scripts/run_demo.py`: succeeded (`site-wh-demo`, `warehousing-logistics`, `5` feeds, `60` agents, `157` events, `25` alerts, `47` graph nodes, `52` edges).
+- **Decision**: Added optional `scripts/download_models.py --benchmark` documentation directly to `README.md` Quick Start and noted clean fallback when `models_cache/` is absent.
+- **Alternatives considered**: Bundling 40 MB+ binary `.onnx` files in git (prohibited by weight/repo hygiene policy).
+- **Reasoning**: Makes the clean-clone experience completely transparent and matches actual clean-clone test behavior.
+- **Code/files affected**: `README.md`, `docs/decisions.md`.
+- **Consequences and risks**: Re-validated clean clone works end-to-end zero-Docker on Windows CPU.
+- **Revisit trigger**: Stage B final clean-clone verification (B5).
+- **Source**: Phase 2.5 Stage A6 Gate
