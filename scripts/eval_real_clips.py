@@ -111,6 +111,7 @@ def _render_review_html(rows: list[dict[str, Any]], clips: list[Path]) -> str:
 def evaluate_real_clips(
     clips_dir: Path | None = None,
     work_dir: Path | None = None,
+    settings: ArgusSettings | None = None,
 ) -> dict[str, Any]:
     """Run pipeline over all videos in evals/real_clips/ and emit CSV + HTML review sheets."""
     target_dir = clips_dir or (REPO_ROOT / "evals" / "real_clips")
@@ -134,13 +135,17 @@ def evaluate_real_clips(
         runtime_dir = work_dir
 
     try:
-        settings = ArgusSettings(ARGUS_DEVICE="cpu")
-        rt = build_runtime(repo_root=REPO_ROOT, data_dir=runtime_dir / "data", settings=settings)
+        cfg = settings or ArgusSettings(ARGUS_DEVICE="cpu")
+        rt = build_runtime(repo_root=REPO_ROOT, data_dir=runtime_dir / "data", settings=cfg)
         site = SiteConfig(site_id="real-eval-site", name="Real Clips Review Site")
         rt.store.upsert_site(site)
 
+        output_root = target_dir / "output"
+        output_root.mkdir(parents=True, exist_ok=True)
+
         review_rows: list[dict[str, Any]] = []
         per_agent_counts: dict[str, int] = {}
+        clip_summaries: list[dict[str, Any]] = []
         for idx, clip_path in enumerate(clips, start=1):
             feed = FeedConfig(
                 feed_id=f"real-clip-{idx:03d}",
@@ -148,13 +153,54 @@ def evaluate_real_clips(
                 name=clip_path.stem.replace("_", " "),
                 source_type="file",
                 source_uri=str(clip_path.resolve()),
-                target_fps=5.0,
+                target_fps=2.0,
             )
             rt.store.upsert_feed(feed)
-            run_feed_pipeline(rt, site, feed)
-            events = rt.store.list_events(feed_id=feed.feed_id, limit=500)
+            pipe_res = run_feed_pipeline(rt, site, feed)
+            events = rt.store.list_events(feed_id=feed.feed_id, limit=2000)
+            feed_alerts = [
+                a.model_dump(mode="json")
+                for a in sorted(rt.store.list_alerts(feed_id=feed.feed_id, limit=500), key=lambda x: x.frame_offset_ms)
+            ]
+            sub = rt.graph_store.query_subgraph(feed_id=feed.feed_id, min_confidence=0.0, limit=500)
+
+            clip_out_dir = output_root / clip_path.stem
+            frames_dir = clip_out_dir / "frames"
+            frames_dir.mkdir(parents=True, exist_ok=True)
+
+            ann_uri = str(pipe_res.get("annotated_clip_uri") or "")
+            ann_mp4_path = clip_out_dir / "annotated.mp4"
+            saved_keyframes: list[str] = []
+            if ann_uri:
+                rt.clip_encoder.wait_for_uri(ann_uri, timeout=20.0)
+                try:
+                    ann_bytes = rt.object_store.get_bytes(ann_uri)
+                    ann_mp4_path.write_bytes(ann_bytes)
+                    import cv2
+
+                    cap = cv2.VideoCapture(str(ann_mp4_path))
+                    total_ann = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                    pick_indices = sorted({0, total_ann // 2, max(0, total_ann - 1)}) if total_ann > 0 else []
+                    for pos in pick_indices:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, pos)
+                        ok_fr, fr_img = cap.read()
+                        if ok_fr:
+                            kf_out = frames_dir / f"frame_{pos:03d}.jpg"
+                            cv2.imwrite(str(kf_out), fr_img)
+                            saved_keyframes.append(str(kf_out))
+                    cap.release()
+                except FileNotFoundError:
+                    pass
+
+            label_counts: dict[str, int] = {}
+            tracks_by_label: dict[str, set[str]] = {}
+            models_used: set[str] = set()
             for ev in events:
                 per_agent_counts[ev.agent_id] = per_agent_counts.get(ev.agent_id, 0) + 1
+                models_used.add(ev.provenance.model_id)
+                for ent in ev.entities:
+                    label_counts[ent.label] = label_counts.get(ent.label, 0) + 1
+                    tracks_by_label.setdefault(ent.label, set()).add(ent.track_id)
                 review_rows.append(
                     {
                         "clip_file": clip_path.name,
@@ -171,6 +217,67 @@ def evaluate_real_clips(
                     }
                 )
 
+            (clip_out_dir / "alerts.json").write_text(json.dumps(feed_alerts, indent=2), encoding="utf-8")
+            (clip_out_dir / "graph.json").write_text(json.dumps(sub, indent=2), encoding="utf-8")
+
+            unique_tracks = {lbl: len(tids) for lbl, tids in sorted(tracks_by_label.items())}
+            report_lines = [
+                f"# Real Clip Analysis Report: `{clip_path.name}`",
+                "",
+                f"- **Feed ID**: `{feed.feed_id}`",
+                f"- **Active Detector**: `{pipe_res.get('active_detector_model', 'unknown')}`",
+                f"- **VLM Status**: `{pipe_res.get('vlm_mode', 'mock')}` (when `mock`, alerts are marked `unverified (mock VLM)`)",
+                f"- **Models Stamped in Events**: `{', '.join(sorted(models_used)) or 'none'}`",
+                f"- **Frames Sampled After Motion Gate**: `{pipe_res.get('samples_processed', 0)}`",
+                f"- **Total Detection Events**: `{len(events)}`",
+                f"- **Entity Mentions by Label**: `{json.dumps(label_counts)}`",
+                f"- **Unique Track IDs by Label**: `{json.dumps(unique_tracks)}`",
+                f"- **Alerts Emitted**: `{len(feed_alerts)}`",
+                f"- **Graph Size**: `{len(sub.get('nodes', []))}` nodes, `{len(sub.get('edges', []))}` edges",
+                f"- **Annotated MP4**: `{ann_mp4_path.name if ann_mp4_path.exists() else 'none'}`",
+                "",
+                "## Alerts List",
+                "",
+            ]
+            if not feed_alerts:
+                report_lines.append("No alerts triggered on this clip.")
+            else:
+                for al in feed_alerts:
+                    report_lines.append(
+                        f"- **[{al['severity'].upper()}]** `{al['event_type']}` | `{al['verification_status']}` | "
+                        f"t=`{al['frame_offset_ms']/1000:.2f}s` | count=`{al['event_count']}` | conf=`{al['peak_confidence']}` — {al['summary']}"
+                    )
+            (clip_out_dir / "report.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+
+            clip_summaries.append(
+                {
+                    "clip_file": clip_path.name,
+                    "feed_id": feed.feed_id,
+                    "active_detector_model": pipe_res.get("active_detector_model"),
+                    "models_in_events": sorted(models_used),
+                    "samples_processed": pipe_res.get("samples_processed"),
+                    "events_count": len(events),
+                    "entity_mentions": label_counts,
+                    "unique_tracks": unique_tracks,
+                    "alerts_count": len(feed_alerts),
+                    "alerts": [
+                        {
+                            "event_type": a["event_type"],
+                            "severity": a["severity"],
+                            "verification_status": a["verification_status"],
+                            "frame_offset_ms": a["frame_offset_ms"],
+                            "count": a["event_count"],
+                        }
+                        for a in feed_alerts
+                    ],
+                    "graph_nodes": len(sub.get("nodes", [])),
+                    "graph_edges": len(sub.get("edges", [])),
+                    "output_dir": str(clip_out_dir),
+                    "annotated_mp4_exists": ann_mp4_path.exists(),
+                    "keyframes": saved_keyframes,
+                }
+            )
+
         csv_path = target_dir / "review_sheet.csv"
         with csv_path.open("w", encoding="utf-8", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
@@ -186,6 +293,7 @@ def evaluate_real_clips(
             "clips_found": len(clips),
             "events_emitted": len(review_rows),
             "events_per_agent": per_agent_counts,
+            "clip_outputs": clip_summaries,
             "review_csv": str(csv_path),
             "review_html": str(html_path),
         }

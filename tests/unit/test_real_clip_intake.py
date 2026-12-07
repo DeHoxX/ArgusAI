@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from argus_common.config import ArgusSettings
+
 from evals.fixtures.sample_video import generate_synthetic_warehouse_mp4
 from scripts.eval_real_clips import evaluate_real_clips, score_review_sheet
 
@@ -20,7 +22,15 @@ def test_real_clips_review_sheet_and_scorecard_computation(tmp_path: Path) -> No
     clips_dir.mkdir(parents=True)
     generate_synthetic_warehouse_mp4(clips_dir / "sample_dock.mp4", num_frames=24)
 
-    res = evaluate_real_clips(clips_dir=clips_dir, work_dir=tmp_path / "work")
+    res = evaluate_real_clips(
+        clips_dir=clips_dir,
+        work_dir=tmp_path / "work",
+        settings=ArgusSettings(
+            ARGUS_DEVICE="cpu",
+            ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
+            ARGUS_DISABLE_ONNX_FOR_TESTS=True,
+        ),
+    )
     assert res["status"] == "reviewed_ready"
     assert res["clips_found"] == 1
     assert res["events_emitted"] >= 1

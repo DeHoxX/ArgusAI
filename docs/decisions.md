@@ -655,3 +655,24 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Synthetic-rectangle fixtures (`run_eval.py`, `test_phase1_pipeline.py`) explicitly opt into heuristic fallback; real footage never runs HSV heuristics when ONNX weights exist.
 - **Revisit trigger**: Adding Apache-2.0 dedicated fire/smoke, PPE, and fall ONNX weights.
 - **Source**: Item 3 backend remediation
+
+
+## D-044 — Real-Clip Output Pipeline & Empirical Findings on OpenCV Apache-2.0 Footage (Item 3)
+- **Date**: 2026-12-07
+- **Phase**: Post-Release Redesign (Item 3)
+- **Status**: accepted
+- **Context**: Needed real non-synthetic video testing producing annotated H.264 MP4s (boxes, track IDs, labels), alerts, graph outputs, and honest visual false-positive inspection without committing video binaries to git.
+- **Decision**:
+  - Updated `scripts/eval_real_clips.py` to export per-clip folders under gitignored `evals/real_clips/output/<clip_stem>/` containing `annotated.mp4`, `alerts.json`, `graph.json`, `report.md`, and `frames/*.jpg` keyframes.
+  - Downloaded and evaluated three Apache-2.0 OpenCV videos locally in gitignored `evals/real_clips/`: `vtest.avi` (795 frames outdoor pedestrian CCTV), `tree.avi` (68 frames swaying outdoor foliage negative control), and `VID00003-20100701-2204.avi` (1,179 frames nighttime fireworks).
+  - **Recorded Real-Clip Observations (pure `yolox-s-coco` ONNX, `MockVLMProvider`)**:
+    - `tree.avi`: `10` sampled frames -> `0` detections, `0` false alerts.
+    - `VID00003-20100701-2204.avi`: `78` sampled frames -> `0` detections, `0` false alerts.
+    - `vtest.avi`: `158` sampled frames -> `200` events (`models_in_events=["yolox-s-coco"]`), `550` `person` mentions, `101` `car` mentions, `100` `truck` mentions (`unique_tracks: person=190, car=2, truck=1`), `193` graph nodes, `424` graph edges, `0` false forklifts/fires/PPE alarms.
+    - **Visual Review of `vtest/frames/*.jpg`**: Parked white delivery van (`truck #trk-t-5`) and parked blue `car` top-right plus walking pedestrians (`0.72–0.88` confidence) are tightly boxed; at `2 FPS` sampling (`0.5s` step), `IoUTracker` (`iou_thresh=0.25`) splits moving pedestrians into `190` unique track IDs across `158` frames (`person=190` vs ~10 actual distinct people), which is reported honestly without claiming real-world precision/recall (no ground-truth dataset).
+- **Alternatives considered**: Bundling external MP4s inside git (violates repo cleanliness and `clip-privacy-rules.md`).
+- **Reasoning**: Proves strict ONNX-only detection eliminates synthetic heuristic false positives on real outdoor footage while surfacing real tracker ID fragmentation honestly.
+- **Code/files affected**: `scripts/eval_real_clips.py`, `tests/unit/test_real_clip_intake.py`, `docs/decisions.md`.
+- **Consequences and risks**: Ground-truth precision/recall on real CCTV remains unmeasured until labeled real annotations are added locally.
+- **Revisit trigger**: Adding Kalman/SORT velocity prediction or higher sample FPS (>= 5 FPS) for crowded outdoor pedestrian tracking.
+- **Source**: Item 3 real-footage verification
