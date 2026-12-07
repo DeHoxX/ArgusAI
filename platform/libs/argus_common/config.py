@@ -24,7 +24,8 @@ class ArgusSettings(BaseSettings):
     vlm_provider: Literal["mock", "local_http", "cloud_http"] = Field(
         default="mock", alias="ARGUS_VLM_PROVIDER"
     )
-    vlm_endpoint: str = Field(default="http://localhost:8081/v1", alias="ARGUS_VLM_ENDPOINT")
+    vlm_endpoint: str = Field(default="http://127.0.0.1:11434/v1", alias="ARGUS_VLM_ENDPOINT")
+    vlm_model: str = Field(default="moondream:v2", alias="ARGUS_VLM_MODEL")
     allow_cloud_vlm: bool = Field(default=False, alias="ARGUS_ALLOW_CLOUD_VLM")
     reid_opt_in: bool = Field(default=False, alias="ARGUS_REID_OPT_IN")
     license_policy: Literal["permissive_or_copyleft", "commercial_only"] = Field(

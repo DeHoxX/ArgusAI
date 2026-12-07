@@ -128,6 +128,28 @@ models:
     enabled_by_default: true
     version: "2.8.1"
 
+  - model_id: moondream-v2
+    model_type: vlm
+    runtime: ollama
+    vram_mb: 0
+    ram_mb: 2600
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: true
+    version: "v2"
+    notes: "Lightweight Apache-2.0 vision-language model (~1.7 GB download, ~2.6 GB RAM via Ollama/llama.cpp); automatic fallback to MockVLMProvider when unavailable."
+
+  - model_id: qwen2.5vl-3b
+    model_type: vlm
+    runtime: ollama
+    vram_mb: 0
+    ram_mb: 6144
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: true
+    version: "3b"
+    notes: "Recommended Apache-2.0 local VLM (~3.2 GB download) on hosts with >=12 GB RAM and >=6 GB free headroom."
+
   - model_id: qwen2.5-vl-7b
     model_type: vlm
     runtime: vllm

@@ -90,6 +90,7 @@ export default function App() {
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [skills, setSkills] = useState<CapabilitySkill[]>([]);
   const [sankey, setSankey] = useState<SankeyData | null>(null);
+  const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; fallback_active: boolean; reason?: string } | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
   const [token, setToken] = useState<string>("");
   const [role, setRole] = useState<string>("operator");
@@ -130,12 +131,13 @@ export default function App() {
     const params = new URLSearchParams({ min_confidence: String(minConf), window_start: since });
     if (feedFilter) params.set("feed_id", feedFilter);
 
-    const [fRes, aRes, gRes, sRes, skRes] = await Promise.all([
+    const [fRes, aRes, gRes, sRes, skRes, vRes] = await Promise.all([
       fetch("/api/v1/feeds", { headers: authHeaders }),
       fetch("/api/v1/alerts", { headers: authHeaders }),
       fetch(`/api/v1/graph/subgraph?${params.toString()}`, { headers: authHeaders }),
       fetch("/api/v1/catalog/capability-skills", { headers: authHeaders }),
-      fetch("/api/v1/catalog/sankey", { headers: authHeaders })
+      fetch("/api/v1/catalog/sankey", { headers: authHeaders }),
+      fetch("/api/v1/vlm/status", { headers: authHeaders })
     ]);
     if (fRes.ok) setFeeds(await fRes.json());
     if (aRes.ok) setAlerts(await aRes.json());
@@ -146,6 +148,7 @@ export default function App() {
     }
     if (sRes.ok) setSkills(await sRes.json());
     if (skRes.ok) setSankey(await skRes.json());
+    if (vRes.ok) setVlmStatus(await vRes.json());
   }
 
   useEffect(() => {
@@ -283,7 +286,25 @@ export default function App() {
   return (
     <div>
       <header className="topbar">
-        <div className="brand">ARGUS · Video Intelligence (Phase 2)</div>
+        <div className="brand">
+          ARGUS · Video Intelligence{" "}
+          <span
+            data-testid="vlm-status-badge"
+            title={vlmStatus?.reason || "VLM provider status"}
+            style={{
+              marginLeft: 10,
+              padding: "2px 8px",
+              borderRadius: 999,
+              fontSize: 12,
+              background: vlmStatus?.mode === "real" ? "#065f46" : "#78350f",
+              color: vlmStatus?.mode === "real" ? "#a7f3d0" : "#fde68a",
+              border: "1px solid currentColor"
+            }}
+          >
+            VLM: {vlmStatus?.mode || "mock"}
+            {vlmStatus?.mode === "real" ? ` (${vlmStatus.model_id})` : ""}
+          </span>
+        </div>
         <div className="tabs">
           <select
             value={role}

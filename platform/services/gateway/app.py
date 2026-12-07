@@ -30,7 +30,12 @@ from pydantic import BaseModel, Field
 from services.alert_engine.engine import AlertEngine
 from services.event_writer.writer import EventStoreWriter
 from services.graph_builder.builder import GraphBuilder
-from services.inference_worker.vlm_client import HttpVLMProvider, MockVLMProvider, VLMProvider
+from services.inference_worker.vlm_client import (
+    HttpVLMProvider,
+    MockVLMProvider,
+    ResilientVLMProvider,
+    VLMProvider,
+)
 from services.inference_worker.worker import InferencePipelineWorker
 from services.ingest.pipeline import (
     ClipRingBuffer,
@@ -112,12 +117,16 @@ def build_runtime(
     cipher = CredentialCipher(key_env=cfg.encryption_key, key_path=runtime_dir / ".enc_key")
 
     if cfg.vlm_provider == "mock":
-        vlm: VLMProvider = MockVLMProvider()
+        vlm: VLMProvider = ResilientVLMProvider(primary=None, fallback=MockVLMProvider(), configured_mode="mock")
     else:
-        vlm = HttpVLMProvider(
+        primary_vlm = HttpVLMProvider(
             endpoint=cfg.vlm_endpoint,
+            model_id=cfg.vlm_model,
             allow_cloud_vlm=cfg.allow_cloud_vlm,
             api_key=os.getenv("ARGUS_VLM_API_KEY", ""),
+        )
+        vlm = ResilientVLMProvider(
+            primary=primary_vlm, fallback=MockVLMProvider(), configured_mode=cfg.vlm_provider
         )
 
     catalog_dir = root / "catalog"
@@ -302,6 +311,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             "status": "ready",
             "mode": "local-embedded",
             "approved_agents": len(rt.store.list_agents()),
+            "vlm": rt.vlm.status(),
         }
 
     @app.get("/status")
@@ -309,6 +319,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         return {
             "status": "ok",
             "mode": "local-embedded",
+            "vlm": rt.vlm.status(),
             "sites": len(rt.store.list_sites()),
             "feeds": len(rt.store.list_feeds()),
             "approved_agents": len(rt.store.list_agents()),
@@ -319,6 +330,10 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             "scheduler_degrade_level": rt.scheduler.state.degrade_level,
             "duckdb_summary": rt.store.analytical_event_summary(),
         }
+
+    @app.get("/api/v1/vlm/status")
+    def get_vlm_status(_caller: AuthCaller) -> dict[str, Any]:
+        return rt.vlm.status()
 
     @app.get("/metrics")
     def metrics() -> Response:

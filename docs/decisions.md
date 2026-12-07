@@ -436,3 +436,25 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Synthetic colors/shapes do not replace domain-real CCTV generalization testing; live RTSP/MJPEG validation against real optical footage remains deferred to Phase 3 field evaluations.
 - **Revisit trigger**: Phase 3 privacy-redacted real optical evaluation clip contribution.
 - **Source**: Phase 2 Item 15 & `docs/plan/15-evals-testing.md`
+
+## D-031 — Local VLM Hardware Profiling, Resilient Fallback & Status Visibility (Stage A1)
+- **Date**: 2026-12-07
+- **Phase**: Phase 2.5 (Stage A1)
+- **Status**: accepted
+- **Context**: Needed a local OpenAI-compatible VLM integration (`HttpVLMProvider`) tuned to host RAM/CPU headroom, explicit manual setup instructions without silent installs, automatic health-check fallback to `MockVLMProvider`, and visible `VLM: mock` vs `VLM: real` indicator in API and UI.
+- **Hardware & License Assessment (Observed via `scripts/setup_local_vlm.py --verify`)**:
+  - Host CPU: `Intel64 Family 6 Model 165 Stepping 2, GenuineIntel` (4 physical / 8 logical cores).
+  - Host RAM: `7.84 GB` total, `1.05–1.20 GB` free during session.
+  - Binary check: `ollama` `0.40.18` installed (`C:\Users\chief\AppData\Local\Programs\Ollama\ollama.EXE`), `llama-server` not installed. Probing `http://127.0.0.1:11434/v1/models` returned `Endpoint unavailable: timed out` in `2277.91 ms` (local Ollama daemon not running / failed to start instance).
+  - Model license & sizing verified:
+    - `moondream:v2` (Apache-2.0; Ollama download ~1.7 GB, requires ~2.8 GB free RAM with headroom).
+    - `qwen2.5vl:3b` (Apache-2.0; Ollama download ~3.2 GB Q4_K_M, requires ~6.0 GB free RAM with headroom).
+    - `smolvlm2` (Apache-2.0; HuggingFace SmolVLM community Ollama builds ~1.1 GB, ~2.4 GB RAM).
+  - Decision for this host: Because `1.05–1.20 GB` free RAM leaves insufficient headroom (`< 2.8 GB`) and no VLM daemon is running, `ARGUS_VLM_PROVIDER=mock` remains the default, while `ResilientVLMProvider` provides instant auto-fallback to `MockVLMProvider` whenever `local_http` is enabled but unreachable.
+- **Decision**: Upgraded `HttpVLMProvider` to send base64 image frames over OpenAI-compatible `/v1/chat/completions` for `classify_site_feed`, `verify_incident` (Tier 2 triggered clips only with cooldown), and `answer_nl_query`; wrapped providers in `ResilientVLMProvider` exposing `/api/v1/vlm/status`, `/status`, `/readyz`, and header pill `VLM: mock | real` in `App.tsx`; added `scripts/setup_local_vlm.py` (no silent installs).
+- **Alternatives considered**: Pulling or starting Ollama silently inside Argus startup (violates explicit consent and would exhaust free RAM on 8 GB hosts).
+- **Reasoning**: Zero risk of host OOM/hangs, works out of the box with `MockVLMProvider`, and transitions seamlessly to `moondream:v2` or `qwen2.5vl:3b` when a user runs `ollama serve`.
+- **Code/files affected**: `platform/libs/argus_common/config.py`, `catalog/models/models.yaml`, `platform/services/inference_worker/vlm_client.py`, `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `scripts/setup_local_vlm.py`, `tests/unit/test_vlm_integration.py`.
+- **Consequences and risks**: Live quantized VLM latency on this host's Intel 4-core CPU could not be measured directly because free RAM (`1.05 GB`) could not host Ollama inference; verified HTTP round-trip, image serialization, JSON extraction, and outage fallback via local `ThreadingHTTPServer` OpenAI mock.
+- **Revisit trigger**: Running on a host with >= 12 GB RAM or starting `ollama serve` with `moondream:v2`.
+- **Source**: Phase 2.5 Stage A1
