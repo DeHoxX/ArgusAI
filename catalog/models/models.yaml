@@ -1,13 +1,59 @@
 models:
-  - model_id: cpu-hog-motion
+  - model_id: yolox-s-coco
     model_type: detector
-    runtime: cpu_rule
+    runtime: onnx
+    vram_mb: 0
+    ram_mb: 256
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: true
+    version: "2022nov"
+    local_filename: yolox_s.onnx
+    download_url: https://github.com/opencv/opencv_zoo/raw/main/models/object_detection_yolox/object_detection_yolox_2022nov.onnx
+    sha256: c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063
+    measured_cpu_fps: 5.49
+    notes: "OpenCV Zoo YOLOX-S COCO (80 classes) ONNX, Apache-2.0."
+
+  - model_id: mediapipe-person-det
+    model_type: detector
+    runtime: onnx
     vram_mb: 0
     ram_mb: 96
     license_spdx: Apache-2.0
     commercial_use_allowed: true
+    enabled_by_default: true
+    version: "2023mar"
+    local_filename: person_det.onnx
+    download_url: https://github.com/opencv/opencv_zoo/raw/main/models/person_detection_mediapipe/person_detection_mediapipe_2023mar.onnx
+    sha256: 47fd5599d6fa17608f03e0eb0ae230baa6e597d7e8a2c8199fe00abea55a701f
+    measured_cpu_fps: 120.8
+    notes: "OpenCV Zoo MediaPipe Person Detector ONNX, Apache-2.0."
+
+  - model_id: mediapipe-pose
+    model_type: pose
+    runtime: onnx
+    vram_mb: 0
+    ram_mb: 96
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: true
+    version: "2023mar"
+    local_filename: pose_mp.onnx
+    download_url: https://github.com/opencv/opencv_zoo/raw/main/models/pose_estimation_mediapipe/pose_estimation_mediapipe_2023mar.onnx
+    sha256: 9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f
+    measured_cpu_fps: 91.02
+    notes: "OpenCV Zoo MediaPipe Pose Estimator ONNX, Apache-2.0."
+
+  - model_id: cpu-hog-motion
+    model_type: detector
+    runtime: cpu_rule
+    vram_mb: 0
+    ram_mb: 64
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: true
     version: "1.0.0"
-    notes: "Phase 1 CPU-friendly OpenCV motion/contour + color/aspect classifier placeholder."
+    notes: "Zero-weight CPU fallback heuristic for fire/PPE/offline CI."
 
   - model_id: rule-zone-polygon
     model_type: rule
@@ -16,6 +62,7 @@ models:
     ram_mb: 32
     license_spdx: Apache-2.0
     commercial_use_allowed: true
+    enabled_by_default: true
     version: "1.0.0"
 
   - model_id: rule-ttc-proximity
@@ -25,6 +72,7 @@ models:
     ram_mb: 32
     license_spdx: Apache-2.0
     commercial_use_allowed: true
+    enabled_by_default: true
     version: "1.0.0"
 
   - model_id: yolo11n
@@ -34,8 +82,9 @@ models:
     ram_mb: 384
     license_spdx: AGPL-3.0
     commercial_use_allowed: false
+    enabled_by_default: false
     version: "11.0.2"
-    notes: "AGPL-3.0 upstream weights; CPU fallback uses cpu-hog-motion (Apache-2.0)."
+    notes: "Flagged AGPL-3.0 upstream weights; disabled by default in favor of yolox-s-coco (Apache-2.0)."
 
   - model_id: yolo11s-ppe
     model_type: detector
@@ -44,7 +93,9 @@ models:
     ram_mb: 448
     license_spdx: AGPL-3.0
     commercial_use_allowed: false
+    enabled_by_default: false
     version: "1.0.0"
+    notes: "Flagged AGPL-3.0; disabled by default."
 
   - model_id: yolo11n-fire-smoke
     model_type: detector
@@ -53,6 +104,7 @@ models:
     ram_mb: 384
     license_spdx: Apache-2.0
     commercial_use_allowed: true
+    enabled_by_default: true
     version: "1.0.0"
 
   - model_id: yolo11n-pose
@@ -62,7 +114,9 @@ models:
     ram_mb: 416
     license_spdx: AGPL-3.0
     commercial_use_allowed: false
+    enabled_by_default: false
     version: "11.0.2"
+    notes: "Flagged AGPL-3.0; disabled by default in favor of mediapipe-pose (Apache-2.0)."
 
   - model_id: paddleocr
     model_type: ocr
@@ -71,6 +125,7 @@ models:
     ram_mb: 512
     license_spdx: Apache-2.0
     commercial_use_allowed: true
+    enabled_by_default: true
     version: "2.8.1"
 
   - model_id: qwen2.5-vl-7b
@@ -80,5 +135,6 @@ models:
     ram_mb: 2048
     license_spdx: Apache-2.0
     commercial_use_allowed: true
+    enabled_by_default: true
     version: "2.5.0"
-    notes: "In Phase 1 CPU mode, runs via configurable MockVLMProvider or local HTTP endpoint."
+    notes: "Configurable VLM interface; defaults to MockVLMProvider on CPU."

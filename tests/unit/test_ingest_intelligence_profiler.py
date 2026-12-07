@@ -160,3 +160,41 @@ def test_ingest_and_inference_worker_emits_events(tmp_path: Path) -> None:
     assert "incident_verified" in event_types
     assert bus.stream_length("argus.events.raw") >= 4
     assert bus.stream_length("argus.events.enriched") >= 1
+
+
+def test_onnx_yolox_cpu_detector_and_checksum(tmp_path: Path) -> None:
+    from services.inference_worker.detectors import OnnxYoloxDetector
+
+    from scripts.download_models import verify_sha256
+
+    yolox_path = REPO_ROOT / "models_cache" / "yolox_s.onnx"
+    if not yolox_path.exists():
+        pytest.skip("yolox_s.onnx not cached locally")
+    assert verify_sha256(
+        yolox_path, "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
+    )
+    det = OnnxYoloxDetector(yolox_path)
+    blank = np.full((240, 320, 3), 120, dtype=np.uint8)
+    assert isinstance(det.detect(blank), list)
+
+
+def test_agpl_model_disabled_by_default_in_registry(tmp_path: Path) -> None:
+    import copy
+    import json
+
+    import yaml
+    from services.registry_sync.sync import validate_agent_dict
+
+    schema = json.loads((CATALOG_DIR / "schemas" / "agent.schema.json").read_text("utf-8"))
+    models_doc = yaml.safe_load((CATALOG_DIR / "models" / "models.yaml").read_text("utf-8"))
+    models_by_id = {m["model_id"]: m for m in models_doc["models"]}
+    base = yaml.safe_load(
+        (CATALOG_DIR / "agents" / "perimeter-access-security" / "person-tracker-core.yaml").read_text("utf-8")
+    )
+    agpl_agent = copy.deepcopy(base)
+    agpl_agent["model_binding"]["primary_model_id"] = "yolo11n"
+    agpl_agent["model_binding"]["license_spdx"] = "AGPL-3.0"
+    agpl_agent["model_binding"]["commercial_use_allowed"] = False
+    res = validate_agent_dict(agpl_agent, schema, models_by_id, CATALOG_DIR / "prompts")
+    assert not res.valid
+    assert any("disabled by default" in e for e in res.errors)

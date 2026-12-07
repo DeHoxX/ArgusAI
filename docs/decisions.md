@@ -225,4 +225,24 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: >100k vectors per local node (switch search path to `faiss-cpu` IVF/HNSW).
 - **Source**: Phase 2 Local-Only Migration + web verification
 
+## D-017 — Permissive Apache-2.0 ONNX CPU Models & HuggingFace CDN DNS Fallback
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 2)
+- **Status**: accepted
+- **Context**: Need real ONNX Runtime CPU detection models with permissive licenses, checksum verification, and measured CPU FPS, while keeping AGPL-3.0 models disabled by default.
+- **Decision**:
+  1. Adopted Apache-2.0 OpenCV Zoo ONNX models from `github.com/opencv/opencv_zoo`:
+     - `yolox-s-coco` (`yolox_s.onnx`, 35.86 MB, SHA-256 `c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063`, measured **5.49 FPS** on CPU).
+     - `mediapipe-person-det` (`person_det.onnx`, 11.99 MB, SHA-256 `47fd5599d6fa17608f03e0eb0ae230baa6e597d7e8a2c8199fe00abea55a701f`, measured **120.80 FPS** on CPU).
+     - `mediapipe-pose` (`pose_mp.onnx`, 5.56 MB, SHA-256 `9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f`, measured **91.02 FPS** on CPU).
+  2. Flagged `yolo11n`, `yolo11s-ppe`, and `yolo11n-pose` (`AGPL-3.0`) with `enabled_by_default: false` and enforced rejection in `registry_sync` unless `allow_agpl_opt_in` is configured.
+  3. Implemented `HybridCpuDetector` using `OnnxYoloxDetector` (`CPUExecutionProvider`) when `models_cache/yolox_s.onnx` is present, fused with `CpuEntityDetector` for fire/PPE cues and offline fallback.
+- **Blocker & Fallback**: Initial attempt to fetch `yolox_nano.onnx` from `huggingface.co/hr16/yolox-onnx` failed at DNS resolution (`socket.gaierror: [Errno 11001]`) on the HuggingFace CDN redirect; switched to `github.com/opencv/opencv_zoo` raw releases which resolved and downloaded reliably.
+- **Alternatives considered**: Ultralytics YOLO11 ONNX (AGPL-3.0 copyleft); training custom fire/PPE ONNX weights (out of Phase 2 scope).
+- **Reasoning**: Full Apache-2.0 commercial compatibility, verified SHA-256 checksums, zero weights committed to git (`models_cache/` gitignored, fetched via `scripts/download_models.py`).
+- **Code/files affected**: `catalog/models/models.yaml`, `scripts/download_models.py`, `catalog/agents/*.yaml`, `platform/services/registry_sync/sync.py`, `platform/services/inference_worker/detectors.py`, `platform/services/inference_worker/worker.py`.
+- **Consequences and risks**: YOLOX-S runs at ~5.5 FPS on this CPU, requiring Tier 0 motion gating and scheduler FPS step-down when running many simultaneous feeds. Fire/PPE still rely on `CpuEntityDetector` heuristics until permissive fire/PPE ONNX weights are added.
+- **Revisit trigger**: Phase 3 GPU/quantized INT8 fire & PPE ONNX model additions.
+- **Source**: Phase 2 Item 2 + OpenCV Zoo verification
+
 

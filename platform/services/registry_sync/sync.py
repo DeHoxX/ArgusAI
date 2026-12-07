@@ -125,6 +125,10 @@ def validate_agent_dict(
                 f"License mismatch for '{primary_model}': agent declares "
                 f"{binding.get('license_spdx')} vs registry {m.get('license_spdx')}"
             )
+        if not m.get("enabled_by_default", True) and license_policy != "allow_agpl_opt_in":
+            errors.append(
+                f"Model '{primary_model}' ({m.get('license_spdx')}) is disabled by default due to copyleft/non-commercial license."
+            )
         if license_policy == "commercial_only" and not m.get("commercial_use_allowed", False):
             # Allow if fallback CPU model is commercial_only compliant in CPU mode
             fb = models_by_id.get(fallback_model, {})

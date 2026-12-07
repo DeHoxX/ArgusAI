@@ -12,11 +12,11 @@ execution:
   target_fps: 2.0
   min_degraded_fps: 1.0
 model_binding:
-  primary_model_id: yolo11n
+  primary_model_id: yolox-s-coco
   fallback_cpu_model_id: cpu-hog-motion
   depends_on_agents: [person-tracker-core]
-  license_spdx: AGPL-3.0
-  commercial_use_allowed: false
+  license_spdx: Apache-2.0
+  commercial_use_allowed: true
 prompt:
   prompt_id: null
   prompt_version: null

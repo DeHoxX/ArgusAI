@@ -21,7 +21,7 @@ from argus_common.schemas import (
 )
 from argus_common.storage import ObjectStore
 
-from services.inference_worker.detectors import CpuEntityDetector, IoUTracker, TrackedEntity
+from services.inference_worker.detectors import HybridCpuDetector, IoUTracker, TrackedEntity
 from services.inference_worker.prompt_builder import render_prompt_template
 from services.inference_worker.vlm_client import VLMProvider
 from services.ingest.pipeline import ClipRingBuffer, SampledFrame
@@ -63,13 +63,15 @@ class InferencePipelineWorker:
         vlm: VLMProvider,
         prompts_dir: Path,
         tmp_dir: Path,
+        models_cache_dir: Path | None = None,
     ) -> None:
         self.bus = bus
         self.object_store = object_store
         self.vlm = vlm
         self.prompts_dir = prompts_dir
         self.tmp_dir = tmp_dir
-        self.detector = CpuEntityDetector()
+        cache_dir = models_cache_dir or (prompts_dir.parents[1] / "models_cache")
+        self.detector = HybridCpuDetector(models_cache_dir=cache_dir)
         self.tracker = IoUTracker()
         self._last_trigger_ts: dict[tuple[str, str], datetime] = {}
 
@@ -106,7 +108,9 @@ class InferencePipelineWorker:
             FRAMES_PROCESSED.labels(feed_id=feed.feed_id, tier="1").inc()
             raw_dets = self.detector.detect(sf.image_bgr)
             tracked = self.tracker.update(sf.feed_id, raw_dets)
-            INFERENCE_LATENCY.labels(model_id="cpu-hog-motion").observe(time.perf_counter() - t0)
+            INFERENCE_LATENCY.labels(model_id=self.detector.active_model_id).observe(
+                time.perf_counter() - t0
+            )
 
             entities = [
                 EntityDetection(
