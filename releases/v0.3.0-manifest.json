@@ -2,7 +2,7 @@
   "manifest": {
     "schema_version": "1.0",
     "release_version": "0.3.0",
-    "generated_at": "2026-12-07T07:32:27.023381+00:00",
+    "generated_at": "2026-12-07T07:37:03.659076+00:00",
     "algorithm": "SHA-256 + Ed25519",
     "file_count": 176,
     "files": {
@@ -105,7 +105,7 @@
       "catalog/schemas/capability-skill.schema.json": "416e21f1041db221057fff6736d4c3a5fa848511341cd8a93a2f23e322240f1f",
       "catalog/schemas/event.schema.json": "3d01a4a7c46a3f28235f8bb0c475abf8f0baae324d8acd3dccbfe65e0c84707c",
       "docs/clip-privacy-rules.md": "d9a3a1336d1f492fa8f7b87fa4d55ece88eb9ca8f15669d9afaba9881bbdc544",
-      "docs/decisions.md": "efdae6f82ddc11a59a7640a90ede4e7d1dfdce92d4e5d866bf41b367c7b2c295",
+      "docs/decisions.md": "f29b508fba60067e8dbf356b4d9d2a9ee9f2f56ad15416c85b66231aa12f62db",
       "docs/license-audit.md": "8cd6250c82fb72e994b201447255482a6c91732d6ded95d5753a1203ed21c4de",
       "docs/plan/00-summary.md": "78d684357636a3c348ebbbafb510ab049e0d2b6ba02a7ad8e4104a9c7af5bd63",
       "docs/plan/01-skill-packaging-and-distribution.md": "09b0d30122e78d3de33cd603725d2bfd119c9591c218ae902bd48b83add24635",
@@ -184,6 +184,6 @@
       "scripts/test.ps1": "a7aed60ffc1092f33d1236d364d2eacc7130f0c7ee75453b046a066dd9c84902"
     }
   },
-  "signature_b64": "mQsS/Xm5DSYui4zFcSCm/Nfo0ODxjs4KPrtWu+qG6HGr/S4+Em6VWxrsjXrOwly3NdlVk2fCWs6rCBpDr5aVCQ==",
-  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACfpuOFU/tD8TaX1BSwCt3g4r0k9r5kMpiQW8YCE5qBg=\n-----END PUBLIC KEY-----\n"
+  "signature_b64": "qsQ5eu1gxzkDwto6SydCx5zWP4/h++VbZkAHiJwgVzd/zgPrEktEsgFVRYIVPNi1bOeo7dztj5gMV2JtkUspCA==",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAjFyIeiZxrC7DvklEzemwnHzthMYfI4FUnB29j/UaO9I=\n-----END PUBLIC KEY-----\n"
 }

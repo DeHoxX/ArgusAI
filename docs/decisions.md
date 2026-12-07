@@ -606,3 +606,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Contributors modifying `catalog/`, `.agents/`, or `README.md` prior to tagging `v0.3.0` must re-run `scripts/release_manifest.py sign` so checksums stay synchronized.
 - **Revisit trigger**: Performing a formal USPTO/EUIPO trademark check if Project Argus adopts branded hosted cloud offerings or Foundation stewardship.
 - **Source**: Phase 3 Stage B4
+
+
+## D-041 — Stage B5 End-to-End Public Release Verification & Clean-Clone Sign-Off (Stage B5)
+- **Date**: 2026-12-07
+- **Phase**: Phase 3 (Stage B5)
+- **Status**: accepted
+- **Context**: Final release gate verifying the entire local-only Argus v0.3.0 platform, Antigravity skill package, contributor security validator, SBOM/license audit, signed release manifest, and clean-clone reproducibility from `origin/main`.
+- **Decision**: Executed full local Stage B5 checks (`platform/ui` production Vite build in `2.82s`, `ruff check` passing cleanly, `uv run pytest -v` passing `55 passed` in `194.61s`, `validate_skill.py` passing `valid: true` both in-repo and in simulated standalone `.agents/skills` install, `argus_cli.py validate-contribution` passing safe forklift sample and rejecting injected protected-trait YAML with exit code `1`, `audit_licenses_and_sbom.py --check` passing `56` Python + `116` npm + `15` models with `0` secret hits, `setup_local_vlm.py --verify` reporting hardware fit honestly, `run_eval.py` passing `6` synthetic fixtures, `eval_real_clips.py` cleanly reporting `empty`, `run_demo.py` processing `5` feeds/`500` events/`100` alerts/`101` graph nodes/`156` edges), re-signed `releases/v0.3.0-manifest.json`, and verified clean clone on `origin/main`.
+- **Unverified / Known Limits**:
+  - Live local quantized VLM inference timing via Ollama/llama.cpp on this 7.84 GB RAM host remains unmeasured (`~0.96 GB` free RAM, server offline -> `MockVLMProvider` fallback active).
+  - Real CCTV precision/recall remains unmeasured until a user places private clips in `evals/real_clips/`.
+  - Live Antigravity host IDE UI skill auto-discovery reload could not be triggered from the agent subprocess; checked directory structure and standalone copy validation instead.
+- **Code/files affected**: `docs/decisions.md`, `releases/v0.3.0-manifest.json`.
+- **Source**: Phase 3 Stage B5
