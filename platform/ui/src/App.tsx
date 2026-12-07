@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import cytoscape from "cytoscape";
 
-type Tab = "graph" | "alerts" | "feeds" | "catalog";
+type Tab = "graph" | "alerts" | "feeds" | "catalog" | "query";
 
 interface GraphNode {
   node_id: string;
@@ -68,6 +68,14 @@ interface CapabilitySkill {
   workflow: { mode: string; steps: Record<string, unknown>[] };
 }
 
+interface NLQueryResult {
+  question: string;
+  answer: string;
+  detections: { event_id: string; feed_id: string; event_type: string; severity: string; timestamp: string; clip_url: string }[];
+  predictions: { event_id: string; feed_id: string; event_type: string; severity: string; timestamp: string; clip_url: string }[];
+  graph_edges: GraphEdge[];
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("graph");
   const [feeds, setFeeds] = useState<FeedConfig[]>([]);
@@ -76,6 +84,8 @@ export default function App() {
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [skills, setSkills] = useState<CapabilitySkill[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+  const [nlQuestion, setNlQuestion] = useState("near_miss or fire at dock");
+  const [nlResult, setNlResult] = useState<NLQueryResult | null>(null);
 
   // Filters
   const [feedFilter, setFeedFilter] = useState<string>("");
@@ -230,6 +240,16 @@ export default function App() {
     await loadAll();
   }
 
+  async function runNlQuery(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/v1/query/nl", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: nlQuestion })
+    });
+    if (res.ok) setNlResult(await res.json());
+  }
+
   return (
     <div>
       <header className="topbar">
@@ -246,6 +266,9 @@ export default function App() {
           </button>
           <button className={`tab ${tab === "catalog" ? "active" : ""}`} onClick={() => setTab("catalog")}>
             Capability Skills ({skills.length})
+          </button>
+          <button className={`tab ${tab === "query" ? "active" : ""}`} onClick={() => setTab("query")}>
+            NL Query
           </button>
         </div>
       </header>
@@ -451,6 +474,55 @@ export default function App() {
               ))}
             </tbody>
           </table>
+        )}
+
+        {tab === "query" && (
+          <div style={{ display: "grid", gap: 14 }}>
+            <form className="filters" onSubmit={(e) => void runNlQuery(e)}>
+              <input
+                value={nlQuestion}
+                onChange={(e) => setNlQuestion(e.target.value)}
+                style={{ flex: 1, minWidth: 320 }}
+                placeholder="Ask about events, zones, or relationships..."
+              />
+              <button className="primary" type="submit">Ask Argus</button>
+            </form>
+            {nlResult && (
+              <div className="inspector">
+                <p><strong>Answer:</strong> {nlResult.answer}</p>
+                <h4>Observed Detections ({nlResult.detections.length})</h4>
+                <ul>
+                  {nlResult.detections.map((d) => (
+                    <li key={d.event_id}>
+                      <span className="badge observed">DETECTION</span> <code>{d.event_type}</code> on {d.feed_id} ({d.timestamp}) —{" "}
+                      <a href={d.clip_url} target="_blank" rel="noreferrer">Clip</a>
+                    </li>
+                  ))}
+                </ul>
+                {nlResult.predictions.length > 0 && (
+                  <>
+                    <h4>Predictions — Unverified Forecasts ({nlResult.predictions.length})</h4>
+                    <ul>
+                      {nlResult.predictions.map((p) => (
+                        <li key={p.event_id}>
+                          <span className="badge inferred">PREDICTION</span> <code>{p.event_type}</code> on {p.feed_id} —{" "}
+                          <a href={p.clip_url} target="_blank" rel="noreferrer">Clip</a>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <h4>Cited Graph Edges ({nlResult.graph_edges.length})</h4>
+                <ul>
+                  {nlResult.graph_edges.map((ge) => (
+                    <li key={ge.edge_id}>
+                      {ge.src_id} —[<code>{ge.rel_type}</code>]→ {ge.dst_id} (basis: <code>{ge.basis}</code>)
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         )}
       </main>
     </div>

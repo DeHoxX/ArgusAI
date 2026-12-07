@@ -36,6 +36,17 @@ class VLMProvider(ABC):
     ) -> dict[str, Any]:
         """Verify a triggered Tier 1 incident clip."""
 
+    def answer_nl_query(
+        self,
+        question: str,
+        detections: list[dict[str, Any]],
+        predictions: list[dict[str, Any]],
+        graph_edges: list[dict[str, Any]],
+    ) -> str:
+        """Synthesize a grounded answer from cited detections, predictions, and graph edges."""
+        del question, detections, predictions, graph_edges
+        return ""
+
 
 class MockVLMProvider(VLMProvider):
     """Deterministic Phase 1 CPU stub behind the real VLMProvider interface."""
@@ -99,6 +110,27 @@ class MockVLMProvider(VLMProvider):
             "observed_summary": f"MockVLM verified observable {trigger_event_type} across {len(frame_jpegs)} keyframe(s).",
             "observable_indicators": [trigger_event_type, "motion_trajectory"],
         }
+
+    def answer_nl_query(
+        self,
+        question: str,
+        detections: list[dict[str, Any]],
+        predictions: list[dict[str, Any]],
+        graph_edges: list[dict[str, Any]],
+    ) -> str:
+        parts = [
+            f"Query '{question}': matched {len(detections)} observed detection(s) and {len(graph_edges)} graph relationship(s)."
+        ]
+        if detections:
+            top = detections[0]
+            parts.append(
+                f"Top detection: {top['event_type']} on {top['feed_id']} (event_id={top['event_id']}, conf={top['confidence']})."
+            )
+        if predictions:
+            parts.append(
+                f"[PREDICTION — Unverified Forecast]: {len(predictions)} predicted event(s) kept separate from observed detections."
+            )
+        return " ".join(parts)
 
 
 class HttpVLMProvider(VLMProvider):

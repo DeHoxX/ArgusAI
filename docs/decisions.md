@@ -330,4 +330,17 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Revisit trigger**: Adding Apache-2.0 deep Re-ID ONNX model weights in Phase 3.
 - **Source**: Phase 2 Item 8 & Approved OQ-5
 
+## D-024 — Grounded NL Query Over Events & Graph With Prediction Separation
+- **Date**: 2026-12-07
+- **Phase**: Phase 2 (Item 9)
+- **Status**: accepted
+- **Context**: Operators ask natural-language questions over events and graph relationships and need clickable citations without hallucinated answers or conflated predictions.
+- **Decision**: Upgraded `/api/v1/query/nl` to query both SQLite events and `EmbeddedGraphStore` edges, synthesize prose via the configurable `VLMProvider.answer_nl_query` interface, separate `detections` from `predictions` (`[PREDICTION — Unverified Forecast]`), and return direct `/api/v1/evidence/clips?uri=...` links + graph bases. Added NL Query tab in `platform/ui/`.
+- **Alternatives considered**: Letting an LLM write raw SQL/Cypher unchecked (injection/empty-result fragility in Phase 2).
+- **Reasoning**: Deterministic event + graph retrieval paired with configurable VLM phrasing ensures zero fabricated citations.
+- **Code/files affected**: `platform/services/inference_worker/vlm_client.py`, `platform/services/query_service/router.py`, `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `tests/unit/test_nl_query.py`.
+- **Consequences and risks**: Keyword token retrieval relies on matching event types, feeds, zones, or graph labels; embedding-based retrieval via `LocalVectorStore` can augment it later.
+- **Revisit trigger**: Phase 3 semantic vector retrieval over shift summaries.
+- **Source**: Phase 2 Item 9
+
 

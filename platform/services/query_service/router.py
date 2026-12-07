@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 from argus_common.schemas import AuditLogRecord
 from argus_common.storage import GraphStore, StateStore
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel
+
+from services.inference_worker.vlm_client import VLMProvider
 
 
 class NLQueryRequest(BaseModel):
@@ -17,7 +20,9 @@ class NLQueryRequest(BaseModel):
     feed_id: str | None = None
 
 
-def create_query_router(store: StateStore, graph_store: GraphStore) -> APIRouter:
+def create_query_router(
+    store: StateStore, graph_store: GraphStore, vlm: VLMProvider | None = None
+) -> APIRouter:
     """Create Query Service router mounted by Gateway or standalone service."""
     router = APIRouter(prefix="/api/v1", tags=["query"])
 
@@ -67,11 +72,11 @@ def create_query_router(store: StateStore, graph_store: GraphStore) -> APIRouter
 
     @router.post("/query/nl")
     def query_nl(req: NLQueryRequest) -> dict[str, Any]:
-        """Phase 1 grounded keyword/timeline query over stored events and graph."""
-        events = store.list_events(feed_id=req.feed_id, limit=200)
+        """Grounded NL query over stored events and graph relationships with detection/prediction split."""
+        events = store.list_events(feed_id=req.feed_id, limit=300)
         if req.site_id:
             events = [e for e in events if e.site_id == req.site_id]
-        tokens = [t.lower() for t in req.question.split() if len(t) > 2]
+        tokens = [t.lower().strip("?.,!") for t in req.question.split() if len(t.strip("?.,!")) > 2]
         matched = [
             e
             for e in events
@@ -80,29 +85,65 @@ def create_query_router(store: StateStore, graph_store: GraphStore) -> APIRouter
                 tok in e.event_type.lower()
                 or tok in e.feed_id.lower()
                 or tok in e.agent_id.lower()
+                or tok in e.claim_kind.lower()
                 or any(tok in z.lower() for z in e.zone_ids)
                 for tok in tokens
             )
+        ][:20]
+
+        sub = graph_store.query_subgraph(
+            site_id=req.site_id, feed_id=req.feed_id, min_confidence=0.0, limit=250
+        )
+        matched_edges = [
+            edge
+            for edge in sub["edges"]
+            if edge.get("basis_type") != "identity"
+            and (
+                not tokens
+                or any(
+                    tok in edge["rel_type"].lower()
+                    or tok in edge["basis"].lower()
+                    or tok in edge["src_id"].lower()
+                    or tok in edge["dst_id"].lower()
+                    for tok in tokens
+                )
+            )
         ][:15]
+
+        def _fmt_ev(e: Any) -> dict[str, Any]:
+            return {
+                "event_id": e.event_id,
+                "feed_id": e.feed_id,
+                "agent_id": e.agent_id,
+                "event_type": e.event_type,
+                "claim_kind": e.claim_kind,
+                "label_badge": "PREDICTION" if e.claim_kind == "prediction" else "DETECTION",
+                "severity": e.severity,
+                "confidence": e.confidence,
+                "timestamp": e.timestamp_start.isoformat(),
+                "clip_uri": e.evidence.clip_uri,
+                "clip_url": f"/api/v1/evidence/clips?uri={quote(e.evidence.clip_uri, safe='')}",
+            }
+
+        detections = [_fmt_ev(e) for e in matched if e.claim_kind == "detection"]
+        predictions = [_fmt_ev(e) for e in matched if e.claim_kind == "prediction"]
+        citations = detections + predictions
+
+        if vlm is not None:
+            answer = vlm.answer_nl_query(req.question, detections, predictions, matched_edges)
+        else:
+            answer = (
+                f"Found {len(detections)} observed detection(s), {len(predictions)} labeled prediction(s), "
+                f"and {len(matched_edges)} graph relationship(s)."
+            )
+
         return {
             "question": req.question,
-            "answer": (
-                f"Found {len(matched)} matching event(s) grounded in Timescale/SQLite event store."
-                if matched
-                else "No matching events found for the specified query window."
-            ),
-            "citations": [
-                {
-                    "event_id": e.event_id,
-                    "feed_id": e.feed_id,
-                    "event_type": e.event_type,
-                    "claim_kind": e.claim_kind,
-                    "severity": e.severity,
-                    "timestamp": e.timestamp_start.isoformat(),
-                    "clip_uri": e.evidence.clip_uri,
-                }
-                for e in matched
-            ],
+            "answer": answer,
+            "detections": detections,
+            "predictions": predictions,
+            "graph_edges": matched_edges,
+            "citations": citations,
         }
 
     return router

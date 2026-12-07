@@ -203,7 +203,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    app.include_router(create_query_router(rt.store, rt.graph_store))
+    app.include_router(create_query_router(rt.store, rt.graph_store, rt.vlm))
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
