@@ -87,22 +87,17 @@ def _check_raw_safety(path: Path) -> list[str]:
 def validate_contribution(target_path: Path, repo_root: Path | None = None) -> dict[str, Any]:
     """Validate contributed domain/agent/relabel YAML specs cleanly without code execution."""
     root = repo_root or REPO_ROOT
-    domains_schema_path = root / "catalog" / "schemas" / "domains.schema.json"
-    if not domains_schema_path.exists():
-        domains_schema_path = REPO_ROOT / "catalog" / "schemas" / "domains.schema.json"
-    domains_schema = json.loads(domains_schema_path.read_text(encoding="utf-8")) if domains_schema_path.exists() else None
-    dom_agent_schema_path = root / "catalog" / "schemas" / "domain-agent.schema.json"
-    if not dom_agent_schema_path.exists():
-        dom_agent_schema_path = REPO_ROOT / "catalog" / "schemas" / "domain-agent.schema.json"
-    dom_agent_schema = json.loads(dom_agent_schema_path.read_text(encoding="utf-8")) if dom_agent_schema_path.exists() else None
-    relabel_schema_path = root / "catalog" / "schemas" / "relabel-groups.schema.json"
-    if not relabel_schema_path.exists():
-        relabel_schema_path = REPO_ROOT / "catalog" / "schemas" / "relabel-groups.schema.json"
-    relabel_schema = json.loads(relabel_schema_path.read_text(encoding="utf-8")) if relabel_schema_path.exists() else None
-    concepts_schema_path = root / "catalog" / "schemas" / "concepts.schema.json"
-    if not concepts_schema_path.exists():
-        concepts_schema_path = REPO_ROOT / "catalog" / "schemas" / "concepts.schema.json"
-    concepts_schema = json.loads(concepts_schema_path.read_text(encoding="utf-8")) if concepts_schema_path.exists() else None
+    def _load_schema(filename: str) -> dict[str, Any] | None:
+        p = root / "catalog" / "schemas" / filename
+        if not p.exists():
+            p = REPO_ROOT / "catalog" / "schemas" / filename
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+    domains_schema = _load_schema("domains.schema.json")
+    dom_agent_schema = _load_schema("domain-agent.schema.json")
+    relabel_schema = _load_schema("relabel-groups.schema.json")
+    concepts_schema = _load_schema("concepts.schema.json")
+    cm_weights_schema = _load_schema("context-map-weights.schema.json")
     domains_yaml_path = root / "platform" / "registry" / "domains.yaml"
     if not domains_yaml_path.exists():
         domains_yaml_path = REPO_ROOT / "platform" / "registry" / "domains.yaml"
@@ -253,8 +248,16 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
                 errors.append(f"[{fpath.name}] Guardrail violation in relabel_groups: emotion/expression inference")
             continue
 
+        if "weights_version" in doc and "entity_similarity_weights" in doc:
+            if cm_weights_schema is not None:
+                try:
+                    jsonschema.validate(instance=doc, schema=cm_weights_schema)
+                except jsonschema.ValidationError as exc:
+                    errors.append(f"[{fpath.name}] ContextMapWeights schema error: {exc.message}")
+            continue
+
         else:
-            errors.append(f"[{fpath.name}] Unrecognized specification schema (expected DomainAgent, DomainRegistry, ConceptRegistry, or RelabelGroups)")
+            errors.append(f"[{fpath.name}] Unrecognized specification schema (expected DomainAgent, DomainRegistry, ConceptRegistry, ContextMapWeights, or RelabelGroups)")
 
     return {
         "passed": len(errors) == 0,

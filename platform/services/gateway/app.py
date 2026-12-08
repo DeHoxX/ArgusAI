@@ -69,6 +69,12 @@ class RerunDomainRequest(BaseModel):
     sub_type: str | None = None
 
 
+class BuildContextMapRequest(BaseModel):
+    run_ids: list[str] = Field(default_factory=list)
+    name: str | None = None
+    include_sensitive: bool = True
+
+
 class LoginRequest(BaseModel):
     username: str = Field(min_length=2, max_length=64)
     password: str = Field(min_length=1, max_length=128)
@@ -953,6 +959,146 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             "domains": load_domain_registry(domains_yaml),
             "summary": build_domain_sankey_data(domains_yaml, agents_dir),
         }
+
+    @app.get("/api/v1/concepts")
+    def list_concepts_registry(_caller: AuthCaller) -> dict[str, Any]:
+        """Return declarative Concept Registry entries and Context Map weights configuration."""
+        from services.inference_worker.concepts import load_concept_registry
+        from services.inference_worker.context_map import load_context_map_weights
+
+        reg = load_concept_registry(rt.repo_root / "platform" / "registry" / "concepts.yaml")
+        weights = load_context_map_weights(rt.repo_root / "platform" / "registry" / "context_map_weights.yaml")
+        return {
+            "schema_version": reg.get("schema_version", "1.0"),
+            "confidence_calibration": reg.get("confidence_calibration", {}),
+            "concepts": reg.get("concepts", []),
+            "weights": weights,
+        }
+
+    @app.post("/api/v1/context-maps")
+    def create_context_map(req: BuildContextMapRequest, caller: AuthCaller) -> dict[str, Any]:
+        """Build and persist a Cross-Video Context Map over 2+ selected analysis runs."""
+        _ensure_roles(rt, caller, "operator", "admin")
+        from services.inference_worker.context_map import (
+            build_context_map,
+            filter_context_map_graph,
+        )
+
+        try:
+            cm = build_context_map(
+                store=rt.store,
+                graph_store=rt.graph_store,
+                object_store=rt.object_store,
+                run_ids=req.run_ids,
+                name=req.name,
+                weights_path=rt.repo_root / "platform" / "registry" / "context_map_weights.yaml",
+                models_cache_dir=rt.repo_root / "models_cache",
+                include_sensitive=req.include_sensitive,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "local")),
+                action="context_map_created",
+                resource_type="context_map",
+                resource_id=cm.context_map_id,
+                details={"run_ids": cm.run_ids, "stats": cm.stats},
+            )
+        )
+        default_conf = float(cm.stats.get("default_min_confidence", 0.58))
+        return filter_context_map_graph(
+            cm,
+            min_confidence=default_conf,
+            include_sensitive=req.include_sensitive,
+        )
+
+    @app.get("/api/v1/context-maps")
+    def list_context_maps_endpoint(_caller: AuthCaller) -> list[dict[str, Any]]:
+        """List saved Context Maps with status and invalidation reason."""
+        items = rt.store.list_context_maps(limit=100)
+        return [
+            {
+                "context_map_id": cm.context_map_id,
+                "name": cm.name,
+                "run_ids": cm.run_ids,
+                "status": cm.status,
+                "invalidated_reason": cm.invalidated_reason,
+                "weights_version": cm.weights_version,
+                "created_at": cm.created_at.isoformat(),
+                "stats": cm.stats,
+            }
+            for cm in items
+        ]
+
+    @app.get("/api/v1/context-maps/{context_map_id}/graph")
+    def get_context_map_graph(
+        context_map_id: str,
+        _caller: AuthCaller,
+        min_confidence: float = Query(default=0.0, ge=0.0, le=1.0),
+        include_sensitive: bool = Query(default=False),
+        concept_types: str = Query(default=""),
+        run_ids: str = Query(default=""),
+    ) -> dict[str, Any]:
+        """Return filtered Context Map nodes, edges, and Louvain communities."""
+        from services.inference_worker.context_map import filter_context_map_graph
+
+        cm = rt.store.get_context_map(context_map_id)
+        if cm is None:
+            raise HTTPException(status_code=404, detail="Context Map not found")
+        ct_set = {x.strip() for x in concept_types.split(",") if x.strip()} or None
+        run_set = {x.strip() for x in run_ids.split(",") if x.strip()} or None
+        return filter_context_map_graph(
+            cm,
+            min_confidence=min_confidence,
+            include_sensitive=include_sensitive,
+            concept_types=ct_set,
+            run_filter=run_set,
+        )
+
+    @app.get("/api/v1/context-maps/{context_map_id}/edges/{edge_id}/evidence")
+    def get_context_map_edge_evidence(
+        context_map_id: str,
+        edge_id: str,
+        _caller: AuthCaller,
+    ) -> dict[str, Any]:
+        """Return side-by-side dual clip evidence and transparent component breakdown for an edge."""
+        cm = rt.store.get_context_map(context_map_id)
+        if cm is None:
+            raise HTTPException(status_code=404, detail="Context Map not found")
+        edge = next((e for e in cm.edges if str(e.get("edge_id", "")) == edge_id), None)
+        if edge is None:
+            raise HTTPException(status_code=404, detail="Context Map edge not found")
+        ev = dict(edge.get("evidence") or {})
+        return {
+            "context_map_id": context_map_id,
+            "edge_id": edge_id,
+            "rel_type": edge.get("rel_type", ""),
+            "confidence": edge.get("confidence", 0.0),
+            "basis": edge.get("basis", ""),
+            "is_cross_run": bool(edge.get("is_cross_run", False)),
+            **ev,
+        }
+
+    @app.delete("/api/v1/context-maps/{context_map_id}")
+    def delete_context_map_endpoint(context_map_id: str, caller: AuthCaller) -> dict[str, Any]:
+        """Delete a Context Map without touching underlying analysis runs or fingerprints."""
+        _ensure_roles(rt, caller, "operator", "admin")
+        deleted = rt.store.delete_context_map(context_map_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Context Map not found")
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "local")),
+                action="context_map_deleted",
+                resource_type="context_map",
+                resource_id=context_map_id,
+            )
+        )
+        return {"deleted": True, "context_map_id": context_map_id}
 
     @app.get("/api/v1/evidence/clips")
     def stream_evidence_clip(

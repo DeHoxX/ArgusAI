@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Argus Context Map Fusion Weights Registry",
+  "type": "object",
+  "required": [
+    "weights_version",
+    "entity_similarity_weights",
+    "scene_similarity_weights",
+    "thresholds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "weights_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "entity_similarity_weights": {
+      "type": "object",
+      "required": [
+        "class_match",
+        "visual_cosine",
+        "motion_sim",
+        "relation_sim",
+        "attribute_sim",
+        "shared_concept"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "class_match": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "visual_cosine": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "motion_sim": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "relation_sim": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "attribute_sim": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "shared_concept": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+      }
+    },
+    "scene_similarity_weights": {
+      "type": "object",
+      "required": [
+        "domain_match",
+        "sub_type_match",
+        "scene_embedding_cosine",
+        "shared_run_concepts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "domain_match": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "sub_type_match": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "scene_embedding_cosine": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "shared_run_concepts": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "required": [
+        "default_min_confidence",
+        "build_min_confidence",
+        "min_scene_confidence",
+        "top_k_per_entity",
+        "max_cross_edges",
+        "max_runs_full_pair",
+        "max_per_run_pair_when_capped"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "default_min_confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "build_min_confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "min_scene_confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "top_k_per_entity": {"type": "integer", "minimum": 1, "maximum": 20},
+        "max_cross_edges": {"type": "integer", "minimum": 10, "maximum": 5000},
+        "max_runs_full_pair": {"type": "integer", "minimum": 2, "maximum": 100},
+        "max_per_run_pair_when_capped": {"type": "integer", "minimum": 1, "maximum": 50}
+      }
+    }
+  }
+}

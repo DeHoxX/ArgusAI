@@ -1113,3 +1113,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Sensitivity probes depend on zero-shot SigLIP alignment and are NOT equivalent to a trained weapon detector; documented explicitly as `"possible, unverified"`.
 - **Revisit trigger**: Integration of an Apache-2.0 CPU-viable handheld-object specialist model.
 - **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 2)
+
+
+## D-069 — Cross-Run Similarity Engine, YAML Fusion Weights & Context Map API Endpoints
+- **Date**: 2026-12-08
+- **Phase**: v0.7.0 Cross-Video Context Map (Item 3)
+- **Status**: accepted
+- **Context**: Users need to compare 2+ completed video runs in a unified graph showing shared concepts, similar entity attributes/motion, and scene similarity with zero cross-video identity assertions, sub-10s build performance, non-destructive map deletion, and dual-clip evidence retrieval.
+- **Decision**:
+  - **YAML Fusion Weights & Thresholds (`platform/registry/context_map_weights.yaml`, `catalog/schemas/context-map-weights.schema.json`)**: Externalized all similarity weights (`class_match: 0.15`, `visual_cosine: 0.35`, `motion_sim: 0.20`, `relation_sim: 0.10`, `attribute_sim: 0.10`, `shared_concept: 0.10`), scene similarity weights, `default_min_confidence: 0.58`, `build_min_confidence: 0.42`, `top_k_per_entity: 3`, `max_cross_edges: 400`, and `max_runs_full_pair: 8` cap, validated by `argus_common.contrib_cli`.
+  - **Vectorized Cross-Run Similarity Builder (`platform/services/inference_worker/context_map.py`)**: Computes NumPy cosine similarity across float16 entity/scene embeddings, motion histograms, HSV appearance attributes (excluding heads), relation graphs, and concept scores strictly across distinct `run_id` pairs (`run_i != run_j`). Emits `Video`, `Entity`, and `Concept` nodes plus `APPEARED_IN`, `SHARES_CONCEPT`, `SIMILAR_SCENE`, `SAME_CLASS`, `SIMILAR_MOTION`, and `SIMILAR_APPEARANCE_ATTRIBUTES` edges guarded by `_assert_safe_relation()` so identity claims (`SAME_PERSON`/`SAME_VEHICLE`) are impossible.
+  - **Gateway REST Endpoints (`platform/services/gateway/app.py`)**: Added `/api/v1/concepts`, `POST /api/v1/context-maps` (rejects `< 2` runs with HTTP 400, backfills pre-v0.7.0 runs lazily), `GET /api/v1/context-maps`, `GET /api/v1/context-maps/{id}/graph` (Louvain + slider/sensitivity/type/run filtering), `GET /api/v1/context-maps/{id}/edges/{edge_id}/evidence` (dual clip URIs, frame offsets, crops, and 6-component table), and `DELETE /api/v1/context-maps/{id}` (preserves runs).
+- **Alternatives considered**: Thresholding pairwise O(N^2) edges solely inside the browser without top-k degree bounds or run-pair caps; rejected because large multi-video maps would saturate D3 force layout and DOM nodes.
+- **Reasoning**: Keeps similarity math transparent, linear-algebra fast, tunable in YAML, and strictly free of cross-camera re-identification.
+- **Code/files affected**: `catalog/schemas/context-map-weights.schema.json`, `platform/registry/context_map_weights.yaml`, `platform/libs/argus_common/contrib_cli.py`, `platform/services/inference_worker/context_map.py`, `platform/services/gateway/app.py`, `tests/unit/test_context_map.py`, `docs/decisions.md`.
+- **Consequences and risks**: When visual embeddings are unavailable on legacy runs or tiny crops, active similarity renormalizes over remaining non-visual components (`visual_renormalized: true` shown transparently in evidence).
+- **Revisit trigger**: Scaling Context Maps beyond ~1,000 entities on CPU (approximate NN index or worker batching).
+- **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 3)
