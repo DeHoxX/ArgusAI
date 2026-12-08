@@ -7,7 +7,8 @@ import hashlib
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 import cv2
 import numpy as np
@@ -210,6 +211,48 @@ def extract_scene_cues(
     )
 
 
+class SiglipVisionSession:
+    """Context-managed lazy Apache-2.0 SigLIP Base INT8 vision ONNX session (<150 MB delta RAM)."""
+
+    def __init__(self, models_cache_dir: Path | None = None) -> None:
+        self.models_cache_dir = models_cache_dir or DEFAULT_MODELS_CACHE
+        self.vision_path = self.models_cache_dir / "siglip_vision_int8.onnx"
+        self.session: ort.InferenceSession | None = None
+
+    def is_available(self) -> bool:
+        return self.vision_path.exists()
+
+    def __enter__(self) -> Self:
+        if self.vision_path.exists():
+            self.session = ort.InferenceSession(str(self.vision_path), providers=["CPUExecutionProvider"])
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if self.session is not None:
+            del self.session
+            self.session = None
+        gc.collect()
+
+    def encode_bgr_images(self, images_bgr: list[np.ndarray]) -> np.ndarray:
+        """Encode BGR images as L2-normalized SigLIP visual embeddings."""
+        if not images_bgr or self.session is None:
+            return np.zeros((0, 768), dtype=np.float32)
+        batch_imgs: list[np.ndarray] = []
+        for frame in images_bgr:
+            bgr = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR) if frame.ndim == 2 else frame
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            rsz = cv2.resize(rgb, (224, 224), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+            batch_imgs.append(((rsz / 127.5) - 1.0).transpose(2, 0, 1))
+        batch = np.stack(batch_imgs, axis=0)
+        vis = self.session.run(["pooler_output"], {"pixel_values": batch})[0]
+        return (vis / (np.linalg.norm(vis, axis=1, keepdims=True) + 1e-9)).astype(np.float32)
+
+
 class SiglipZeroShotClassifier:
     """Lazy-loading Apache-2.0 SigLIP Base INT8 visual/text zero-shot scorer (<150 MB delta RAM)."""
 
@@ -276,29 +319,23 @@ class SiglipZeroShotClassifier:
             pass
         return txt_emb, meta
 
-    def score_frames(self, frames_bgr: list[np.ndarray]) -> dict[str, Any]:
-        """Encode evenly-spaced keyframes via lazy ONNX session, score domains & sub-types, then unload."""
+    def score_frames(
+        self,
+        frames_bgr: list[np.ndarray],
+        *,
+        vision_session: SiglipVisionSession | None = None,
+    ) -> dict[str, Any]:
+        """Encode evenly-spaced keyframes via lazy or shared ONNX session, score domains & sub-types."""
         if not self.is_available() or not frames_bgr:
             return {"available": False, "domain_scores": {}, "subtype_scores": {}, "ood_max": 0.0, "env_scores": {}}
 
         txt_emb, meta = self._load_or_encode_text()
         sampled = sample_evenly_spaced(frames_bgr, max_items=6)
-        batch_imgs: list[np.ndarray] = []
-        for frame in sampled:
-            bgr = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR) if frame.ndim == 2 else frame
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-            rsz = cv2.resize(rgb, (224, 224), interpolation=cv2.INTER_CUBIC).astype(np.float32)
-            batch_imgs.append(((rsz / 127.5) - 1.0).transpose(2, 0, 1))
-        batch = np.stack(batch_imgs, axis=0)
-
-        v_sess = ort.InferenceSession(str(self.vision_path), providers=["CPUExecutionProvider"])
-        try:
-            vis = v_sess.run(["pooler_output"], {"pixel_values": batch})[0]
-        finally:
-            del v_sess
-            gc.collect()
-
-        vis = vis / (np.linalg.norm(vis, axis=1, keepdims=True) + 1e-9)
+        if vision_session is not None and vision_session.session is not None:
+            vis = vision_session.encode_bgr_images(sampled)
+        else:
+            with SiglipVisionSession(self.models_cache_dir) as vs:
+                vis = vs.encode_bgr_images(sampled)
         mean_vis = vis.mean(axis=0, keepdims=True)
         mean_vis = mean_vis / (np.linalg.norm(mean_vis, axis=1, keepdims=True) + 1e-9)
 
@@ -442,6 +479,7 @@ def classify_clip_domain(
     domains_yaml: Path | None = None,
     models_cache_dir: Path | None = None,
     siglip_classifier: SiglipZeroShotClassifier | None = None,
+    siglip_vision_session: SiglipVisionSession | None = None,
     precomputed_siglip: dict[str, Any] | None = None,
 ) -> DomainClassificationResult:
     """Run transparent Level 1 + Level 2 domain classification with General fallback."""
@@ -471,7 +509,7 @@ def classify_clip_domain(
         sig_out = precomputed_siglip
     else:
         clf = siglip_classifier or SiglipZeroShotClassifier(models_cache_dir=models_cache_dir, domains=domains)
-        sig_out = clf.score_frames(frames_bgr)
+        sig_out = clf.score_frames(frames_bgr, vision_session=siglip_vision_session)
 
     sig_available = bool(sig_out.get("available"))
     sig_dom_scores: dict[str, float] = dict(sig_out.get("domain_scores", {}))

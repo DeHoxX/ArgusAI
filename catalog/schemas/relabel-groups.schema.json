@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Argus Crop Relabel Candidate Groups",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "model_id",
+    "confidence_floor",
+    "relabel_margin",
+    "detector_trust_floor",
+    "groups"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "model_id": { "type": "string", "minLength": 3 },
+    "confidence_floor": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "relabel_margin": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "high_conf_margin": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "detector_trust_floor": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "max_crops_per_run": { "type": "integer", "minimum": 1, "maximum": 100 },
+    "groups": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["allow_relabel", "candidates"],
+        "additionalProperties": false,
+        "properties": {
+          "allow_relabel": { "type": "boolean" },
+          "candidates": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "required": ["label", "prompt"],
+              "additionalProperties": false,
+              "properties": {
+                "label": { "type": "string", "minLength": 2 },
+                "prompt": { "type": "string", "minLength": 4 },
+                "display_prefix": { "type": "string", "minLength": 2 },
+                "is_unidentified": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

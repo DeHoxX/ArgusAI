@@ -25,6 +25,7 @@ for rel in ("platform/libs", "platform"):
         sys.path.insert(0, p)
 
 from argus_common.schemas import FeedConfig, SiteConfig
+from services.inference_worker.crop_relabeler import relabel_entity_tracks
 from services.inference_worker.detectors import (
     COCO_CORE_ACTORS_AND_VEHICLES,
     COCO_SCENE_OBJECTS,
@@ -35,7 +36,7 @@ from services.inference_worker.domain_agents import (
     aggregate_pair_edges,
     select_and_run_domain_agents,
 )
-from services.inference_worker.domain_classifier import classify_clip_domain
+from services.inference_worker.domain_classifier import SiglipVisionSession, classify_clip_domain
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker
 from services.ingest.pipeline import read_video_samples
@@ -136,6 +137,24 @@ def evaluate_clip_sanity(
         rec_by_id = {getattr(rec, "_assigned_id", ""): rec for rec in tracker.get_finalized_records(feed.feed_id)}
         total_dur = max((sampled[-1].frame_index - sampled[0].frame_index) / fps_src, 1.0) if len(sampled) >= 2 else 1.0
 
+        frames_bgr = [sf.image_bgr for sf in sampled]
+        with SiglipVisionSession(models_cache_dir) as siglip_sess:
+            rec_by_id, relabel_report = relabel_entity_tracks(
+                tracks,
+                rec_by_id,
+                detector_model=detector.active_model_id,
+                models_cache_dir=models_cache_dir,
+                vision_session=siglip_sess,
+            )
+            dom = classify_clip_domain(
+                frames_bgr=frames_bgr,
+                tracks=tracks,
+                raw_class_counts=dict(raw_class_counts),
+                is_ir_hint=any(t.last_attributes.get("ir_grayscale") for t in tracks) if tracks else None,
+                models_cache_dir=models_cache_dir,
+                siglip_vision_session=siglip_sess,
+            )
+
         graph_data = build_entity_relationship_graph(
             run_id="run-eval",
             feed_id=feed.feed_id,
@@ -146,14 +165,6 @@ def evaluate_clip_sanity(
             clip_uri="memory://eval.mp4",
             detector_model=detector.active_model_id,
             zones=[],
-        )
-
-        dom = classify_clip_domain(
-            frames_bgr=[sf.image_bgr for sf in sampled],
-            tracks=tracks,
-            raw_class_counts=dict(raw_class_counts),
-            is_ir_hint=any(t.last_attributes.get("ir_grayscale") for t in tracks) if tracks else None,
-            models_cache_dir=models_cache_dir,
         )
         node_id_by_track = {n.track_id: n.node_id for n in graph_data["nodes"] if n.track_id}
         bundle = select_and_run_domain_agents(
@@ -191,6 +202,8 @@ def evaluate_clip_sanity(
             "fragmentation_ratio": frag_ratio,
             "domain_id": dom.domain_id,
             "sub_type": dom.sub_type,
+            "relabels": relabel_report.get("relabeled", 0),
+            "unidentified": relabel_report.get("unidentified", 0),
             "runtime_sec": elapsed,
             "indicative": True,
         }

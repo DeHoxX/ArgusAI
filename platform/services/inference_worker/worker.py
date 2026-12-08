@@ -23,6 +23,7 @@ from argus_common.schemas import (
 )
 from argus_common.storage import ObjectStore
 
+from services.inference_worker.crop_relabeler import relabel_entity_tracks
 from services.inference_worker.detectors import (
     HybridCpuDetector,
     IoUTracker,
@@ -34,7 +35,11 @@ from services.inference_worker.domain_agents import (
     aggregate_pair_edges,
     select_and_run_domain_agents,
 )
-from services.inference_worker.domain_classifier import classify_clip_domain, load_domain_registry
+from services.inference_worker.domain_classifier import (
+    SiglipVisionSession,
+    classify_clip_domain,
+    load_domain_registry,
+)
 from services.inference_worker.prompt_builder import render_prompt_template
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
@@ -202,6 +207,41 @@ class InferencePipelineWorker:
             getattr(rec, "_assigned_id", ""): rec
             for rec in self.byte_tracker.get_finalized_records(feed.feed_id)
         }
+        models_dir = getattr(getattr(self.detector, "onnx_yolox", None), "model_path", None)
+        models_cache = Path(models_dir).parent if models_dir else (Path(__file__).resolve().parents[3] / "models_cache")
+        frames_bgr = [sf.image_bgr for sf in sampled_frames]
+        raw_cls_counts: dict[str, int] = {}
+        for pfd in per_frame_detections:
+            for d in pfd.get("detections", []):
+                lbl = str(d.get("label", ""))
+                if lbl:
+                    raw_cls_counts[lbl] = raw_cls_counts.get(lbl, 0) + 1
+
+        if progress_cb is not None:
+            progress_cb(79, "Verifying ambiguous crops & classifying domain via SigLIP INT8...")
+        with SiglipVisionSession(models_cache) as siglip_sess:
+            rec_by_id, relabel_report = relabel_entity_tracks(
+                tracks,
+                rec_by_id,
+                detector_model=det_model_id,
+                models_cache_dir=models_cache,
+                vision_session=siglip_sess,
+            )
+            if existing_classifier_output and existing_classifier_output.get("domain_id"):
+                classifier_dict = dict(existing_classifier_output)
+            else:
+                clf_res = classify_clip_domain(
+                    frames_bgr=frames_bgr,
+                    tracks=tracks,
+                    raw_class_counts=raw_cls_counts,
+                    is_ir_hint=grayscale_flag,
+                    vlm_captions=[],
+                    vlm_active=False,
+                    models_cache_dir=models_cache,
+                    siglip_vision_session=siglip_sess,
+                )
+                classifier_dict = clf_res.to_dict()
+
         for trk in tracks:
             rec = rec_by_id.get(trk.track_id)
             if rec is not None and rec.best_image_bgr is not None and rec.best_bbox_norm:
@@ -387,25 +427,11 @@ class InferencePipelineWorker:
             finally:
                 self.vlm.unload_model()
 
-        # Level 1 & Level 2 Hierarchical Domain Classification (preserve prior output on manual override audit)
+        # Apply Level 1 & Level 2 domain selection (preserve prior classifier output on override audit)
         if progress_cb is not None:
-            progress_cb(88, "Classifying footage domain & running specialist agents...")
-
-        raw_cls_counts: dict[str, int] = {}
-        for pfd in per_frame_detections:
-            for d in pfd.get("detections", []):
-                lbl = str(d.get("label", ""))
-                if lbl:
-                    raw_cls_counts[lbl] = raw_cls_counts.get(lbl, 0) + 1
-
-        frames_bgr = [sf.image_bgr for sf in sampled_frames]
-        models_dir = getattr(getattr(self.detector, "onnx_yolox", None), "model_path", None)
-        models_cache = Path(models_dir).parent if models_dir else (Path(__file__).resolve().parents[3] / "models_cache")
-
-        if existing_classifier_output and existing_classifier_output.get("domain_id"):
-            classifier_dict = dict(existing_classifier_output)
-        else:
-            vlm_cap_texts = [str(c.get("caption", "")) for c in scene_captions] if scene_captions else []
+            progress_cb(88, "Running specialist domain agents...")
+        if vlm_st.get("mode") == "real" and scene_captions and not (existing_classifier_output and existing_classifier_output.get("domain_id")):
+            vlm_cap_texts = [str(c.get("caption", "")) for c in scene_captions]
             clf_res = classify_clip_domain(
                 frames_bgr=frames_bgr,
                 tracks=tracks,
@@ -484,6 +510,7 @@ class InferencePipelineWorker:
             "domain_confidence": active_conf,
             "domain_classification": classifier_dict,
             "domain_override": domain_override,
+            "relabel_report": relabel_report,
             "agent_report": agent_bundle.to_agent_report(),
         }
 

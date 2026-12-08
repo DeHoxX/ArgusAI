@@ -535,12 +535,16 @@ export default function NetworkGraphClone({
         const ls = typeof props.last_seen_sec === "number" ? fmtMmSs(props.last_seen_sec) : "";
         const dur = typeof props.duration_sec === "number" ? `${props.duration_sec.toFixed(1)}s` : "";
         const mot = typeof props.motion_state === "string" ? props.motion_state : "";
+        const detCls = typeof props.detector_class === "string" ? props.detector_class : "";
+        const prov = typeof props.label_provenance === "string" ? props.label_provenance : `detector: ${d.source_agent}`;
+        const clsStr = String(props.class || CATEGORY_META[classifyNode(d)].label);
         setHoverInfo({
           x: event.clientX + 12,
           y: event.clientY + 12,
           title: shortNodeLabel(d),
           lines: [
-            `Class: ${props.class || CATEGORY_META[classifyNode(d)].label}${mot ? ` (${mot})` : ""}`,
+            `Class: ${clsStr}${detCls && detCls !== clsStr ? ` (detector: ${detCls})` : ""}${mot ? ` (${mot})` : ""}`,
+            `Provenance: ${prov}`,
             fs && ls ? `Seen: ${fs}–${ls} (${dur})` : `Connections: ${d.degree ?? 0}`,
             `Connections: ${d.degree ?? 0} | Avg conf: ${Math.round(d.confidence * 100)}%`,
             "Click for details · Double-click to focus network",
@@ -1066,10 +1070,19 @@ export default function NetworkGraphClone({
                   style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 6, border: "1px solid var(--border)" }}
                 />
                 <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                  Detector: <code>{selectedNode.source_agent}</code>
+                  Detector class: <code>{String(props.detector_class || props.class || selectedNode.entity_type || "unknown")}</code>
+                  <br />
+                  Provenance: <code>{String(props.label_provenance || `detector: ${selectedNode.source_agent}`)}</code>
                   <br />
                   Privacy crop (head blurred)
                 </div>
+              </div>
+            )}
+            {!thumbUri && (
+              <div data-testid="node-label-provenance" style={{ fontSize: 11, color: "var(--muted)" }}>
+                Detector class: <code>{String(props.detector_class || props.class || selectedNode.entity_type || "unknown")}</code>
+                {" · "}
+                Provenance: <code>{String(props.label_provenance || `detector: ${selectedNode.source_agent}`)}</code>
               </div>
             )}
 
@@ -1125,7 +1138,7 @@ export default function NetworkGraphClone({
             </div>
 
             {(() => {
-              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "vlm_description", "vlm_action", "vlm_model", "vlm_timestamp_sec"]);
+              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score", "vlm_description", "vlm_action", "vlm_model", "vlm_timestamp_sec"]);
               const domAttrs = Object.entries(props).filter(([k, v]) => !skipKeys.has(k) && v !== null && v !== undefined && v !== "");
               if (domAttrs.length === 0) return null;
               return (

@@ -129,6 +129,9 @@ def build_entity_relationship_graph(
     for t in tracks:
         nid = f"{run_id}:{t.track_id}"
         node_id_by_track[t.track_id] = nid
+        det_cls = t.detector_class or t.label
+        lbl_prov = t.label_provenance or f"detector: {detector_model}"
+        display_cls = "Object (unidentified)" if t.label == "unidentified object" else t.label
         nodes.append(
             GraphNode(
                 node_id=nid,
@@ -145,7 +148,10 @@ def build_entity_relationship_graph(
                 source_agent=detector_model,
                 properties={
                     "run_id": run_id,
-                    "class": t.label,
+                    "class": display_cls,
+                    "detector_class": det_cls,
+                    "label_provenance": lbl_prov,
+                    "relabel_score": t.relabel_score,
                     "first_seen_sec": t.first_seen_sec,
                     "last_seen_sec": t.last_seen_sec,
                     "duration_sec": t.duration_sec,

@@ -1,0 +1,156 @@
+schema_version: "1.0"
+model_id: "siglip-base-patch16-224"
+confidence_floor: 0.085
+relabel_margin: 0.032
+high_conf_margin: 0.048
+detector_trust_floor: 0.40
+max_crops_per_run: 24
+
+groups:
+  truck:
+    allow_relabel: true
+    candidates:
+      - label: "truck"
+        prompt: "a surveillance camera crop of a large commercial truck or lorry"
+        display_prefix: "Truck"
+      - label: "van"
+        prompt: "a surveillance camera crop of a delivery van or utility van"
+        display_prefix: "Van"
+      - label: "forklift"
+        prompt: "a surveillance camera crop of an industrial forklift machine"
+        display_prefix: "Forklift"
+      - label: "pallet jack"
+        prompt: "a surveillance camera crop of a hand pallet jack or warehouse trolley"
+        display_prefix: "Pallet_jack"
+      - label: "delivery cart"
+        prompt: "a surveillance camera crop of a wheeled delivery cart or hand truck"
+        display_prefix: "Cart"
+      - label: "cardboard box"
+        prompt: "a surveillance camera crop of a cardboard shipping box or carton"
+        display_prefix: "Box"
+      - label: "stack of boxes"
+        prompt: "a surveillance camera crop of stacked cardboard boxes on a warehouse floor"
+        display_prefix: "Box"
+      - label: "pallet"
+        prompt: "a surveillance camera crop of a wooden shipping pallet with wrapped cargo"
+        display_prefix: "Pallet"
+      - label: "unidentified object"
+        prompt: "a blurry low-detail crop of an unclear unidentified object"
+        display_prefix: "Object"
+        is_unidentified: true
+
+  suitcase:
+    allow_relabel: true
+    candidates:
+      - label: "suitcase"
+        prompt: "a surveillance camera crop of a wheeled travel suitcase or luggage"
+        display_prefix: "Suitcase"
+      - label: "cardboard box"
+        prompt: "a surveillance camera crop of a cardboard shipping box or carton"
+        display_prefix: "Box"
+      - label: "stack of boxes"
+        prompt: "a surveillance camera crop of stacked cardboard boxes or cartons"
+        display_prefix: "Box"
+      - label: "package"
+        prompt: "a surveillance camera crop of a wrapped parcel or shipping package"
+        display_prefix: "Package"
+      - label: "bag"
+        prompt: "a surveillance camera crop of a duffel bag or tote bag"
+        display_prefix: "Bag"
+      - label: "crate"
+        prompt: "a surveillance camera crop of a plastic or wooden storage crate"
+        display_prefix: "Crate"
+      - label: "unidentified object"
+        prompt: "a blurry low-detail crop of an unclear unidentified object"
+        display_prefix: "Object"
+        is_unidentified: true
+
+  chair:
+    allow_relabel: true
+    candidates:
+      - label: "chair"
+        prompt: "a surveillance camera crop of an office chair or classroom chair"
+        display_prefix: "Chair"
+      - label: "stool"
+        prompt: "a surveillance camera crop of a backless stool or bar stool"
+        display_prefix: "Stool"
+      - label: "bench"
+        prompt: "a surveillance camera crop of a long bench seat"
+        display_prefix: "Bench"
+      - label: "other"
+        prompt: "a surveillance camera crop of a desk partition workstation or furniture item that is not a chair"
+        display_prefix: "Object"
+      - label: "unidentified object"
+        prompt: "a blurry low-detail crop of an unclear unidentified object"
+        display_prefix: "Object"
+        is_unidentified: true
+
+  car:
+    allow_relabel: true
+    candidates:
+      - label: "car"
+        prompt: "a surveillance camera crop of a passenger car or sedan automobile"
+        display_prefix: "Car"
+      - label: "van"
+        prompt: "a surveillance camera crop of a van or minivan"
+        display_prefix: "Van"
+      - label: "forklift"
+        prompt: "a surveillance camera crop of an industrial forklift inside a warehouse"
+        display_prefix: "Forklift"
+      - label: "pallet"
+        prompt: "a surveillance camera crop of cargo stacked on a warehouse pallet"
+        display_prefix: "Pallet"
+      - label: "delivery cart"
+        prompt: "a surveillance camera crop of a wheeled cart or equipment trolley"
+        display_prefix: "Cart"
+      - label: "unidentified object"
+        prompt: "a blurry indoor object or desk furniture misdetected as a vehicle"
+        display_prefix: "Object"
+        is_unidentified: true
+
+  cell phone:
+    allow_relabel: true
+    candidates:
+      - label: "cell phone"
+        prompt: "a photo of a handheld mobile smartphone in someone's hand"
+        display_prefix: "Cell_phone"
+      - label: "unidentified object"
+        prompt: "a surveillance camera crop of road lane asphalt, roof rack, or tiny background object"
+        display_prefix: "Object"
+        is_unidentified: true
+
+  umbrella:
+    allow_relabel: true
+    candidates:
+      - label: "umbrella"
+        prompt: "a photo of a handheld rain umbrella"
+        display_prefix: "Umbrella"
+      - label: "unidentified object"
+        prompt: "a dark blurry shape, light burst, or unidentified non-umbrella object"
+        display_prefix: "Object"
+        is_unidentified: true
+
+  bird:
+    allow_relabel: true
+    candidates:
+      - label: "bird"
+        prompt: "a clear photo of a bird or pigeon on the ground or flying"
+        display_prefix: "Bird"
+      - label: "unidentified object"
+        prompt: "a small distant shadow, shoe, or tiny blurry ground speck"
+        display_prefix: "Object"
+        is_unidentified: true
+
+  bowl:
+    allow_relabel: true
+    candidates:
+      - label: "bowl"
+        prompt: "a photo of a dining bowl or dishware"
+        display_prefix: "Bowl"
+      - label: "container"
+        prompt: "a retail shelf product, carton, or storage container"
+        display_prefix: "Container"
+      - label: "unidentified object"
+        prompt: "a blurry crop of an unclear unidentified object"
+        display_prefix: "Object"
+        is_unidentified: true

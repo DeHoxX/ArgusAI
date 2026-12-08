@@ -171,6 +171,10 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
     if not dom_agent_schema_path.exists():
         dom_agent_schema_path = REPO_ROOT / "catalog" / "schemas" / "domain-agent.schema.json"
     dom_agent_schema = json.loads(dom_agent_schema_path.read_text(encoding="utf-8")) if dom_agent_schema_path.exists() else None
+    relabel_schema_path = root / "catalog" / "schemas" / "relabel-groups.schema.json"
+    if not relabel_schema_path.exists():
+        relabel_schema_path = REPO_ROOT / "catalog" / "schemas" / "relabel-groups.schema.json"
+    relabel_schema = json.loads(relabel_schema_path.read_text(encoding="utf-8")) if relabel_schema_path.exists() else None
     domains_yaml_path = root / "platform" / "registry" / "domains.yaml"
     if not domains_yaml_path.exists():
         domains_yaml_path = REPO_ROOT / "platform" / "registry" / "domains.yaml"
@@ -283,6 +287,19 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
                     errors.append(f"[{fpath.name}] Guardrail violation in domain '{did}': emotion/expression inference")
             if "general" not in seen_domains:
                 errors.append(f"[{fpath.name}] DomainRegistry must include fallback domain 'general'")
+            continue
+
+        if "groups" in doc and "schema_version" in doc:
+            if relabel_schema is not None:
+                try:
+                    jsonschema.validate(instance=doc, schema=relabel_schema)
+                except jsonschema.ValidationError as exc:
+                    errors.append(f"[{fpath.name}] RelabelGroups schema error: {exc.message}")
+            rel_json = json.dumps(doc)
+            if PROHIBITED_TRAIT_RE.search(rel_json):
+                errors.append(f"[{fpath.name}] Guardrail violation in relabel_groups: prohibited protected-trait language")
+            if EMOTION_RE.search(rel_json):
+                errors.append(f"[{fpath.name}] Guardrail violation in relabel_groups: emotion/expression inference")
             continue
 
         if "skill_id" in doc and "workflow" in doc:

@@ -943,6 +943,26 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: User v0.6.0 Hardening Spec (Item 1)
 
 
+## D-060 — VLM-Free SigLIP Crop Relabeling, Declarative Groups Schema, Provenance & Tracklet Merge
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 2)
+- **Status**: accepted
+- **Context**: Closed-set `yolox-s-coco` frequently mislabeled indoor factory boxes/pallets/pallet-jacks as `truck`/`suitcase`/`car` (`vidssave.com` CCTVDOC clip: `9 truck`, `2 suitcase`, `1 car`) and low-conf office/road clutter (`tareno-media`: `1 car`, ambiguous `chair`s). Needed a deterministic VLM-free crop-level relabeler with declarative candidate groups, strict confidence/margin rules, node/UI provenance, and high-IoU non-overlapping tracklet merging.
+- **Decision**:
+  - **Declarative Candidate Groups (`platform/registry/relabel_groups.yaml`, `catalog/schemas/relabel-groups.schema.json`)**: Defined per-class candidate sets (`truck`, `suitcase`, `chair`, `car`, `cell phone`, `umbrella`, `bird`, `bowl`) each containing an `"unidentified object"` (`Object-N`) fallback and display prefixes (`Box`, `Forklift`, `Pallet_jack`, `Pallet`, `Package`, `Crate`, `Object`). Validated via `argus_common.contrib_cli.validate_contribution()` against JSON Schema + protected-trait/emotion guardrails.
+  - **Shared Lazy SigLIP INT8 Session (`SiglipVisionSession`, `platform/services/inference_worker/crop_relabeler.py`)**: Context-managed ONNX Runtime session shared across both `relabel_entity_tracks()` (max `24` face-blurred best crops per run, one batched vision forward pass, cached text embeddings) and `classify_clip_domain()` before unloading + `gc.collect()` (`179.9 MB` RSS post-eval across all 14 clips, staying well under `500 MB`).
+  - **Conservative Decision Rule**: Relabels only when top SigLIP cosine beats both `confidence_floor=0.085` and original class by `margin >= 0.032` (`0.048` if detector conf `>= 0.70`); otherwise keeps trustworthy detector label (`>= 0.40`) or falls back to `Object (unidentified)` (`unidentified object`).
+  - **Provenance & UI (`tracker.py`, `relationships.py`, `worker.py`, `NetworkGraphClone.tsx`)**: Added `detector_class`, `label_provenance` (`detector: yolox-s-coco` / `crop relabel: siglip-base-patch16-224, score 0.xx`), and `relabel_score` to `EntityTrackSummary` and `GraphNode.properties`, displayed in hover tooltips and the left node flash card/inspector panel. Track IDs (`Box-1`, `Pallet-1`, `Object-1`, ...) are reassigned cleanly AFTER relabeling so no tracker unification overrides relabels.
+  - **High-IoU Tracklet Merging & Review Sheet (`tracker.py`, `scripts/eval_relabel_review.py`)**: Merged non-overlapping same-class segments (`IoU >= 0.45` stationary `<= 8s`, `IoU >= 0.48` moving `<= 3s`) plus extrapolated Kalman/IoU recovery; added HTML visual review sheet with face-blurred crops (`evals/real_clips/relabel_review_sheet.html`, marked indicative only).
+- **Alternatives considered**: Running crop relabeling inside a separate second ONNX session or per-frame; rejected to keep peak memory under 500 MB and CPU overhead minimal.
+- **Reasoning**: Eliminates factory `truck`/`suitcase` hallucinations (`9` factory items relabeled to `stack of boxes`/`pallet` + `2` unidentified; `tareno-media` fake `car` and `7` low-detail `chair` clutter boxes moved to `Object (unidentified)` while keeping `9` verified `Chair`s) without any VLM.
+- **Code/files affected**: `catalog/schemas/relabel-groups.schema.json`, `platform/registry/relabel_groups.yaml`, `platform/libs/argus_common/contrib_cli.py`, `platform/services/inference_worker/{crop_relabeler,domain_classifier,relationships,tracker,worker}.py`, `platform/services/gateway/app.py`, `platform/ui/src/components/NetworkGraphClone.tsx`, `platform/ui/dist/*`, `scripts/{eval_pipeline_sanity,eval_relabel_review}.py`, `tests/unit/test_crop_relabeler.py`, `docs/decisions.md`.
+- **Consequences and risks**: High-IoU post-merge slightly reduced `final_entities` (`vidssave 19->18`, `classroom 22->21`, `vtest 28->27`); because `raw_tracks_created` counts transient pre-confirmation spawns (`ByteKalmanTracker._seq`), raw-to-final fragmentation ratios remain `1.11–3.00`. All relabel counts are indicative visual refinement only, not ground-truth accuracy.
+- **Revisit trigger**: Addition of human-verified bounding-box labels or Apache-2.0 open-vocabulary detector weights.
+- **Source**: User v0.6.0 Hardening Spec (Item 2)
+
+
+
 
 
 

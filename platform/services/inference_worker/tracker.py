@@ -187,6 +187,9 @@ class EntityTrackSummary:
     best_bbox_norm: list[float]
     thumbnail_uri: str = ""
     last_attributes: dict[str, Any] = field(default_factory=dict)
+    detector_class: str = ""
+    label_provenance: str = ""
+    relabel_score: float | None = None
 
 
 def _match_pairs(
@@ -523,13 +526,16 @@ class ByteKalmanTracker:
 
         valid.sort(key=lambda t: t.observations[0].t_sec)
 
-        # Post-pass tracklet merger (motion extrapolation + appearance cosine similarity)
+        # Post-pass tracklet merger:
+        # 1) Same-class high-IoU non-overlapping segments (reduces stationary & occlusion fragmentation)
+        # 2) Extrapolated Kalman motion + appearance similarity
         merged: list[TrackRecord] = []
         for cand in valid:
             c_start = cand.observations[0]
             c_cx = 0.5 * (c_start.bbox_norm[0] + c_start.bbox_norm[2])
             c_cy = 0.5 * (c_start.bbox_norm[1] + c_start.bbox_norm[3])
             c_app = cand.mean_appearance
+            c_moving = _track_is_moving(cand.observations)
 
             best_idx: int | None = None
             best_score = -1.0
@@ -537,9 +543,36 @@ class ByteKalmanTracker:
                 if target.coarse_label != cand.coarse_label:
                     continue
                 t_end = target.observations[-1]
-                gap_sec = c_start.t_sec - t_end.t_sec
-                if not (0.0 <= gap_sec <= max_merge_gap_sec):
+                # Require strictly non-overlapping time interval
+                if c_start.frame_index <= t_end.frame_index:
                     continue
+                gap_sec = c_start.t_sec - t_end.t_sec
+                if gap_sec < -0.05:
+                    continue
+
+                t_moving = _track_is_moving(target.observations)
+                edge_iou = bbox_iou(t_end.bbox_norm, c_start.bbox_norm)
+                same_dom = target.dominant_label == cand.dominant_label
+
+                # High-IoU non-overlapping same-class merge:
+                # - Stationary objects flickering across dropout up to 8s
+                # - Moving objects with strong spatial IoU (>=0.48) across brief dropout <= 3s
+                if same_dom and (not t_moving and not c_moving) and gap_sec <= 8.0 and edge_iou >= 0.45:
+                    score = 1.0 + edge_iou - 0.02 * gap_sec
+                    if score > best_score:
+                        best_score = score
+                        best_idx = idx
+                    continue
+                if same_dom and gap_sec <= max(max_merge_gap_sec, 3.0) and edge_iou >= 0.48:
+                    score = 0.9 + edge_iou
+                    if score > best_score:
+                        best_score = score
+                        best_idx = idx
+                    continue
+
+                if gap_sec > max_merge_gap_sec:
+                    continue
+
                 # Extrapolate end position by recent velocity
                 if len(target.observations) >= 2:
                     p1 = target.observations[-2]
@@ -549,12 +582,16 @@ class ByteKalmanTracker:
                     vy = (0.5 * (p2.bbox_norm[1] + p2.bbox_norm[3]) - 0.5 * (p1.bbox_norm[1] + p1.bbox_norm[3])) / dt_prev
                 else:
                     vx, vy = 0.0, 0.0
+                bw = max(0.01, t_end.bbox_norm[2] - t_end.bbox_norm[0])
+                bh = max(0.01, t_end.bbox_norm[3] - t_end.bbox_norm[1])
                 end_cx = 0.5 * (t_end.bbox_norm[0] + t_end.bbox_norm[2]) + vx * gap_sec
                 end_cy = 0.5 * (t_end.bbox_norm[1] + t_end.bbox_norm[3]) + vy * gap_sec
+                extrap_box = [end_cx - 0.5 * bw, end_cy - 0.5 * bh, end_cx + 0.5 * bw, end_cy + 0.5 * bh]
+                extrap_iou = bbox_iou(extrap_box, c_start.bbox_norm)
                 dist = math.hypot(c_cx - end_cx, c_cy - end_cy)
                 app_sim = _cosine_sim(target.mean_appearance, c_app)
-                if dist <= 0.22 and app_sim >= 0.45:
-                    score = app_sim - dist
+                if (dist <= 0.22 and app_sim >= 0.45) or (same_dom and extrap_iou >= 0.28 and dist <= 0.20):
+                    score = max(app_sim, extrap_iou) - dist
                     if score > best_score:
                         best_score = score
                         best_idx = idx
@@ -610,6 +647,8 @@ class ByteKalmanTracker:
                     best_frame_index=rec.best_frame_index,
                     best_bbox_norm=rec.best_bbox_norm,
                     last_attributes=rec.last_attributes,
+                    detector_class=lbl,
+                    label_provenance="",
                 )
             )
             # Store reference back to image for thumbnail saving if needed
@@ -622,3 +661,26 @@ class ByteKalmanTracker:
 
     def get_finalized_records(self, feed_id: str) -> list[TrackRecord]:
         return list(getattr(self, "_last_finalized", {}).get(feed_id, []))
+
+
+def reassign_track_ids_after_relabel(
+    tracks: list[EntityTrackSummary],
+    rec_by_id: dict[str, TrackRecord],
+    display_prefixes: dict[str, str] | None = None,
+) -> dict[str, TrackRecord]:
+    """Re-number entity track_id prefixes (e.g. Box-1, Forklift-1, Object-3) consistently after crop relabeling."""
+    prefix_counts: dict[str, int] = {}
+    new_rec_by_id: dict[str, TrackRecord] = {}
+    custom_map = display_prefixes or {}
+    for trk in tracks:
+        old_id = trk.track_id
+        prefix = custom_map.get(trk.label) or trk.label.replace(" ", "_").capitalize()
+        seq = prefix_counts.get(prefix, 0) + 1
+        prefix_counts[prefix] = seq
+        new_id = f"{prefix}-{seq}"
+        trk.track_id = new_id
+        rec = rec_by_id.get(old_id)
+        if rec is not None:
+            rec._assigned_id = new_id  # type: ignore[attr-defined]
+            new_rec_by_id[new_id] = rec
+    return new_rec_by_id

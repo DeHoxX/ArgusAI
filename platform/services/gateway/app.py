@@ -438,6 +438,8 @@ def run_feed_pipeline(
                     "max_confidence": t.max_confidence,
                     "is_moving": t.is_moving,
                     "thumbnail_uri": t.thumbnail_uri,
+                    "detector_class": t.detector_class or t.label,
+                    "label_provenance": t.label_provenance or f"detector: {analysis['detector_model']}",
                 }
                 for t in analysis["tracks"]
             ],
