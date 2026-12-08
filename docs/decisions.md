@@ -1062,3 +1062,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Preserves `(10 fps, 180 frames)` accuracy guarantees while staying within ~428–880 MB peak RSS on an 8 GB CPU laptop.
 - **Revisit trigger**: Switching to an INT8 YOLOX or NanoDet model or GPU ExecutionProvider in a future release.
 - **Source**: User v0.6.0 Hardening Spec (Item 7)
+
+
+## D-066 — Release v0.6.0 Versioning, SBOM/Documentation Sync, End-to-End Verification & Signed Manifest
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 8)
+- **Status**: accepted
+- **Context**: Completed Items 1–7 of the v0.6.0 release (`D-059..D-065`): overfitting audit & held-out split (`tune` vs frozen `held_out`), VLM-free SigLIP crop relabeling & tracklet merge, loopback no-login default & non-loopback auth guard, removal of VLM/alerts/legacy/demo/duckdb/sqlite-vec, network graph controls cleanup, light/dark WCAG AA tokenization & contrast audit, and lossless CPU/RAM pipeline optimization. Documentation, version metadata, SBOM, skill references, full-suite verification, and signed release manifest remained to finalize v0.6.0.
+- **Decision**:
+  - **Version Bump & Metadata Sync**: Bumped version to `0.6.0` in `pyproject.toml`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `scripts/audit_licenses_and_sbom.py`, `scripts/release_manifest.py`, and `.agents/skills/argus-video-intelligence/SKILL.md`.
+  - **Documentation & Skill Accuracy**: Updated `README.md`, `CHANGELOG.md`, and `.agents/skills/argus-video-intelligence/{SKILL.md,references/architecture-and-status.md,references/authoring-guide.md}` to remove retired VLM/legacy/DuckDB/sqlite-vec/`run_demo.py` references and align commands with `scripts/serve.py` and `scripts/eval_pipeline_sanity.py`; regenerated `docs/sbom-0.6.0.cdx.json` and `docs/license-audit.md` (`63` Python packages, `185` npm packages, `12` models, `0` secret hits, `0` license violations).
+  - **Release Verification & Ed25519 Manifest**: Verified all `44` pytest tests (`tests/unit` + Playwright real-clip E2Es covering multi-upload isolation, restart persistence, Dahua IR, hierarchical domains including frozen `held_out` clip `highway-traffic.webm`, graph controls, Light/Dark WCAG SVG contrast, and H.264 clip playback), `ruff check .`, `vulture --min-confidence 80`, `npm run build`, `validate_skill.py`, and `validate-contribution`; generated and verified signed `releases/v0.6.0-manifest.json`.
+- **Alternatives considered**: Keeping `0.5.0` version numbers until a later release; rejected because removing VLM/legacy subsystems and delivering hardening/theme/performance milestones defines v0.6.0 cleanly under SemVer.
+- **Reasoning**: Single traceable, reproducible, and cryptographically signed release artifact set aligned with actual codebase state.
+- **Code/files affected**: `pyproject.toml`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/test_release_and_hygiene.py`, `README.md`, `CHANGELOG.md`, `docs/{sbom-0.6.0.cdx.json,license-audit.md,decisions.md}`, `.agents/skills/argus-video-intelligence/{SKILL.md,references/*}`, `releases/v0.6.0-manifest.json`.
+- **Consequences and risks**: Release v0.6.0 is self-contained, verified locally with zero Docker and zero VLM, and ready for tag/distribution.
+- **Revisit trigger**: Next minor feature release (`v0.7.0`).
+- **Source**: User v0.6.0 Hardening Spec (Item 8)

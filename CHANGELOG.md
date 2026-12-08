@@ -2,6 +2,24 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.6.0] - 2026-12-08 (Hardening, Cleanup, Optimization, VLM Removal & WCAG Themes)
+
+### Added, Removed & Changed
+- **Overfitting Audit & Held-Out Split Baseline (`D-059`)**:
+  - Audited `detectors.py`, `tracker.py`, `relationships.py`, `domain_classifier.py`, `domain_agents.py`, and tests into [`docs/overfitting-audit.md`](docs/overfitting-audit.md); split real clips into `tune` (`7`) and frozen `held_out` (`7`) via [`evals/real_clips_split.yaml`](evals/real_clips_split.yaml); removed clip-literal OOD prompts; replaced single-clip exact E2E locks with property/range checks; added [`scripts/eval_pipeline_sanity.py`](scripts/eval_pipeline_sanity.py).
+- **VLM-Free SigLIP Crop Relabeling & Tracklet Merge (`D-060`)**:
+  - Added same-class non-overlapping static/re-detected tracklet merge (`max_gap <= 10.0s`, `iou >= 0.55`) in `tracker.py` and conservative CPU `SigLIP Base INT8` crop relabeler (`platform/services/inference_worker/crop_relabeler.py`, `platform/registry/relabel_groups.yaml`, face-blurred crops, `unidentified object` fallback, explicit `detector_class` provenance badges in flash cards & hover tooltips).
+- **Loopback No-Login Default & Non-Loopback Auth Guard (`D-061`)**:
+  - Set `ARGUS_AUTH_ENABLED=false` default on loopback (`127.0.0.1` opens straight to Upload without login) and enforced `validate_bind_host_and_auth()` refusing non-loopback binds without explicit auth.
+- **Legacy, VLM, Alert & Dead-Code Removal (`D-062`)**:
+  - Archived `16` `needs_vlm` agent specs into [`docs/planned-agents.md`](docs/planned-agents.md); deleted VLM client/prompts/UI, `alert_engine`, `event_writer`, `graph_builder`, `orchestrator`, `registry_sync`, `site_profiler`, `bus.py`, `paddleocr`, legacy 60-agent catalog/skills/prompts, `"Advanced"` UI tab, and removed `duckdb` & `sqlite-vec` from `pyproject.toml`.
+- **Network Graph Controls Cleanup (`D-063`)**:
+  - Enabled default pair aggregation (`One edge/pair`) with combined evidence panel, added visible `Min strength` slider & `showing X of Y edges` counter, disabled N-hop without node selection + reversible reset, made `PNG` export theme-aware, and removed redundant `Camera`, `Connection Density`, and Filter `Time window` controls.
+- **Dark & Light Theme Tokenization & WCAG AA Verification (`D-064`)**:
+  - Tokenized CSS, React UI, and live D3 SVG node/edge/label/halo colors for Dark and Light themes (`localStorage` + `prefers-color-scheme`), fixed `trajectory` drawer overflow, and added automated contrast tests ([`tests/unit/test_theme_wcag.py`](tests/unit/test_theme_wcag.py)).
+- **CPU/RAM Pipeline Profiling & Optimization (`D-065`)**:
+  - Added shared `create_cpu_session()` ([`platform/libs/argus_common/onnx_utils.py`](platform/libs/argus_common/onnx_utils.py)), lazy YOLOX loading (`206.6 MB -> 126.4 MB` startup RSS), subsampled IR checks & anchor prefiltering, `cap.grab()` decode skipping & `max_edge=960` cap, in-place post-agent annotation (`-21%` to `-39%` faster runtime, up to `-55%` peak RSS on `tareno-media.mp4`), and lazy UI chunk splitting ([`docs/performance.md`](docs/performance.md)).
+
 ## [0.5.0] - 2026-12-07 (Hierarchical Domain Specialization, Classifier & Honest Domain Agents)
 
 ### Added & Changed

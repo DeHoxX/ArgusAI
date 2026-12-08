@@ -23,7 +23,7 @@ def test_license_audit_and_secret_scan_pass() -> None:
     assert report["python_packages"] > 0
     assert report["npm_packages"] > 0
     assert report["models"] == 12
-    assert (REPO_ROOT / "docs" / "sbom-0.5.0.cdx.json").exists()
+    assert (REPO_ROOT / "docs" / "sbom-0.6.0.cdx.json").exists()
     assert (REPO_ROOT / "docs" / "license-audit.md").exists()
 
 
