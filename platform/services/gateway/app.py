@@ -280,6 +280,13 @@ def run_feed_pipeline(
         source_uri_enc=rt.cipher.encrypt_uri(str(video_path)),
     )
     rt.store.upsert_analysis_run(run_rec)
+    if analysis.get("run_fingerprint") is not None:
+        run_fp = analysis["run_fingerprint"]
+        if getattr(run_fp, "source_name", "") != video_path.name:
+            run_fp = run_fp.model_copy(update={"source_name": video_path.name})
+        rt.store.upsert_run_fingerprint(run_fp)
+    if analysis.get("entity_fingerprints"):
+        rt.store.upsert_entity_fingerprints(active_run_id, analysis["entity_fingerprints"])
     rt.store.append_audit_log(
         AuditLogRecord(
             actor_id="local",

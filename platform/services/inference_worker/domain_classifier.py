@@ -368,6 +368,7 @@ class SiglipZeroShotClassifier:
             "subtype_scores": subtype_best,
             "ood_max": float(ood_max),
             "env_scores": env_scores,
+            "scene_embedding": mean_vis[0].astype(np.float32),
         }
 
 
@@ -477,6 +478,7 @@ def classify_clip_domain(
     siglip_classifier: SiglipZeroShotClassifier | None = None,
     siglip_vision_session: SiglipVisionSession | None = None,
     precomputed_siglip: dict[str, Any] | None = None,
+    out_scene_embedding: list[np.ndarray] | None = None,
 ) -> DomainClassificationResult:
     """Run transparent Level 1 + Level 2 domain classification with General fallback."""
     domains = load_domain_registry(domains_yaml)
@@ -508,6 +510,8 @@ def classify_clip_domain(
         sig_out = clf.score_frames(frames_bgr, vision_session=siglip_vision_session)
 
     sig_available = bool(sig_out.get("available"))
+    if out_scene_embedding is not None and isinstance(sig_out.get("scene_embedding"), np.ndarray):
+        out_scene_embedding.append(sig_out["scene_embedding"])
     sig_dom_scores: dict[str, float] = dict(sig_out.get("domain_scores", {}))
     sig_sub_scores: dict[tuple[str, str], float] = dict(sig_out.get("subtype_scores", {}))
     ood_max = float(sig_out.get("ood_max", -1.0))

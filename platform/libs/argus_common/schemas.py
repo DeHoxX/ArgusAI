@@ -142,3 +142,72 @@ class AuditLogRecord(BaseModel):
     resource_id: str
     details: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class EntityFingerprint(BaseModel):
+    """Versioned compact per-entity context fingerprint computed once per run."""
+
+    schema_version: str = "1.0"
+    fingerprint_id: str
+    run_id: str
+    feed_id: str
+    track_id: str
+    node_id: str
+    entity_class: str
+    refined_label: str
+    label_provenance: str = ""
+    relabel_score: float | None = None
+    first_seen_sec: float = 0.0
+    last_seen_sec: float = 0.0
+    duration_sec: float = 0.0
+    best_frame_index: int = 0
+    best_bbox_norm: list[float] = Field(default_factory=list)
+    thumbnail_uri: str = ""
+    motion: dict[str, Any] = Field(default_factory=dict)
+    relations: dict[str, Any] = Field(default_factory=dict)
+    posture: dict[str, Any] = Field(default_factory=dict)
+    appearance: dict[str, Any] = Field(default_factory=dict)
+    embedding_f16_b64: str = ""
+    embedding_dim: int = 0
+    concept_scores: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class RunFingerprint(BaseModel):
+    """Versioned compact run-level context fingerprint."""
+
+    schema_version: str = "1.0"
+    run_id: str
+    source_name: str
+    domain_id: str = "general"
+    domain_name: str = "General (Fallback)"
+    sub_type: str = "general_scene"
+    sub_type_name: str = "general scene"
+    camera_motion: str = "static_camera"
+    environment: str = "mixed"
+    lighting: str = "day_color"
+    is_grayscale_ir: bool = False
+    duration_sec: float = 0.0
+    entity_count: int = 0
+    class_counts: dict[str, int] = Field(default_factory=dict)
+    scene_embedding_f16_b64: str = ""
+    embedding_dim: int = 0
+    run_concepts: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ContextMapRecord(BaseModel):
+    """Persisted cross-video Context Map built by reading isolated analysis runs."""
+
+    context_map_id: str
+    name: str
+    run_ids: list[str] = Field(default_factory=list)
+    config_version: str = "1.0"
+    weights_version: str = "1.0"
+    created_at: datetime = Field(default_factory=utc_now)
+    status: Literal["ready", "outdated"] = "ready"
+    invalidated_reason: str = ""
+    nodes: list[dict[str, Any]] = Field(default_factory=list)
+    edges: list[dict[str, Any]] = Field(default_factory=list)
+    stats: dict[str, Any] = Field(default_factory=dict)
+

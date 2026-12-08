@@ -99,6 +99,10 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
     if not relabel_schema_path.exists():
         relabel_schema_path = REPO_ROOT / "catalog" / "schemas" / "relabel-groups.schema.json"
     relabel_schema = json.loads(relabel_schema_path.read_text(encoding="utf-8")) if relabel_schema_path.exists() else None
+    concepts_schema_path = root / "catalog" / "schemas" / "concepts.schema.json"
+    if not concepts_schema_path.exists():
+        concepts_schema_path = REPO_ROOT / "catalog" / "schemas" / "concepts.schema.json"
+    concepts_schema = json.loads(concepts_schema_path.read_text(encoding="utf-8")) if concepts_schema_path.exists() else None
     domains_yaml_path = root / "platform" / "registry" / "domains.yaml"
     if not domains_yaml_path.exists():
         domains_yaml_path = REPO_ROOT / "platform" / "registry" / "domains.yaml"
@@ -207,6 +211,35 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
                 errors.append(f"[{fpath.name}] DomainRegistry must include fallback domain 'general'")
             continue
 
+        if "concepts" in doc and "schema_version" in doc:
+            if concepts_schema is not None:
+                try:
+                    jsonschema.validate(instance=doc, schema=concepts_schema)
+                except jsonschema.ValidationError as exc:
+                    errors.append(f"[{fpath.name}] ConceptRegistry schema error: {exc.message}")
+            seen_concepts: set[str] = set()
+            for entry in doc.get("concepts", []):
+                if not isinstance(entry, dict):
+                    continue
+                cid = str(entry.get("id", ""))
+                if cid in seen_concepts:
+                    errors.append(f"[{fpath.name}] Duplicate concept id '{cid}'")
+                seen_concepts.add(cid)
+                entry_json = json.dumps({k: v for k, v in entry.items() if k != "notes"})
+                if PROHIBITED_TRAIT_RE.search(entry_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in concept '{cid}': prohibited protected-trait language")
+                if EMOTION_RE.search(entry_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in concept '{cid}': emotion/expression inference forbidden")
+                spdx = str(entry.get("license_spdx", "Apache-2.0")).upper()
+                if "AGPL" in spdx or "GPL" in spdx:
+                    errors.append(f"[{fpath.name}] Concept '{cid}' specifies disallowed copyleft license '{spdx}'")
+                if entry.get("sensitivity") == "sensitive":
+                    if float(entry.get("min_confidence_floor", 0.0)) < 0.50:
+                        errors.append(f"[{fpath.name}] Sensitive concept '{cid}' must enforce min_confidence_floor >= 0.50")
+                    if str(entry.get("badge_text", "")) != "possible, unverified":
+                        errors.append(f"[{fpath.name}] Sensitive concept '{cid}' must set badge_text='possible, unverified'")
+            continue
+
         if "groups" in doc and "schema_version" in doc:
             if relabel_schema is not None:
                 try:
@@ -221,7 +254,7 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
             continue
 
         else:
-            errors.append(f"[{fpath.name}] Unrecognized specification schema (expected DomainAgent, DomainRegistry, or RelabelGroups)")
+            errors.append(f"[{fpath.name}] Unrecognized specification schema (expected DomainAgent, DomainRegistry, ConceptRegistry, or RelabelGroups)")
 
     return {
         "passed": len(errors) == 0,

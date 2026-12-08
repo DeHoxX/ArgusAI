@@ -126,6 +126,7 @@ def relabel_entity_tracks(
     models_cache_dir: Path | None = None,
     relabel_yaml: Path | None = None,
     vision_session: SiglipVisionSession | None = None,
+    out_crop_embeddings: dict[str, np.ndarray] | None = None,
 ) -> tuple[dict[str, TrackRecord], dict[str, Any]]:
     """Run conservative SigLIP INT8 crop verification/relabeling on eligible non-person entity tracks."""
     cfg = load_relabel_config(relabel_yaml)
@@ -266,8 +267,10 @@ def relabel_entity_tracks(
         )
 
     updated_recs = reassign_track_ids_after_relabel(tracks, rec_by_id, display_prefixes=display_prefixes)
-    for item, trk in zip(relabel_items, kept_tracks):
+    for idx_k, (item, trk) in enumerate(zip(relabel_items, kept_tracks)):
         item["track_id"] = trk.track_id
+        if out_crop_embeddings is not None:
+            out_crop_embeddings[trk.track_id] = np.asarray(vis_emb[idx_k], dtype=np.float32)
 
     return updated_recs, {
         "evaluated": len(kept_tracks),

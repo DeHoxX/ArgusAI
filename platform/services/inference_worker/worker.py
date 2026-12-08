@@ -14,7 +14,7 @@ from argus_common.schemas import (
 )
 from argus_common.storage import ObjectStore
 
-from services.inference_worker.crop_relabeler import relabel_entity_tracks
+from services.inference_worker.crop_relabeler import _blur_faces_in_crop, relabel_entity_tracks
 from services.inference_worker.detectors import (
     HybridCpuDetector,
     is_ir_grayscale,
@@ -27,7 +27,9 @@ from services.inference_worker.domain_classifier import (
     SiglipVisionSession,
     classify_clip_domain,
     load_domain_registry,
+    sample_evenly_spaced,
 )
+from services.inference_worker.fingerprints import build_run_and_entity_fingerprints
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
 from services.ingest.pipeline import (
@@ -164,6 +166,8 @@ class InferencePipelineWorker:
 
         if progress_cb is not None:
             progress_cb(79, "Verifying ambiguous crops & classifying domain via SigLIP INT8...")
+        crop_embs: dict[str, Any] = {}
+        scene_emb_box: list[Any] = []
         with SiglipVisionSession(models_cache) as siglip_sess:
             rec_by_id, relabel_report = relabel_entity_tracks(
                 tracks,
@@ -171,6 +175,7 @@ class InferencePipelineWorker:
                 detector_model=det_model_id,
                 models_cache_dir=models_cache,
                 vision_session=siglip_sess,
+                out_crop_embeddings=crop_embs,
             )
             if existing_classifier_output and existing_classifier_output.get("domain_id"):
                 classifier_dict = dict(existing_classifier_output)
@@ -182,8 +187,33 @@ class InferencePipelineWorker:
                     is_ir_hint=grayscale_flag,
                     models_cache_dir=models_cache,
                     siglip_vision_session=siglip_sess,
+                    out_scene_embedding=scene_emb_box,
                 )
                 classifier_dict = clf_res.to_dict()
+
+            # Reuse already-open SigLIP session cleanly for non-relabeled tracks (e.g. person/car) + rerun scene emb
+            if siglip_sess.session is not None:
+                person_boxes = [t.best_bbox_norm for t in tracks if t.label == "person" and t.best_bbox_norm]
+                rem_tids: list[str] = []
+                rem_crops: list[Any] = []
+                for trk in tracks:
+                    if trk.track_id in crop_embs:
+                        continue
+                    rec = rec_by_id.get(trk.track_id)
+                    if rec is not None and rec.best_image_bgr is not None and trk.best_bbox_norm:
+                        crop = _blur_faces_in_crop(rec.best_image_bgr, trk.best_bbox_norm, person_boxes)
+                        if crop is not None:
+                            rem_tids.append(trk.track_id)
+                            rem_crops.append(crop)
+                if rem_crops:
+                    rem_vis = siglip_sess.encode_bgr_images(rem_crops)
+                    for idx_r, tid in enumerate(rem_tids):
+                        if idx_r < rem_vis.shape[0]:
+                            crop_embs[tid] = rem_vis[idx_r]
+                if not scene_emb_box and frames_bgr:
+                    vis_s = siglip_sess.encode_bgr_images(sample_evenly_spaced(frames_bgr, max_items=4))
+                    if vis_s.shape[0] > 0:
+                        scene_emb_box.append(vis_s.mean(axis=0))
 
         for trk in tracks:
             rec = rec_by_id.get(trk.track_id)
@@ -258,7 +288,30 @@ class InferencePipelineWorker:
         all_timeline = list(graph_data["timeline_items"]) + list(agent_bundle.timeline_items)
         all_timeline.sort(key=lambda item: (float(item.get("t_start_sec", 0.0)), str(item.get("rel_type", ""))))
 
-        # Release retained per-track full-frame image references now that crops and pose checks finished
+        classifier_with_dom = dict(classifier_dict)
+        classifier_with_dom["domain_id"] = active_dom_id
+        classifier_with_dom["domain_name"] = active_dom_name
+        classifier_with_dom["sub_type"] = active_sub_id
+        classifier_with_dom["sub_type_name"] = active_sub_name
+        run_fp, ent_fps = build_run_and_entity_fingerprints(
+            run_id=run_id,
+            feed_id=feed.feed_id,
+            source_name=feed.name,
+            duration_sec=total_duration_sec,
+            is_grayscale_ir=grayscale_flag,
+            tracks=tracks,
+            nodes=graph_data["nodes"],
+            edges=all_edges,
+            rec_by_id=rec_by_id,
+            classifier_dict=classifier_with_dom,
+            frames_bgr=frames_bgr,
+            siglip_vision_session=None,
+            crop_embeddings=crop_embs,
+            scene_embedding=scene_emb_box[0] if scene_emb_box else None,
+            models_cache_dir=models_cache,
+        )
+
+        # Release retained per-track full-frame image references now that crops, fingerprints and pose checks finished
         frames_bgr.clear()
         for rec in rec_by_id.values():
             rec.best_image_bgr = None
@@ -321,4 +374,6 @@ class InferencePipelineWorker:
             "domain_override": domain_override,
             "relabel_report": relabel_report,
             "agent_report": agent_bundle.to_agent_report(),
+            "run_fingerprint": run_fp,
+            "entity_fingerprints": ent_fps,
         }

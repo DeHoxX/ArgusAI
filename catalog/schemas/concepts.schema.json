@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArgusConceptRegistry",
+  "type": "object",
+  "required": ["schema_version", "confidence_calibration", "concepts"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "enum": ["1.0"] },
+    "confidence_calibration": {
+      "type": "object",
+      "required": ["raw_low", "raw_high", "min_conf", "max_conf", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "raw_low": { "type": "number", "minimum": -0.5, "maximum": 0.5 },
+        "raw_high": { "type": "number", "minimum": 0.05, "maximum": 1.0 },
+        "min_conf": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+        "max_conf": { "type": "number", "minimum": 0.5, "maximum": 0.99 },
+        "note": { "type": "string", "minLength": 10, "maxLength": 400 }
+      }
+    },
+    "concepts": {
+      "type": "array",
+      "minItems": 5,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "display_name",
+          "sensitivity",
+          "min_confidence_floor",
+          "margin_vs_negative",
+          "positive_prompts",
+          "negative_prompts"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_]{1,48}[a-z0-9]$" },
+          "type": {
+            "type": "string",
+            "enum": ["object", "held_or_carried_object", "activity", "scene", "relation_pattern"]
+          },
+          "display_name": { "type": "string", "minLength": 2, "maxLength": 80 },
+          "sensitivity": { "type": "string", "enum": ["standard", "sensitive"] },
+          "badge_text": { "type": "string", "maxLength": 60 },
+          "min_confidence_floor": { "type": "number", "minimum": 0.05, "maximum": 0.95 },
+          "margin_vs_negative": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+          "require_geometry_agreement": { "type": "boolean" },
+          "positive_prompts": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 3, "maxLength": 160 }
+          },
+          "negative_prompts": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 3, "maxLength": 160 }
+          },
+          "rule": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "license_spdx": { "type": "string", "maxLength": 40 },
+          "notes": { "type": "string", "maxLength": 400 }
+        }
+      }
+    }
+  }
+}

@@ -1079,3 +1079,37 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Release v0.6.0 is self-contained, verified locally with zero Docker and zero VLM, and ready for tag/distribution.
 - **Revisit trigger**: Next minor feature release (`v0.7.0`).
 - **Source**: User v0.6.0 Hardening Spec (Item 8)
+
+
+## D-067 — Compact Per-Entity & Run-Level Context Fingerprints with Lazy Migration
+- **Date**: 2026-12-08
+- **Phase**: v0.7.0 Cross-Video Context Map (Item 1)
+- **Status**: accepted
+- **Context**: Cross-video similarity and shared-concept linking require compact, reusable per-entity and run-level descriptors without re-decoding videos or slowing default single-clip runs (`<= 5%` budget).
+- **Decision**:
+  - **Versioned Schemas (`argus_common/schemas.py`)**: Added `EntityFingerprint` (`schema_version="1.0"`, motion descriptor `[mean_speed, max_speed, dir_hist_8bin, stationary_ratio, straightness, enter_side, leave_side, dwell_sec, size_change_ratio, dominant_dir]`, relation patterns, observable torso/lower HSV clothing histograms avoiding head region, posture geometry, base64 float16 SigLIP crop embedding, concept probe scores) and `RunFingerprint` (domain/sub-type, camera motion, environment, lighting, class counts, base64 float16 SigLIP scene embedding, scene concepts).
+  - **SQLite WAL Persistence & Invalidation (`argus_common/storage.py`)**: Added `entity_fingerprints`, `run_fingerprints`, and `context_maps` tables; `delete_analysis_run(run_id)` deletes that run's fingerprints and automatically marks referencing `context_maps` as `status="outdated"`, while `delete_context_map()` never touches `analysis_runs`.
+  - **Zero-Redundant-Decode Extraction & Lazy Backfill (`worker.py`, `domain_classifier.py`, `crop_relabeler.py`, `fingerprints.py`)**: Reused the open `SiglipVisionSession`, crop embeddings, and keyframe mean embedding already computed during v0.6.0 relabeling and domain classification (`<0.5s` overhead, no second video decode), and added `ensure_run_fingerprints()` for lazy backfill of pre-v0.7.0 runs using persisted graphs and thumbnails.
+- **Alternatives considered**: Running separate full-frame encoding per track during Context Map build or adding `sqlite-vec`; rejected to keep RAM under ~500–880 MB and eliminate duplicate video decoding.
+- **Reasoning**: Base64 float16 stores 768-dim vectors in ~2 KB per entity while keeping Upload->Results latency virtually unchanged.
+- **Code/files affected**: `platform/libs/argus_common/{schemas,storage}.py`, `platform/services/inference_worker/{fingerprints,worker,domain_classifier,crop_relabeler}.py`, `platform/services/gateway/app.py`, `tests/unit/test_fingerprints_and_concepts.py`.
+- **Consequences and risks**: Recomputed lazy fingerprints on pre-v0.7.0 runs without stored crops omit crop visual embeddings and rely on motion/class/relation signals.
+- **Revisit trigger**: Addition of a new embedding backbone or schema version `"2.0"`.
+- **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 1)
+
+
+## D-068 — Declarative Concept Registry, Rule+SigLIP Probe Scoring & Sensitive Probe Guardrails
+- **Date**: 2026-12-08
+- **Phase**: v0.7.0 Cross-Video Context Map (Item 2)
+- **Status**: accepted
+- **Context**: Context Map links rely on shared concepts (`object`, `held_or_carried_object`, `activity`, `relation_pattern`, `scene`) built declaratively with strict privacy/ethics validation and safe handling of sensitive zero-shot probes (`person_holding_weapon_like_object`).
+- **Decision**:
+  - **Declarative Concept Registry & Schema (`platform/registry/concepts.yaml`, `catalog/schemas/concepts.schema.json`)**: Defined 23 concepts with positive/negative prompts, monotonic linear calibration mapping (`confidence_calibration`), YAML-controlled confidence floors & negative margins, and optional deterministic geometry/motion rules so activity, object, relation-pattern, and scene concepts run even when SigLIP is absent.
+  - **Contributor CLI Validation (`argus_common/contrib_cli.py`)**: Enforced schema compliance, 128 KB size cap, YAML anchor/tag/secret rejection, protected-trait and emotion inference bans, SPDX checks, and mandatory `min_confidence_floor >= 0.50` + `badge_text: "possible, unverified"` on any `sensitivity: sensitive` concept.
+  - **Dual-Agreement Sensitive Probe Gate (`platform/services/inference_worker/concepts.py`)**: `sensitivity: sensitive` concepts require BOTH SigLIP margin pass (`>= min_confidence_floor` and `margin_vs_negative`) AND geometric partner/overlap agreement on the person track, are always labeled `"possible, unverified"`, and never claim weapon detection models exist.
+- **Alternatives considered**: Hardcoding concept thresholds in Python or surfacing single-signal SigLIP matches on sensitive concepts; rejected because YAML-driven floors plus dual SigLIP+geometry gating are required to prevent ungrounded false positives.
+- **Reasoning**: Keeps concept definitions contributor-extensible, inspectable, and completely free of protected-trait inference or LLM text generation.
+- **Code/files affected**: `platform/registry/concepts.yaml`, `catalog/schemas/concepts.schema.json`, `platform/libs/argus_common/contrib_cli.py`, `platform/services/inference_worker/concepts.py`, `tests/unit/test_fingerprints_and_concepts.py`.
+- **Consequences and risks**: Sensitivity probes depend on zero-shot SigLIP alignment and are NOT equivalent to a trained weapon detector; documented explicitly as `"possible, unverified"`.
+- **Revisit trigger**: Integration of an Apache-2.0 CPU-viable handheld-object specialist model.
+- **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 2)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from abc import ABC, abstractmethod
@@ -12,12 +13,17 @@ from typing import Any
 
 import networkx as nx
 
+logger = logging.getLogger(__name__)
+
 from argus_common.schemas import (
     AnalysisRunRecord,
     AuditLogRecord,
+    ContextMapRecord,
+    EntityFingerprint,
     FeedConfig,
     GraphEdge,
     GraphNode,
+    RunFingerprint,
     SiteConfig,
     utc_now,
 )
@@ -543,6 +549,42 @@ class StateStore:
                 )
                 """
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS entity_fingerprints (
+                    fingerprint_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    track_id TEXT NOT NULL,
+                    schema_version TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ent_fp_run ON entity_fingerprints(run_id)"
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS run_fingerprints (
+                    run_id TEXT PRIMARY KEY,
+                    schema_version TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS context_maps (
+                    context_map_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    invalidated_reason TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
 
     def upsert_site(self, site: SiteConfig) -> None:
         with self._lock, self._conn:
@@ -702,7 +744,114 @@ class StateStore:
 
     def delete_analysis_run(self, run_id: str) -> bool:
         with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT payload_json FROM analysis_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            source_name = ""
+            if row is not None:
+                try:
+                    source_name = str(json.loads(row["payload_json"]).get("source_name", ""))
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    source_name = ""
             cur = self._conn.execute("DELETE FROM analysis_runs WHERE run_id=?", (run_id,))
+            self._conn.execute("DELETE FROM entity_fingerprints WHERE run_id=?", (run_id,))
+            self._conn.execute("DELETE FROM run_fingerprints WHERE run_id=?", (run_id,))
+            # Mark any Context Map referencing this deleted run as outdated (never delete runs from map delete)
+            cm_rows = self._conn.execute("SELECT context_map_id, payload_json FROM context_maps").fetchall()
+            label = f"{run_id} ({source_name})" if source_name else run_id
+            for cmr in cm_rows:
+                try:
+                    cm = ContextMapRecord.model_validate_json(cmr["payload_json"])
+                except ValueError as exc:
+                    logger.warning("Skipping corrupt context_map record during delete_analysis_run: %s", exc)
+                    continue
+                if run_id in cm.run_ids and cm.status != "outdated":
+                    cm.status = "outdated"
+                    cm.invalidated_reason = f"Run {label} was deleted; map outdated."
+                    self._conn.execute(
+                        "UPDATE context_maps SET status=?, invalidated_reason=?, payload_json=? WHERE context_map_id=?",
+                        (cm.status, cm.invalidated_reason, cm.model_dump_json(), cm.context_map_id),
+                    )
+            return cur.rowcount > 0
+
+    def upsert_run_fingerprint(self, fp: RunFingerprint) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO run_fingerprints (run_id, schema_version, payload_json, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    schema_version=excluded.schema_version,
+                    payload_json=excluded.payload_json
+                """,
+                (fp.run_id, fp.schema_version, fp.model_dump_json(), fp.created_at.isoformat()),
+            )
+
+    def get_run_fingerprint(self, run_id: str) -> RunFingerprint | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT payload_json FROM run_fingerprints WHERE run_id=?", (run_id,)
+            ).fetchone()
+            return RunFingerprint.model_validate_json(row["payload_json"]) if row else None
+
+    def upsert_entity_fingerprints(self, run_id: str, fps: list[EntityFingerprint]) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM entity_fingerprints WHERE run_id=?", (run_id,))
+            for fp in fps:
+                self._conn.execute(
+                    """
+                    INSERT INTO entity_fingerprints (fingerprint_id, run_id, track_id, schema_version, payload_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fp.fingerprint_id,
+                        fp.run_id,
+                        fp.track_id,
+                        fp.schema_version,
+                        fp.model_dump_json(),
+                        fp.created_at.isoformat(),
+                    ),
+                )
+
+    def list_entity_fingerprints(self, run_id: str) -> list[EntityFingerprint]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload_json FROM entity_fingerprints WHERE run_id=? ORDER BY track_id ASC",
+                (run_id,),
+            ).fetchall()
+            return [EntityFingerprint.model_validate_json(r["payload_json"]) for r in rows]
+
+    def upsert_context_map(self, cm: ContextMapRecord) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO context_maps (context_map_id, status, invalidated_reason, created_at, payload_json)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(context_map_id) DO UPDATE SET
+                    status=excluded.status,
+                    invalidated_reason=excluded.invalidated_reason,
+                    payload_json=excluded.payload_json
+                """,
+                (cm.context_map_id, cm.status, cm.invalidated_reason, cm.created_at.isoformat(), cm.model_dump_json()),
+            )
+
+    def get_context_map(self, context_map_id: str) -> ContextMapRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT payload_json FROM context_maps WHERE context_map_id=?", (context_map_id,)
+            ).fetchone()
+            return ContextMapRecord.model_validate_json(row["payload_json"]) if row else None
+
+    def list_context_maps(self, limit: int = 50) -> list[ContextMapRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload_json FROM context_maps ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [ContextMapRecord.model_validate_json(r["payload_json"]) for r in rows]
+
+    def delete_context_map(self, context_map_id: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM context_maps WHERE context_map_id=?", (context_map_id,))
             return cur.rowcount > 0
 
     def get_app_setting(self, key: str) -> str | None:

@@ -1,0 +1,410 @@
+schema_version: "1.0"
+confidence_calibration:
+  raw_low: 0.04
+  raw_high: 0.22
+  min_conf: 0.10
+  max_conf: 0.95
+  note: >
+    Monotonic linear calibration mapping raw SigLIP cosine similarity [raw_low..raw_high]
+    and deterministic rule evidence into a similarity confidence [0.10..0.95].
+    Confidence scores indicate probe similarity or rule strength, NOT accuracy or probability.
+
+concepts:
+  - id: vehicle
+    type: object
+    display_name: "Vehicle"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "a photo of a car truck bus motorcycle or bicycle vehicle"
+    negative_prompts:
+      - "none of these objects empty background wall or floor"
+    rule:
+      kind: class_match
+      classes: ["car", "truck", "bus", "motorcycle", "bicycle"]
+      confidence: 0.85
+    license_spdx: Apache-2.0
+
+  - id: person
+    type: object
+    display_name: "Person (Anonymous Track)"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "a photo of a person walking or standing"
+    negative_prompts:
+      - "none of these objects empty background wall or floor"
+    rule:
+      kind: class_match
+      classes: ["person"]
+      confidence: 0.85
+    license_spdx: Apache-2.0
+
+  - id: bag_or_backpack
+    type: object
+    display_name: "Bag or Backpack"
+    sensitivity: standard
+    min_confidence_floor: 0.42
+    margin_vs_negative: 0.015
+    positive_prompts:
+      - "a photo of a backpack handbag suitcase or duffel bag"
+    negative_prompts:
+      - "none of these objects empty background"
+    rule:
+      kind: class_match
+      classes: ["backpack", "handbag", "suitcase"]
+      confidence: 0.72
+    license_spdx: Apache-2.0
+
+  - id: chair_or_seat
+    type: object
+    display_name: "Chair or Seating"
+    sensitivity: standard
+    min_confidence_floor: 0.42
+    margin_vs_negative: 0.015
+    positive_prompts:
+      - "a photo of an office chair seat or bench"
+    negative_prompts:
+      - "none of these objects empty floor"
+    rule:
+      kind: class_match
+      classes: ["chair", "couch", "bench"]
+      confidence: 0.72
+    license_spdx: Apache-2.0
+
+  - id: person_holding_bag
+    type: held_or_carried_object
+    display_name: "Carrying Bag"
+    sensitivity: standard
+    min_confidence_floor: 0.46
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "a person carrying a backpack bag or suitcase in hand or on back"
+    negative_prompts:
+      - "a person standing or walking with empty hands"
+      - "none of these"
+    rule:
+      kind: person_with_partner_class
+      classes: ["person"]
+      partner_classes: ["backpack", "handbag", "suitcase"]
+      confidence: 0.74
+    license_spdx: Apache-2.0
+
+  - id: person_holding_phone
+    type: held_or_carried_object
+    display_name: "Holding Phone"
+    sensitivity: standard
+    min_confidence_floor: 0.46
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "a person holding or looking at a mobile cell phone in their hands"
+    negative_prompts:
+      - "a person walking or standing with empty hands"
+      - "none of these"
+    rule:
+      kind: person_with_partner_class
+      classes: ["person"]
+      partner_classes: ["cell phone"]
+      confidence: 0.70
+    license_spdx: Apache-2.0
+
+  - id: person_carrying_box
+    type: held_or_carried_object
+    display_name: "Carrying Box or Package"
+    sensitivity: standard
+    min_confidence_floor: 0.46
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "a person holding or carrying a cardboard box parcel or crate"
+    negative_prompts:
+      - "a person with empty hands"
+      - "none of these"
+    rule:
+      kind: person_with_partner_class
+      classes: ["person"]
+      partner_classes: ["box", "crate", "stack of boxes", "package"]
+      confidence: 0.72
+    license_spdx: Apache-2.0
+
+  - id: person_holding_tool_or_stick
+    type: held_or_carried_object
+    display_name: "Holding Tool or Stick-like Object"
+    sensitivity: standard
+    min_confidence_floor: 0.48
+    margin_vs_negative: 0.025
+    positive_prompts:
+      - "a person holding a long stick pole broom bat or handheld tool"
+    negative_prompts:
+      - "a person with empty hands"
+      - "none of these"
+    rule:
+      kind: person_with_partner_class
+      classes: ["person"]
+      partner_classes: ["baseball bat", "tennis racket", "umbrella", "broom"]
+      confidence: 0.68
+    license_spdx: Apache-2.0
+
+  - id: person_holding_weapon_like_object
+    type: held_or_carried_object
+    display_name: "Holding Object (Possible)"
+    sensitivity: sensitive
+    badge_text: "possible, unverified"
+    min_confidence_floor: 0.58
+    margin_vs_negative: 0.035
+    require_geometry_agreement: true
+    positive_prompts:
+      - "a person holding a handgun rifle or firearm-like object in their hands"
+      - "person carrying a gun-shaped handheld object in surveillance view"
+    negative_prompts:
+      - "a person walking or standing with empty hands or normal phone or bag"
+      - "an ordinary scene with no handheld object none of these"
+    rule:
+      kind: person_near_small_handheld_or_upper_crop
+      classes: ["person"]
+      near_classes: ["unidentified object", "cell phone", "bottle", "umbrella", "baseball bat"]
+      confidence: 0.55
+    license_spdx: Apache-2.0
+    notes: >
+      Zero-shot SigLIP + geometry probe only. Argus has NO weapon detection model;
+      always badged 'possible, unverified' and requires both SigLIP margin and upper-body object proximity.
+
+  - id: vehicle_passing
+    type: activity
+    display_name: "Vehicle Passing"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "a car truck bus or motorcycle driving past along a road"
+    negative_prompts:
+      - "an empty static road or indoor room with no moving vehicles"
+    rule:
+      kind: motion_threshold
+      classes: ["car", "truck", "bus", "motorcycle", "bicycle"]
+      min_speed: 0.028
+      max_speed: 2.0
+      confidence: 0.84
+    license_spdx: Apache-2.0
+
+  - id: person_walking
+    type: activity
+    display_name: "Person Walking"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "a person walking along a corridor sidewalk or room"
+    negative_prompts:
+      - "a stationary parked vehicle or empty hallway"
+    rule:
+      kind: motion_threshold
+      classes: ["person"]
+      min_speed: 0.02
+      max_speed: 0.35
+      confidence: 0.80
+    license_spdx: Apache-2.0
+
+  - id: person_running
+    type: activity
+    display_name: "Person Running"
+    sensitivity: standard
+    min_confidence_floor: 0.50
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "a person running quickly or sprinting across the frame"
+    negative_prompts:
+      - "a person standing still or walking slowly"
+    rule:
+      kind: motion_threshold
+      classes: ["person"]
+      min_speed: 0.25
+      max_speed: 2.5
+      confidence: 0.78
+    license_spdx: Apache-2.0
+
+  - id: person_standing
+    type: activity
+    display_name: "Person Standing"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "a person standing stationary in one spot"
+    negative_prompts:
+      - "a person running or driving vehicle"
+    rule:
+      kind: stationary_threshold
+      classes: ["person"]
+      min_stationary_ratio: 0.70
+      max_speed: 0.03
+      confidence: 0.74
+    license_spdx: Apache-2.0
+
+  - id: loitering
+    type: activity
+    display_name: "Stationary Dwell"
+    sensitivity: standard
+    min_confidence_floor: 0.48
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "a person lingering or dwelling in place for an extended time"
+    negative_prompts:
+      - "a person walking quickly straight through frame"
+    rule:
+      kind: dwell_threshold
+      classes: ["person"]
+      min_dwell_sec: 4.5
+      min_stationary_ratio: 0.65
+      confidence: 0.72
+    license_spdx: Apache-2.0
+
+  - id: carrying
+    type: activity
+    display_name: "Carrying Object"
+    sensitivity: standard
+    min_confidence_floor: 0.46
+    margin_vs_negative: 0.015
+    positive_prompts:
+      - "a person carrying an object or bag while moving"
+    negative_prompts:
+      - "a person walking with nothing in hand"
+    rule:
+      kind: person_with_partner_class
+      classes: ["person"]
+      partner_classes: ["backpack", "handbag", "suitcase", "box", "stack of boxes", "bottle", "cell phone"]
+      confidence: 0.70
+    license_spdx: Apache-2.0
+
+  - id: following
+    type: activity
+    display_name: "Following Path"
+    sensitivity: standard
+    min_confidence_floor: 0.48
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "one person or vehicle following behind another along the same path"
+    negative_prompts:
+      - "unrelated objects moving in opposite directions"
+    rule:
+      kind: relation_match
+      relation_types: ["FOLLOWS", "CO_MOVES_WITH"]
+      confidence: 0.72
+    license_spdx: Apache-2.0
+
+  - id: person_near_vehicle
+    type: relation_pattern
+    display_name: "Person Near Vehicle"
+    sensitivity: standard
+    min_confidence_floor: 0.48
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "a person standing or walking close beside a car or truck"
+    negative_prompts:
+      - "an indoor room with no vehicles"
+    rule:
+      kind: relation_partner
+      classes: ["person"]
+      relation_types: ["NEAR", "STAYS_NEAR", "APPROACHES_VEHICLE", "WALKS_NEAR_VEHICLE", "WORKS_NEAR_VEHICLE"]
+      partner_classes: ["car", "truck", "bus", "motorcycle", "bicycle"]
+      confidence: 0.80
+    license_spdx: Apache-2.0
+
+  - id: group_moving_together
+    type: relation_pattern
+    display_name: "Group Moving Together"
+    sensitivity: standard
+    min_confidence_floor: 0.48
+    margin_vs_negative: 0.01
+    positive_prompts:
+      - "two or more people walking or moving together in a group"
+    negative_prompts:
+      - "a single isolated object or empty scene"
+    rule:
+      kind: relation_partner
+      classes: ["person"]
+      relation_types: ["CO_MOVES_WITH", "MEETS_WITH", "NEAR"]
+      partner_classes: ["person"]
+      confidence: 0.76
+    license_spdx: Apache-2.0
+
+  - id: scene_road
+    type: scene
+    display_name: "Road / Traffic Scene"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "outdoor street intersection highway or road traffic camera view"
+    negative_prompts:
+      - "indoor office classroom or living room"
+    rule:
+      kind: domain_match
+      domains: ["traffic_road"]
+      confidence: 0.82
+    license_spdx: Apache-2.0
+
+  - id: scene_corridor
+    type: scene
+    display_name: "Corridor / Hallway Scene"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "indoor building corridor hallway walkway CCTV view"
+    negative_prompts:
+      - "outdoor highway traffic or sports court"
+    rule:
+      kind: domain_sub_match
+      sub_types: ["corridor", "aisle", "entrance"]
+      confidence: 0.74
+    license_spdx: Apache-2.0
+
+  - id: scene_warehouse
+    type: scene
+    display_name: "Warehouse / Industrial Scene"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "warehouse storage dock factory floor with boxes pallets or machinery"
+    negative_prompts:
+      - "outdoor highway traffic or home bedroom"
+    rule:
+      kind: domain_match
+      domains: ["warehouse_logistics", "manufacturing_industrial"]
+      confidence: 0.80
+    license_spdx: Apache-2.0
+
+  - id: scene_office
+    type: scene
+    display_name: "Office / Indoor Workspace"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "indoor office workspace with desks chairs computers and people"
+    negative_prompts:
+      - "outdoor highway street or loading dock"
+    rule:
+      kind: domain_match
+      domains: ["office_corporate", "education_campus"]
+      confidence: 0.78
+    license_spdx: Apache-2.0
+
+  - id: scene_parking_lot
+    type: scene
+    display_name: "Parking / Driveway Scene"
+    sensitivity: standard
+    min_confidence_floor: 0.45
+    margin_vs_negative: 0.02
+    positive_prompts:
+      - "outdoor driveway or parking lot with parked vehicles"
+    negative_prompts:
+      - "indoor store aisle or office"
+    rule:
+      kind: domain_match
+      domains: ["parking_lot", "home_residential"]
+      confidence: 0.76
+    license_spdx: Apache-2.0
