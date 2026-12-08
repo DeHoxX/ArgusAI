@@ -1147,3 +1147,23 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Dense multi-run maps with >150 edges start cleanly filtered by the `58%` default `Min strength` slider; users can lower the slider down to `42%` interactively without re-running backend computation.
 - **Revisit trigger**: Adding timeline playback synchronization across two evidence clips simultaneously.
 - **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 4)
+
+
+## D-071 — Pair-Set Evaluation, ±20% Sensitivity Sweep, Sensitive Probe Audit & Scale Benchmark
+- **Date**: 2026-12-08
+- **Phase**: v0.7.0 Cross-Video Context Map (Item 5)
+- **Status**: accepted
+- **Context**: Needed an indicative multi-clip evaluation comparing Context Map cross-run linking on frozen `tune` vs `held_out` pairs, checking ±20% weight/threshold sensitivity, auditing sensitive probe false positives across all `14` public clips, and measuring max entity count under 10s build latency.
+- **Decision**:
+  - **Pair Suite (`evals/context_map_pairs.yaml`, `scripts/eval_context_map.py`)**: Created `4` `tune` pairs and `6` frozen `held_out` pairs using exact `evals/real_clips_split.yaml` split rules (zero video/thumbnail assets committed; `held_out` untouched by any threshold adjustment).
+  - **Measured Indicative Results (`evals/context_map_eval_report.json`)**:
+    - `tune` (`4` pairs at default `0.58` threshold): Precision **`1.00`**, Recall **`1.00`** (`2 TP, 0 FP, 2 TN, 0 FN`), identical across ±20% perturbations of fusion threshold (`0.464 / 0.58 / 0.696`), `visual_cosine` weight (`0.28 / 0.35 / 0.42`), and concept confidence floors (`11` rule matches at `-20% / baseline / +20%`).
+    - Frozen `held_out` (`6` pairs at `0.58` threshold): Precision **`0.667` (`2/3`)**, Recall **`0.667` (`2/3`)** (`2 TP, 1 FP, 2 TN, 1 FN`); the single negative pair flagging (`bottle-detection.mp4` vs `vtest.avi`, `0.586`) genuinely contained a human presenter in the foreground matching `Person (Anonymous Track)`, while `person-bicycle-car-detection.mp4` had `1` tracked entity under the 72-frame eval cap.
+    - **Sensitive Probe Audit (`person_holding_weapon_like_object`)**: **`0 / 98`** entities (`0` false positives across all `14` clips in `evals/real_clips/`). Explicitly notes that **no real weapon footage is present**, so audit verifies benign false-positive suppression only, not weapon recall.
+    - **10-Second Scale Ceiling (`benchmark_context_map_scale`)**: **`240`** entities across `8` runs built in **`9.97 s`** (`9,966.28 ms`, `5.92 MB` traced Python allocation); `360` entities (`12` runs) took `24.81 s`.
+- **Alternatives considered**: Raising similarity thresholds after observing the single `held_out` FP (`0.586`); rejected to uphold strict `held_out` hygiene and because a person was genuinely present in both clips.
+- **Reasoning**: Establishes transparent, non-overfitted empirical baselines and clearly documents limitations and score-vs-accuracy distinction.
+- **Code/files affected**: `evals/context_map_pairs.yaml`, `scripts/eval_context_map.py`, `evals/context_map_eval_report.json`, `docs/decisions.md`.
+- **Consequences and risks**: Pair evaluation metrics remain indicative only (`10` total clip pairs); vectorizing per-pair attribute/motion lookups before future scale targets (>500 entities) will raise the 10-second entity cap significantly.
+- **Revisit trigger**: Expanding the pair evaluation set with dedicated multi-camera public benchmarks or vectorizing Python pair loops for >500 entities under 10s.
+- **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 5)

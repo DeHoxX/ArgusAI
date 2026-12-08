@@ -1,0 +1,275 @@
+{
+  "note": "Indicative metrics ONLY (small public clip evaluation set; confidence is similarity score, not accuracy).",
+  "clips_evaluated": 14,
+  "clip_ingest_sec": 246.29,
+  "peak_eval_ram_mb": 735.85,
+  "default_min_confidence": 0.58,
+  "tune_pairs_eval": {
+    "threshold": 0.58,
+    "tp": 2,
+    "fp": 0,
+    "tn": 2,
+    "fn": 0,
+    "indicative_precision": 1.0,
+    "indicative_recall": 1.0,
+    "details": [
+      {
+        "id": "tune-pos-car-passing",
+        "should_link": true,
+        "predicted_link": true,
+        "cross_edges": 0,
+        "shared_concepts": [
+          "Parking / Driveway Scene",
+          "Vehicle"
+        ],
+        "max_cross_conf": 0.0
+      },
+      {
+        "id": "tune-pos-person-activity",
+        "should_link": true,
+        "predicted_link": true,
+        "cross_edges": 1,
+        "shared_concepts": [
+          "Person (Anonymous Track)",
+          "Person Walking"
+        ],
+        "max_cross_conf": 0.594
+      },
+      {
+        "id": "tune-neg-fireworks-vs-store",
+        "should_link": false,
+        "predicted_link": false,
+        "cross_edges": 0,
+        "shared_concepts": [],
+        "max_cross_conf": 0.0
+      },
+      {
+        "id": "tune-neg-cars-vs-basketball",
+        "should_link": false,
+        "predicted_link": false,
+        "cross_edges": 0,
+        "shared_concepts": [],
+        "max_cross_conf": 0.0
+      }
+    ]
+  },
+  "held_out_pairs_eval": {
+    "threshold": 0.58,
+    "tp": 2,
+    "fp": 1,
+    "tn": 2,
+    "fn": 1,
+    "indicative_precision": 0.6667,
+    "indicative_recall": 0.6667,
+    "details": [
+      {
+        "id": "held-pos-traffic-vehicles",
+        "should_link": true,
+        "predicted_link": false,
+        "cross_edges": 0,
+        "shared_concepts": [],
+        "max_cross_conf": 0.0
+      },
+      {
+        "id": "held-pos-pedestrian-walking",
+        "should_link": true,
+        "predicted_link": true,
+        "cross_edges": 3,
+        "shared_concepts": [
+          "Person (Anonymous Track)",
+          "Person Walking"
+        ],
+        "max_cross_conf": 0.695
+      },
+      {
+        "id": "held-pos-indoor-people",
+        "should_link": true,
+        "predicted_link": true,
+        "cross_edges": 0,
+        "shared_concepts": [
+          "Person (Anonymous Track)",
+          "Person Walking"
+        ],
+        "max_cross_conf": 0.0
+      },
+      {
+        "id": "held-neg-highway-vs-tree",
+        "should_link": false,
+        "predicted_link": false,
+        "cross_edges": 0,
+        "shared_concepts": [],
+        "max_cross_conf": 0.0
+      },
+      {
+        "id": "held-neg-bottle-vs-street",
+        "should_link": false,
+        "predicted_link": true,
+        "cross_edges": 1,
+        "shared_concepts": [
+          "Person (Anonymous Track)",
+          "Person Running"
+        ],
+        "max_cross_conf": 0.586
+      },
+      {
+        "id": "held-neg-classroom-vs-tree",
+        "should_link": false,
+        "predicted_link": false,
+        "cross_edges": 0,
+        "shared_concepts": [],
+        "max_cross_conf": 0.0
+      }
+    ]
+  },
+  "tune_sensitivity_sweep_plus_minus_20pct": [
+    {
+      "perturbation": "minus_20pct",
+      "threshold_tested": 0.464,
+      "visual_weight_tested": 0.28,
+      "tune_precision": 1.0,
+      "tune_recall": 1.0,
+      "tp": 2,
+      "fp": 0,
+      "tn": 2,
+      "fn": 0
+    },
+    {
+      "perturbation": "baseline",
+      "threshold_tested": 0.58,
+      "visual_weight_tested": 0.35,
+      "tune_precision": 1.0,
+      "tune_recall": 1.0,
+      "tp": 2,
+      "fp": 0,
+      "tn": 2,
+      "fn": 0
+    },
+    {
+      "perturbation": "plus_20pct",
+      "threshold_tested": 0.696,
+      "visual_weight_tested": 0.42,
+      "tune_precision": 1.0,
+      "tune_recall": 1.0,
+      "tp": 2,
+      "fp": 0,
+      "tn": 2,
+      "fn": 0
+    }
+  ],
+  "tune_concept_floor_sweep_rule_matches": {
+    "minus_20pct_floor": 11,
+    "baseline_floor": 11,
+    "plus_20pct_floor": 11
+  },
+  "sensitive_probe_audit": {
+    "limitation": "No real weapon footage exists in evals/real_clips/; audit measures false-positive suppression across benign clips only.",
+    "clips_audited": 14,
+    "total_sensitive_hits": 0,
+    "per_clip": [
+      {
+        "clip": "8MP-4K-Dahua-SnapYT.App.mp4",
+        "entities": 2,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "bottle-detection.mp4",
+        "entities": 5,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "car-detection.mp4",
+        "entities": 2,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "classroom.mp4",
+        "entities": 16,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "highway-traffic.webm",
+        "entities": 7,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "nsf-basketball-game.webm",
+        "entities": 15,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "person-bicycle-car-detection.mp4",
+        "entities": 1,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "store-aisle-detection.mp4",
+        "entities": 2,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "tareno-media.mp4",
+        "entities": 14,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "tree.avi",
+        "entities": 0,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "VID00003-20100701-2204.avi",
+        "entities": 1,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "vidssave.com Example of Hi-Definition Video Surveillance of a Factory Floor - by CCTVDOC.COM 1080P.mp4",
+        "entities": 18,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "vtest.avi",
+        "entities": 14,
+        "sensitive_probe_hits": []
+      },
+      {
+        "clip": "worker-zone-detection.mp4",
+        "entities": 1,
+        "sensitive_probe_hits": []
+      }
+    ]
+  },
+  "scale_benchmark_10s": {
+    "max_entities_under_10s": 240,
+    "measurements": [
+      {
+        "runs": 2,
+        "total_entities": 60,
+        "build_ms": 385.35,
+        "peak_ram_mb": 1.27,
+        "cross_edges": 90
+      },
+      {
+        "runs": 4,
+        "total_entities": 120,
+        "build_ms": 2281.28,
+        "peak_ram_mb": 2.84,
+        "cross_edges": 225
+      },
+      {
+        "runs": 8,
+        "total_entities": 240,
+        "build_ms": 9966.28,
+        "peak_ram_mb": 5.92,
+        "cross_edges": 400
+      },
+      {
+        "runs": 12,
+        "total_entities": 360,
+        "build_ms": 24812.31,
+        "peak_ram_mb": 8.84,
+        "cross_edges": 400
+      }
+    ],
+    "timestamp": "2026-12-08T13:51:43.699842+00:00"
+  }
+}

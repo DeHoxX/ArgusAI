@@ -1,0 +1,64 @@
+# Project Argus v0.7.0 Cross-Video Context Map Evaluation Pairs (filenames only; no video assets)
+# Split strictly respects evals/real_clips_split.yaml: threshold tuning may ONLY inspect `tune`.
+# `held_out` pairs remain frozen and are reported separately as indicative generalization only.
+schema_version: "1.0"
+note: >
+  Indicative pair evaluation set built from public/open-licensed clips under evals/real_clips/.
+  "should_link: true" denotes two videos sharing observable domain/activity/object concepts
+  or similar non-identity entities (e.g., passing cars, walking pedestrians).
+  "should_link: false" denotes disparate scenes with no valid cross-run entity/concept link.
+
+pairs:
+  tune:
+    - id: tune-pos-car-passing
+      clip_a: 8MP-4K-Dahua-SnapYT.App.mp4
+      clip_b: car-detection.mp4
+      should_link: true
+      expected_signal: vehicle / car entities across clips
+    - id: tune-pos-person-activity
+      clip_a: 8MP-4K-Dahua-SnapYT.App.mp4
+      clip_b: store-aisle-detection.mp4
+      should_link: true
+      expected_signal: person_walking / person activity
+    - id: tune-neg-fireworks-vs-store
+      clip_a: VID00003-20100701-2204.avi
+      clip_b: store-aisle-detection.mp4
+      should_link: false
+      expected_signal: unrelated night fireworks vs retail aisle
+    - id: tune-neg-cars-vs-basketball
+      clip_a: car-detection.mp4
+      clip_b: nsf-basketball-game.webm
+      should_link: false
+      expected_signal: roadway vehicles vs indoor basketball game
+
+  held_out:
+    - id: held-pos-traffic-vehicles
+      clip_a: highway-traffic.webm
+      clip_b: person-bicycle-car-detection.mp4
+      should_link: true
+      expected_signal: shared road scene & passing vehicles
+    - id: held-pos-pedestrian-walking
+      clip_a: person-bicycle-car-detection.mp4
+      clip_b: vtest.avi
+      should_link: true
+      expected_signal: shared pedestrian walking concept
+    - id: held-pos-indoor-people
+      clip_a: classroom.mp4
+      clip_b: worker-zone-detection.mp4
+      should_link: true
+      expected_signal: indoor tracked persons
+    - id: held-neg-highway-vs-tree
+      clip_a: highway-traffic.webm
+      clip_b: tree.avi
+      should_link: false
+      expected_signal: active traffic vs outdoor tree
+    - id: held-neg-bottle-vs-street
+      clip_a: bottle-detection.mp4
+      clip_b: vtest.avi
+      should_link: false
+      expected_signal: tabletop bottle vs street pedestrians
+    - id: held-neg-classroom-vs-tree
+      clip_a: classroom.mp4
+      clip_b: tree.avi
+      should_link: false
+      expected_signal: indoor classroom vs outdoor tree
