@@ -1,0 +1,23 @@
+schema_version: "1.0"
+default_split_for_unlisted: held_out
+held_out_policy: >
+  All clips in evals/real_clips/ are frozen into tune (7 clips) and held_out (7 clips).
+  Any new clip added under evals/real_clips/ defaults to held_out first.
+  Thresholds must NEVER be tuned using held_out results.
+clips:
+  tune:
+    - 8MP-4K-Dahua-SnapYT.App.mp4
+    - tareno-media.mp4
+    - vidssave.com Example of Hi-Definition Video Surveillance of a Factory Floor - by CCTVDOC.COM 1080P.mp4
+    - VID00003-20100701-2204.avi
+    - nsf-basketball-game.webm
+    - car-detection.mp4
+    - store-aisle-detection.mp4
+  held_out:
+    - highway-traffic.webm
+    - person-bicycle-car-detection.mp4
+    - classroom.mp4
+    - worker-zone-detection.mp4
+    - vtest.avi
+    - bottle-detection.mp4
+    - tree.avi

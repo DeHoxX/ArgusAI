@@ -19,9 +19,9 @@ DEFAULT_DOMAINS_YAML = REPO_ROOT / "platform" / "registry" / "domains.yaml"
 DEFAULT_MODELS_CACHE = REPO_ROOT / "models_cache"
 
 OOD_DISTRACTOR_PROMPTS: tuple[str, ...] = (
-    "this is a photo of fireworks exploding in dark night sky",
-    "this is a photo of a single bottle or cup on plain white table",
-    "this is a photo of outdoor trees blowing in wind",
+    "this is a photo of natural foliage sky water or weather with no buildings or vehicles",
+    "this is a photo of an isolated everyday object on a plain studio background",
+    "this is a photo of dark sky light patterns pyrotechnics or celebration with no floor",
     "this is a photo of a blank wall or abstract solid color texture",
 )
 ENV_POLARITY_PROMPTS: tuple[tuple[str, str], ...] = (

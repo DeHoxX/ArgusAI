@@ -64,16 +64,21 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
     tracks = res["tracks"]
     persons = [t for t in tracks if t["label"] == "person"]
     cars = [t for t in tracks if t["label"] in {"car", "truck", "bus"}]
-    assert 1 <= len(persons) <= 2, f"Expected ~1 person track, got: {persons}"
-    assert len(cars) == 1, f"Expected 1 parked car, got: {cars}"
-    assert cars[0]["is_moving"] is False
-    assert persons[0]["is_moving"] is True
+    assert 1 <= len(persons) <= 3, f"Expected moving person property within sanity range [1..3], got: {persons}"
+    assert 1 <= len(cars) <= 3, f"Expected stationary vehicle property within sanity range [1..3], got: {cars}"
+    assert any(not c["is_moving"] for c in cars), "Expected at least one stationary vehicle"
+    assert any(p["is_moving"] for p in persons), "Expected at least one moving person"
 
     sub = rt.graph_store.query_subgraph(run_id=run_id, limit=100)
     nodes = sub["nodes"]
     edges = sub["edges"]
-    assert len(nodes) <= 6
+    assert 2 <= len(nodes) <= 10
     assert all(n["node_kind"] != "Event" for n in nodes)
+    entity_ids = {n["node_id"] for n in nodes if n["node_kind"] == "Entity"}
+    connected_entities = {e["src_id"] for e in edges if e["src_id"] in entity_ids} | {
+        e["dst_id"] for e in edges if e["dst_id"] in entity_ids
+    }
+    assert len(connected_entities) >= 2, "Expected connected components linking tracked actors"
 
     serialized = json.dumps({"res": res, "sub": sub}).lower()
     for forbidden in ("forklift", "trailer", "ppe_violation", "ppe_vest", "fire_detected", "zone_intrusion", "incident_verified", "mock"):
@@ -135,8 +140,8 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
                     return { readyState: v.readyState, videoWidth: v.videoWidth, videoHeight: v.videoHeight, duration: v.duration };
                 }"""
             )
-            assert vid_state["videoWidth"] == 640
-            assert vid_state["videoHeight"] == 360
+            assert vid_state["videoWidth"] >= 320
+            assert vid_state["videoHeight"] >= 240
             assert vid_state["duration"] > 5.0
 
             # Test synchronized slider & click Person-1 node for flash card

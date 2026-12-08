@@ -1,0 +1,482 @@
+{
+  "note": "INDICATIVE ONLY \u2014 convenience sample of 14 clips (7 tune / 7 held_out); no ground-truth accuracy claim.",
+  "clips": [
+    {
+      "clip": "8MP-4K-Dahua-SnapYT.App.mp4",
+      "split": "tune",
+      "native_fps": 15.0,
+      "native_frames": 178,
+      "sampled_frames": 89,
+      "nodes_by_class": {
+        "car": 1,
+        "person": 1
+      },
+      "edges": 6,
+      "tracks_created": 4,
+      "final_entities": 2,
+      "fragmentation_ratio": 2.0,
+      "domain_id": "home_residential",
+      "sub_type": "backyard",
+      "runtime_sec": 26.11,
+      "indicative": true
+    },
+    {
+      "clip": "tareno-media.mp4",
+      "split": "tune",
+      "native_fps": 25.0,
+      "native_frames": 1479,
+      "sampled_frames": 185,
+      "nodes_by_class": {
+        "car": 1,
+        "cell phone": 1,
+        "chair": 16,
+        "person": 6
+      },
+      "edges": 315,
+      "tracks_created": 58,
+      "final_entities": 24,
+      "fragmentation_ratio": 2.42,
+      "domain_id": "office_corporate",
+      "sub_type": "open_office",
+      "runtime_sec": 49.34,
+      "indicative": true
+    },
+    {
+      "clip": "vidssave.com Example of Hi-Definition Video Surveillance of a Factory Floor - by CCTVDOC.COM 1080P.mp4",
+      "split": "tune",
+      "native_fps": 6.0,
+      "native_frames": 102,
+      "sampled_frames": 102,
+      "nodes_by_class": {
+        "car": 1,
+        "person": 7,
+        "suitcase": 2,
+        "truck": 9
+      },
+      "edges": 258,
+      "tracks_created": 40,
+      "final_entities": 19,
+      "fragmentation_ratio": 2.11,
+      "domain_id": "general",
+      "sub_type": "indoor_mixed",
+      "runtime_sec": 29.3,
+      "indicative": true
+    },
+    {
+      "clip": "VID00003-20100701-2204.avi",
+      "split": "tune",
+      "native_fps": 30.0,
+      "native_frames": 1400,
+      "sampled_frames": 148,
+      "nodes_by_class": {
+        "umbrella": 2
+      },
+      "edges": 2,
+      "tracks_created": 6,
+      "final_entities": 2,
+      "fragmentation_ratio": 3.0,
+      "domain_id": "general",
+      "sub_type": "outdoor_open",
+      "runtime_sec": 32.11,
+      "indicative": true
+    },
+    {
+      "clip": "nsf-basketball-game.webm",
+      "split": "tune",
+      "native_fps": 29.97,
+      "native_frames": 899,
+      "sampled_frames": 180,
+      "nodes_by_class": {
+        "backpack": 4,
+        "bottle": 2,
+        "person": 27,
+        "sports ball": 3
+      },
+      "edges": 358,
+      "tracks_created": 70,
+      "final_entities": 36,
+      "fragmentation_ratio": 1.94,
+      "domain_id": "sports",
+      "sub_type": "court_sports",
+      "runtime_sec": 87.09,
+      "indicative": true
+    },
+    {
+      "clip": "car-detection.mp4",
+      "split": "tune",
+      "native_fps": 12.5,
+      "native_frames": 377,
+      "sampled_frames": 189,
+      "nodes_by_class": {
+        "car": 3,
+        "cell phone": 3
+      },
+      "edges": 22,
+      "tracks_created": 14,
+      "final_entities": 6,
+      "fragmentation_ratio": 2.33,
+      "domain_id": "traffic_road",
+      "sub_type": "toll_checkpoint",
+      "runtime_sec": 39.14,
+      "indicative": true
+    },
+    {
+      "clip": "store-aisle-detection.mp4",
+      "split": "tune",
+      "native_fps": 59.94,
+      "native_frames": 3921,
+      "sampled_frames": 179,
+      "nodes_by_class": {
+        "bowl": 2,
+        "person": 7
+      },
+      "edges": 72,
+      "tracks_created": 10,
+      "final_entities": 9,
+      "fragmentation_ratio": 1.11,
+      "domain_id": "retail_store",
+      "sub_type": "stockroom",
+      "runtime_sec": 41.34,
+      "indicative": true
+    },
+    {
+      "clip": "highway-traffic.webm",
+      "split": "held_out",
+      "native_fps": 30.0,
+      "native_frames": 902,
+      "sampled_frames": 181,
+      "nodes_by_class": {
+        "car": 16,
+        "truck": 2
+      },
+      "edges": 290,
+      "tracks_created": 42,
+      "final_entities": 18,
+      "fragmentation_ratio": 2.33,
+      "domain_id": "traffic_road",
+      "sub_type": "highway",
+      "runtime_sec": 42.05,
+      "indicative": true
+    },
+    {
+      "clip": "person-bicycle-car-detection.mp4",
+      "split": "held_out",
+      "native_fps": 12.0,
+      "native_frames": 647,
+      "sampled_frames": 162,
+      "nodes_by_class": {
+        "bicycle": 2,
+        "car": 2,
+        "person": 4
+      },
+      "edges": 28,
+      "tracks_created": 12,
+      "final_entities": 8,
+      "fragmentation_ratio": 1.5,
+      "domain_id": "traffic_road",
+      "sub_type": "intersection",
+      "runtime_sec": 34.16,
+      "indicative": true
+    },
+    {
+      "clip": "classroom.mp4",
+      "split": "held_out",
+      "native_fps": 30.0,
+      "native_frames": 984,
+      "sampled_frames": 197,
+      "nodes_by_class": {
+        "chair": 13,
+        "dining table": 5,
+        "person": 4
+      },
+      "edges": 316,
+      "tracks_created": 30,
+      "final_entities": 22,
+      "fragmentation_ratio": 1.36,
+      "domain_id": "general",
+      "sub_type": "indoor_mixed",
+      "runtime_sec": 59.7,
+      "indicative": true
+    },
+    {
+      "clip": "worker-zone-detection.mp4",
+      "split": "held_out",
+      "native_fps": 59.94,
+      "native_frames": 4548,
+      "sampled_frames": 182,
+      "nodes_by_class": {
+        "person": 6
+      },
+      "edges": 33,
+      "tracks_created": 9,
+      "final_entities": 6,
+      "fragmentation_ratio": 1.5,
+      "domain_id": "sports",
+      "sub_type": "court_sports",
+      "runtime_sec": 76.65,
+      "indicative": true
+    },
+    {
+      "clip": "vtest.avi",
+      "split": "held_out",
+      "native_fps": 10.0,
+      "native_frames": 795,
+      "sampled_frames": 199,
+      "nodes_by_class": {
+        "bird": 4,
+        "car": 2,
+        "person": 21,
+        "truck": 1
+      },
+      "edges": 607,
+      "tracks_created": 65,
+      "final_entities": 28,
+      "fragmentation_ratio": 2.32,
+      "domain_id": "traffic_road",
+      "sub_type": "intersection",
+      "runtime_sec": 53.37,
+      "indicative": true
+    },
+    {
+      "clip": "bottle-detection.mp4",
+      "split": "held_out",
+      "native_fps": 29.83,
+      "native_frames": 1189,
+      "sampled_frames": 170,
+      "nodes_by_class": {
+        "bottle": 7,
+        "person": 5
+      },
+      "edges": 72,
+      "tracks_created": 17,
+      "final_entities": 12,
+      "fragmentation_ratio": 1.42,
+      "domain_id": "general",
+      "sub_type": "general_scene",
+      "runtime_sec": 32.71,
+      "indicative": true
+    },
+    {
+      "clip": "tree.avi",
+      "split": "held_out",
+      "native_fps": 15.0,
+      "native_frames": 444,
+      "sampled_frames": 34,
+      "nodes_by_class": {},
+      "edges": 0,
+      "tracks_created": 1,
+      "final_entities": 0,
+      "fragmentation_ratio": 0.0,
+      "domain_id": "general",
+      "sub_type": "outdoor_open",
+      "runtime_sec": 8.76,
+      "indicative": true
+    }
+  ],
+  "sensitivity": {
+    "baselines": {
+      "8MP-4K-Dahua-SnapYT.App.mp4": {
+        "raw_tracks": 4,
+        "final_entities": 2
+      },
+      "tareno-media.mp4": {
+        "raw_tracks": 58,
+        "final_entities": 24
+      },
+      "vidssave.com Example of Hi-Definition Video Surveillance of a Factory Floor - by CCTVDOC.COM 1080P.mp4": {
+        "raw_tracks": 40,
+        "final_entities": 19
+      },
+      "VID00003-20100701-2204.avi": {
+        "raw_tracks": 6,
+        "final_entities": 2
+      },
+      "nsf-basketball-game.webm": {
+        "raw_tracks": 70,
+        "final_entities": 36
+      },
+      "car-detection.mp4": {
+        "raw_tracks": 14,
+        "final_entities": 6
+      },
+      "store-aisle-detection.mp4": {
+        "raw_tracks": 10,
+        "final_entities": 9
+      },
+      "highway-traffic.webm": {
+        "raw_tracks": 42,
+        "final_entities": 18
+      },
+      "person-bicycle-car-detection.mp4": {
+        "raw_tracks": 12,
+        "final_entities": 8
+      },
+      "classroom.mp4": {
+        "raw_tracks": 30,
+        "final_entities": 22
+      },
+      "worker-zone-detection.mp4": {
+        "raw_tracks": 9,
+        "final_entities": 6
+      },
+      "vtest.avi": {
+        "raw_tracks": 67,
+        "final_entities": 28
+      },
+      "bottle-detection.mp4": {
+        "raw_tracks": 17,
+        "final_entities": 12
+      },
+      "tree.avi": {
+        "raw_tracks": 1,
+        "final_entities": 0
+      }
+    },
+    "rows": [
+      {
+        "threshold": "detector_base_conf",
+        "default": 0.18,
+        "perturbation": "-20%",
+        "tested_value": 0.144,
+        "tune_mean_entity_delta_pct": 0.0,
+        "held_out_mean_entity_delta_pct": 0.0,
+        "max_entity_delta_pct": 0.0,
+        "max_shift_clip": "",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "detector_base_conf",
+        "default": 0.18,
+        "perturbation": "+20%",
+        "tested_value": 0.216,
+        "tune_mean_entity_delta_pct": 1.9,
+        "held_out_mean_entity_delta_pct": 2.1,
+        "max_entity_delta_pct": 11.1,
+        "max_shift_clip": "highway-traffic.webm",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "scene_object_floor",
+        "default": 0.35,
+        "perturbation": "-20%",
+        "tested_value": 0.28,
+        "tune_mean_entity_delta_pct": 5.1,
+        "held_out_mean_entity_delta_pct": 0.5,
+        "max_entity_delta_pct": 16.7,
+        "max_shift_clip": "car-detection.mp4",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "scene_object_floor",
+        "default": 0.35,
+        "perturbation": "+20%",
+        "tested_value": 0.42,
+        "tune_mean_entity_delta_pct": 9.9,
+        "held_out_mean_entity_delta_pct": 3.8,
+        "max_entity_delta_pct": 50.0,
+        "max_shift_clip": "VID00003-20100701-2204.avi",
+        "unstable": true,
+        "indicative": true
+      },
+      {
+        "threshold": "foliage_longtail_floor",
+        "default": 0.78,
+        "perturbation": "-20%",
+        "tested_value": 0.624,
+        "tune_mean_entity_delta_pct": 8.7,
+        "held_out_mean_entity_delta_pct": 3.0,
+        "max_entity_delta_pct": 50.0,
+        "max_shift_clip": "8MP-4K-Dahua-SnapYT.App.mp4",
+        "unstable": true,
+        "indicative": true
+      },
+      {
+        "threshold": "foliage_longtail_floor",
+        "default": 0.78,
+        "perturbation": "+20%",
+        "tested_value": 0.936,
+        "tune_mean_entity_delta_pct": 4.4,
+        "held_out_mean_entity_delta_pct": 0.0,
+        "max_entity_delta_pct": 22.2,
+        "max_shift_clip": "store-aisle-detection.mp4",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "tracker_high_thresh",
+        "default": 0.32,
+        "perturbation": "-20%",
+        "tested_value": 0.256,
+        "tune_mean_entity_delta_pct": 0.8,
+        "held_out_mean_entity_delta_pct": 2.3,
+        "max_entity_delta_pct": 10.7,
+        "max_shift_clip": "vtest.avi",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "tracker_high_thresh",
+        "default": 0.32,
+        "perturbation": "+20%",
+        "tested_value": 0.384,
+        "tune_mean_entity_delta_pct": 0.4,
+        "held_out_mean_entity_delta_pct": 0.5,
+        "max_entity_delta_pct": 3.6,
+        "max_shift_clip": "vtest.avi",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "tracker_low_thresh",
+        "default": 0.18,
+        "perturbation": "-20%",
+        "tested_value": 0.144,
+        "tune_mean_entity_delta_pct": 0.0,
+        "held_out_mean_entity_delta_pct": 0.0,
+        "max_entity_delta_pct": 0.0,
+        "max_shift_clip": "",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "tracker_low_thresh",
+        "default": 0.18,
+        "perturbation": "+20%",
+        "tested_value": 0.216,
+        "tune_mean_entity_delta_pct": 1.9,
+        "held_out_mean_entity_delta_pct": 2.1,
+        "max_entity_delta_pct": 11.1,
+        "max_shift_clip": "highway-traffic.webm",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "person_glare_conf_floor",
+        "default": 0.55,
+        "perturbation": "-20%",
+        "tested_value": 0.44,
+        "tune_mean_entity_delta_pct": 2.3,
+        "held_out_mean_entity_delta_pct": 3.5,
+        "max_entity_delta_pct": 16.7,
+        "max_shift_clip": "bottle-detection.mp4",
+        "unstable": false,
+        "indicative": true
+      },
+      {
+        "threshold": "person_glare_conf_floor",
+        "default": 0.55,
+        "perturbation": "+20%",
+        "tested_value": 0.66,
+        "tune_mean_entity_delta_pct": 3.1,
+        "held_out_mean_entity_delta_pct": 2.4,
+        "max_entity_delta_pct": 16.7,
+        "max_shift_clip": "bottle-detection.mp4",
+        "unstable": false,
+        "indicative": true
+      }
+    ]
+  }
+}

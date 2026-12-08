@@ -183,13 +183,18 @@ COCO_SCENE_OBJECTS = {
     "dining table", "laptop", "cell phone", "book", "bottle",
 }
 
-def _min_conf_for_coco_label(label: str, base_conf: float) -> float:
+def _min_conf_for_coco_label(
+    label: str,
+    base_conf: float,
+    scene_object_floor: float = 0.35,
+    foliage_floor: float = 0.78,
+) -> float:
     """Keep full sensitivity for people/vehicles while suppressing low-conf foliage/tableware noise."""
     if label in COCO_CORE_ACTORS_AND_VEHICLES:
         return base_conf
     if label in COCO_SCENE_OBJECTS:
-        return max(base_conf, 0.35)
-    return max(base_conf, 0.78)
+        return max(base_conf, scene_object_floor)
+    return max(base_conf, foliage_floor)
 
 
 class OnnxYoloxDetector:
@@ -203,11 +208,15 @@ class OnnxYoloxDetector:
         conf_thresh: float = 0.18,
         nms_thresh: float = 0.45,
         ir_enhance: bool = True,
+        scene_object_floor: float = 0.35,
+        foliage_floor: float = 0.78,
     ) -> None:
         self.model_path = model_path
         self.conf_thresh = conf_thresh
         self.nms_thresh = nms_thresh
         self.ir_enhance = ir_enhance
+        self.scene_object_floor = scene_object_floor
+        self.foliage_floor = foliage_floor
         self.input_size = 640
         self.session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
         self.input_name = self.session.get_inputs()[0].name
@@ -273,7 +282,12 @@ class OnnxYoloxDetector:
                 continue
             label = self.COCO_MAP[cid]
             score_val = float(scores_f[idx])
-            if score_val < _min_conf_for_coco_label(label, self.conf_thresh):
+            if score_val < _min_conf_for_coco_label(
+                label,
+                self.conf_thresh,
+                scene_object_floor=self.scene_object_floor,
+                foliage_floor=self.foliage_floor,
+            ):
                 continue
             x1, y1, x2, y2 = xyxy[idx]
             box_norm = [
@@ -368,6 +382,8 @@ class HybridCpuDetector:
         allow_heuristic_fallback: bool = False,
         conf_thresh: float = 0.18,
         ir_enhance: bool = True,
+        scene_object_floor: float = 0.35,
+        foliage_floor: float = 0.78,
     ) -> None:
         self.allow_heuristic_fallback = allow_heuristic_fallback
         self.fallback = CpuEntityDetector()
@@ -376,7 +392,11 @@ class HybridCpuDetector:
             yolox_path = models_cache_dir / "yolox_s.onnx"
             if yolox_path.exists():
                 self.onnx_yolox = OnnxYoloxDetector(
-                    yolox_path, conf_thresh=conf_thresh, ir_enhance=ir_enhance
+                    yolox_path,
+                    conf_thresh=conf_thresh,
+                    ir_enhance=ir_enhance,
+                    scene_object_floor=scene_object_floor,
+                    foliage_floor=foliage_floor,
                 )
 
     @property

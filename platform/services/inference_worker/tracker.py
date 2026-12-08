@@ -295,14 +295,20 @@ class ByteKalmanTracker:
         low_thresh: float = 0.18,
         track_buffer: int = 18,
         iou_thresh: float = 0.20,
+        person_glare_conf_floor: float = 0.55,
     ) -> None:
         self.high_thresh = high_thresh
         self.low_thresh = low_thresh
         self.track_buffer = track_buffer
         self.iou_thresh = iou_thresh
+        self.person_glare_conf_floor = person_glare_conf_floor
         self._seq: dict[str, int] = {}
         self._active: dict[str, list[TrackRecord]] = {}
         self._finished: dict[str, list[TrackRecord]] = {}
+
+    def raw_tracks_created(self, feed_id: str) -> int:
+        """Total raw tracklets spawned for feed_id before filtering and tracklet merging."""
+        return int(self._seq.get(feed_id, 0))
 
     def reset_feed(self, feed_id: str) -> None:
         self._seq.pop(feed_id, None)
@@ -507,7 +513,7 @@ class ByteKalmanTracker:
                 # and high peak confidence so brief vehicle windshield/mirror glares never spawn a phantom person
                 is_dense = len(t.observations) >= 8 or (dur_sec >= 0.45 and len(t.observations) >= min_confirmed_frames)
                 low_fps_ok = dur_sec == 0.0 and len(t.observations) >= min_confirmed_frames
-                if (is_dense or low_fps_ok) and t.best_conf >= 0.55:
+                if (is_dense or low_fps_ok) and t.best_conf >= self.person_glare_conf_floor:
                     valid.append(t)
             else:
                 if (len(t.observations) >= 4 and t.best_conf >= 0.24) or (

@@ -925,6 +925,25 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: User Hierarchical Domain Specialization spec (Item 5)
 
 
+## D-059 — Overfitting Audit, Tune/Held-Out Split Freeze, and Sanity/Sensitivity Baseline
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 1)
+- **Status**: accepted
+- **Context**: Needed an honest audit of clip-tuned magic thresholds, prompt leakage, and exact-count test assertions before optimizing or fixing labels, plus a strict frozen `tune` / `held_out` split across all real clips.
+- **Decision**:
+  - **Codebase Audit (`docs/overfitting-audit.md`)**: Documented every threshold/heuristic in `detectors.py`, `tracker.py`, `relationships.py`, `domain_classifier.py`, `domain_agents.py`, and tests with `file:line`, risk, and action taken. Parameterized `scene_object_floor`, `foliage_floor`, `person_glare_conf_floor`, and `raw_tracks_created()` without changing defaults. Replaced literal clip-describing strings in `OOD_DISTRACTOR_PROMPTS` (`domain_classifier.py:21-26`) with generic non-facility categories.
+  - **Frozen Clip Split (`evals/real_clips_split.yaml`)**: Froze 14 clips into `tune` (`7`) and `held_out` (`7`), enforcing `default_split_for_unlisted: held_out` for any newly added files and banning `held_out` threshold tuning.
+  - **Property-Based Tests (`tests/e2e/test_dahua_ir_real_clip.py`)**: Replaced exact locks (`len(cars) == 1`, `len(nodes) <= 6`, `videoWidth == 640`, `videoHeight == 360`, fixed index `cars[0]`) with range/property and connected-component assertions.
+  - **Sanity & +/-20% Sensitivity Harness (`scripts/eval_pipeline_sanity.py`)**: Measured indicative baseline fragmentation ratios (`1.11–3.00`, zero entities on `tree.avi`) and `+/-20%` sensitivity (`foliage_longtail_floor -20%` unstable at `50.0%` shift on Dahua IR; `scene_object_floor +20%` unstable at `50.0%` shift on `VID00003`).
+- **Alternatives considered**: Retuning `0.78` and `0.55` thresholds immediately on the 14-clip results; rejected to strictly preserve held-out separation and fix mislabeling semantically via SigLIP crops in Item 2 instead of brittle score floors.
+- **Reasoning**: Makes hidden single-clip assumptions explicit, detects threshold instability objectively, and gives an uncontaminated fragmentation baseline for Item 2 tracklet merging.
+- **Code/files affected**: `docs/overfitting-audit.md`, `evals/real_clips_split.yaml`, `evals/pipeline_sanity_report.json`, `scripts/eval_pipeline_sanity.py`, `platform/services/inference_worker/{detectors,tracker,domain_classifier}.py`, `tests/e2e/test_dahua_ir_real_clip.py`, `docs/decisions.md`.
+- **Consequences and risks**: Generalizing `OOD_DISTRACTOR_PROMPTS` shifted `vidssave.com` factory clip classification from `manufacturing_industrial` to `general` (`indoor_mixed`) and `classroom.mp4` to `general` (`indoor_mixed`); reported transparently as indicative baseline without tuning on `held_out`.
+- **Revisit trigger**: Addition of human-annotated MOT ground truth boxes or new held-out clips.
+- **Source**: User v0.6.0 Hardening Spec (Item 1)
+
+
+
 
 
 
