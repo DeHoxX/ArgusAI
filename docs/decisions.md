@@ -1004,3 +1004,25 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Legacy `/api/v1/alerts*`, `/api/v1/vlm/*`, and `/api/v1/catalog/*` routes return `404`; existing `.argus_data/graph.db` files skip old `Event` nodes on load.
 - **Revisit trigger**: Future decision to add an Apache-2.0 CPU-viable VLM or alert workflow on top of run-isolated graphs.
 - **Source**: User v0.6.0 Hardening Spec (Item 4)
+
+
+## D-063 — Network Graph Controls Cleanup, Pair Aggregation Default, Strength Slider & N-Hop Fix
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 5)
+- **Status**: accepted
+- **Context**: Empirical Playwright testing on busy real clip `tareno-media.mp4` (`25` nodes, `307` raw edges) exposed overlapping/redundant or misleading controls in `NetworkGraphClone.tsx`: clicking `1-hop`/`2-hop`/`3-hop` without selecting a node visually toggled active state with zero graph effect; a `Camera` dropdown existed despite runs being single-camera; `Connection Density` (`Core`/`Standard`/`Full`) overlapped a `Min connections` slider and a static dual `%` time slider that duplicated the synchronized video timeline scrubber; and parallel edges rendered all `307` lines at once.
+- **Decision**:
+  - **Default Pair Aggregation (`One edge/pair`) + Combined Evidence Popover**: Added `aggregateByPair` (`true` by default) collapsing parallel edges between the same unordered node pair into one representative curved link weighted by max confidence while listing all combined relationship types and basis strings inside `[data-testid="edge-detail-panel"]`, with a reversible `"One edge/pair"` / `"All edges"` toggle.
+  - **Visible Edge Strength Slider & Live Counter**: Added an always-visible `Min strength` slider (`0–95%`, defaulting to `55%` on clips with `>100` raw edges and `0%` otherwise) alongside `[data-testid="edge-count-counter"]` (`showing X of Y edges (P pairs)`). Tested on `tareno-media.mp4`: `25` nodes cleanly reduced from `307` raw lines to `46` readable pair links (`showing 129 of 307 edges`) with `0` console errors.
+  - **Kept & Fixed Controls**:
+    - `1-hop / 2-hop / 3-hop` + `Show Full Network`: Disabled with helpful tooltip when no node is selected; once a node is clicked, N-hop BFS filters cleanly (`[5, 10]` at 1-hop -> `[15, 46]` at 2-hop) and clicking the active hop or `Show Full Network` restores `[25, 46]`. State resets cleanly when switching runs.
+    - `Annotations`: Kept (renders Louvain `Cluster #N` labels + hulls + pinned node notes; verified `3` rendered labels).
+    - `PNG`: Kept and updated `exportPng()` to resolve active `--bg` CSS variable for dark/light theme parity (verified `130,317` byte download).
+    - **Present Categories & Edge Types Only**: Category filter pills and dynamic edge-type filter/legend now show only types actually observed in the active run (`Event` category removed).
+  - **Removed Redundant Controls**: Removed `Camera:` selector (single-camera run), `Connection Density` (`Core/Standard/Full` + `?`) presets (superseded by continuous visible Strength slider), and Filter-drawer dual `%` `Time window` slider (superseded by the synchronized Results timeline scrubber).
+- **Alternatives considered**: Removing `1-hop/2-hop/3-hop` and `Annotations` completely; rejected because empirical Playwright testing showed N-hop works cleanly once gated on node selection and reversible, and `Annotations` cleanly renders Louvain cluster summaries and pinned notes.
+- **Reasoning**: Eliminates 307-edge hairball clutter on multi-person scenes while keeping every remaining control honest, discoverable, reversible, and verified without console errors.
+- **Code/files affected**: `platform/ui/src/components/NetworkGraphClone.tsx`, `platform/ui/dist/*`, `tests/e2e/test_browser_playback.py`, `docs/decisions.md`.
+- **Consequences and risks**: Users switching between `One edge/pair` and `All edges` expand/collapse parallel relationship lines deterministically without losing evidence details.
+- **Revisit trigger**: Multi-camera cross-view graphs where a camera selector becomes meaningful again.
+- **Source**: User v0.6.0 Hardening Spec (Item 5)

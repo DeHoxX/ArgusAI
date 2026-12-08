@@ -124,14 +124,26 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page.locator("button.tab", has_text="Network Graph").first.click()
             page.wait_for_selector(".ng-links path.ng-link-hit")
             page.wait_for_timeout(500)
-            # Open Filters and switch Color by -> Community
+            # Check cleaned graph controls: edge counter, strength slider, pair aggregation, N-hop reversibility
+            assert "showing " in page.get_by_test_id("edge-count-counter").inner_text().lower()
+            assert page.get_by_test_id("edge-strength-slider").is_visible()
+            assert page.locator(".ng-toolbar button", has_text="1-hop").is_disabled()
+            # Open Filters and switch Color by -> Community (no camera/density/time-window clutter)
             page.locator(".ng-filter-toggle-btn").click()
             page.wait_for_selector(".ng-filters-drawer")
+            drawer_txt = page.locator(".ng-filters-drawer").inner_text()
+            assert "Camera:" not in drawer_txt
+            assert "Connection Density" not in drawer_txt
             page.locator(".ng-filters-drawer button", has_text="Community").click()
             page.locator(".ng-filter-toggle-btn").click()
-            # Click first node to verify Entity Flash Card drawer
+            # Click first node to verify Entity Flash Card drawer & N-hop toggle/reset
             page.locator(".ng-nodes circle").first.click(force=True)
             page.wait_for_selector("[data-testid='entity-flash-card']")
+            assert not page.locator(".ng-toolbar button", has_text="1-hop").is_disabled()
+            page.locator(".ng-toolbar button", has_text="1-hop").click()
+            page.get_by_test_id("full-network-btn").click()
+            page.get_by_test_id("pair-aggregate-toggle").click()
+            page.get_by_test_id("pair-aggregate-toggle").click()
             # Click Play Clip button on first direct connection to open edge evidence H.264 player
             play_btn = page.locator("[data-testid='entity-flash-card'] button", has_text="Play Clip").first
             if play_btn.count() > 0:

@@ -38,19 +38,22 @@ export interface GraphEdge {
   frame_offset_ms: number;
 }
 
+export interface AggregatedGraphEdge extends GraphEdge {
+  combinedRelations?: GraphEdge[];
+}
+
 interface NetworkGraphCloneProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
   communities?: { community_id: number; size: number }[];
-  feeds: { feed_id: string; name: string }[];
+  feeds?: { feed_id: string; name: string }[];
   compact?: boolean;
   activeTimeSec?: number | null;
   onJumpToVideoTime?: (offsetMs: number) => void;
 }
 
-type CategoryKey = "person" | "vehicle" | "object" | "zone" | "scene" | "event";
+type CategoryKey = "person" | "vehicle" | "object" | "zone" | "scene";
 type ColorByMode = "category" | "community" | "relationship" | "confidence";
-type DensityPreset = "core" | "standard" | "full";
 
 const CATEGORY_META: Record<CategoryKey, { label: string; color: string }> = {
   person: { label: "Person", color: "#3b82f6" },
@@ -58,7 +61,6 @@ const CATEGORY_META: Record<CategoryKey, { label: string; color: string }> = {
   object: { label: "Object", color: "#22c55e" },
   zone: { label: "Zone", color: "#d946ef" },
   scene: { label: "Scene / Frame", color: "#a855f7" },
-  event: { label: "Event", color: "#dc2626" },
 };
 
 const CLUSTER_COLORS = ["#dc2626", "#3b82f6", "#eab308", "#22c55e", "#d946ef", "#14b8a6", "#f97316", "#8b5cf6"];
@@ -107,7 +109,6 @@ function fmtMmSs(sec: number): string {
 function classifyNode(n: GraphNode): CategoryKey {
   if (n.node_kind === "Zone") return "zone";
   if (n.node_kind === "Scene") return "scene";
-  if (n.node_kind === "Event") return "event";
   const t = (n.entity_type || n.label || "").toLowerCase();
   if (t.includes("person")) return "person";
   if (
@@ -147,7 +148,6 @@ export default function NetworkGraphClone({
   nodes,
   edges,
   communities = [],
-  feeds,
   compact = false,
   activeTimeSec = null,
   onJumpToVideoTime,
@@ -164,37 +164,29 @@ export default function NetworkGraphClone({
     object: true,
     zone: true,
     scene: true,
-    event: true,
   });
   const [hiddenRelTypes, setHiddenRelTypes] = useState<Record<string, boolean>>({});
   const [colorBy, setColorBy] = useState<ColorByMode>("relationship");
-  const [density, setDensity] = useState<DensityPreset>("full");
+  const [minStrength, setMinStrength] = useState(() => (edges.length > 100 ? 0.55 : 0.0));
+  const [aggregateByPair, setAggregateByPair] = useState(true);
   const [minConnections, setMinConnections] = useState(0);
   const [egoMode, setEgoMode] = useState(false);
   const [hopDepth, setHopDepth] = useState<1 | 2 | 3>(1);
-  const [cameraFilter, setCameraFilter] = useState("all");
   const [showAnnotations, setShowAnnotations] = useState(false);
-  const [showDensityHelp, setShowDensityHelp] = useState(false);
   const [userNotes, setUserNotes] = useState<Record<string, string>>({});
   const [noteDraft, setNoteDraft] = useState("");
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<AggregatedGraphEdge | null>(null);
   const [pathFindingFrom, setPathFindingFrom] = useState<string | null>(null);
   const [pathResult, setPathResult] = useState<{ nodes: Set<string>; edges: Set<string>; chain: string[] } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; title: string; lines: string[] } | null>(null);
 
-  // Time window range across all edges
-  const timeBounds = useMemo(() => {
-    const times = edges
-      .map((e) => Date.parse(e.t_start))
-      .filter((t) => Number.isFinite(t));
-    if (times.length === 0) return { min: 0, max: 100 };
-    const min = Math.min(...times);
-    const max = Math.max(...times);
-    return { min, max: max === min ? min + 1000 : max };
-  }, [edges]);
-  const [timeWindowPct, setTimeWindowPct] = useState<[number, number]>([0, 100]);
+  const presentCategories = useMemo(() => {
+    const present = new Set<CategoryKey>();
+    for (const n of nodes) present.add(classifyNode(n));
+    return (Object.keys(CATEGORY_META) as CategoryKey[]).filter((k) => present.has(k));
+  }, [nodes]);
 
   const presentRelTypes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -208,6 +200,11 @@ export default function NetworkGraphClone({
 
   useEffect(() => {
     setHiddenRelTypes({});
+    setSelectedNodeId(null);
+    setSelectedEdge(null);
+    setEgoMode(false);
+    setPathResult(null);
+    setMinStrength(edges.length > 100 ? 0.55 : 0.0);
   }, [edges]);
 
   // '/' keyboard shortcut focuses search input cleanly
@@ -223,32 +220,46 @@ export default function NetworkGraphClone({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Compute node degree map + filtered subgraph
-  const { filteredNodes, filteredEdges, maxDegree, adjacency } = useMemo(() => {
-    const densityMin = density === "core" ? 0.78 : density === "standard" ? 0.55 : 0.0;
-    const tMin = timeBounds.min + ((timeBounds.max - timeBounds.min) * timeWindowPct[0]) / 100;
-    const tMax = timeBounds.min + ((timeBounds.max - timeBounds.min) * timeWindowPct[1]) / 100;
-
+  // Compute node degree map + filtered subgraph (with default one-edge-per-pair aggregation)
+  const { filteredNodes, filteredEdges, rawMatchedCount, maxDegree, adjacency } = useMemo(() => {
     const visibleNodesById = new Map<string, GraphNode>();
     for (const n of nodes) {
       const cat = classifyNode(n);
       if (!activeCategories[cat]) continue;
-      if (cameraFilter !== "all" && n.feed_id && n.feed_id !== cameraFilter) continue;
       visibleNodesById.set(n.node_id, n);
     }
 
     const baseEdges = edges.filter((e) => {
       if (!visibleNodesById.has(e.src_id) || !visibleNodesById.has(e.dst_id)) return false;
       if (hiddenRelTypes[e.rel_type]) return false;
-      if (e.confidence < densityMin) return false;
-      const ts = Date.parse(e.t_start);
-      if (Number.isFinite(ts) && (ts < tMin || ts > tMax)) return false;
+      if (e.confidence < minStrength) return false;
       return true;
     });
 
+    const displayPool: AggregatedGraphEdge[] = [];
+    if (aggregateByPair) {
+      const byPair = new Map<string, GraphEdge[]>();
+      for (const e of baseEdges) {
+        const key = e.src_id < e.dst_id ? `${e.src_id}|${e.dst_id}` : `${e.dst_id}|${e.src_id}`;
+        if (!byPair.has(key)) byPair.set(key, []);
+        byPair.get(key)!.push(e);
+      }
+      for (const group of byPair.values()) {
+        const ordered = [...group].sort((a, b) => b.confidence - a.confidence || a.frame_offset_ms - b.frame_offset_ms);
+        const primary = ordered[0];
+        displayPool.push({
+          ...primary,
+          observation_count: group.reduce((sum, g) => sum + (g.observation_count || 1), 0),
+          combinedRelations: ordered,
+        });
+      }
+    } else {
+      for (const e of baseEdges) displayPool.push(e);
+    }
+
     const degCount: Record<string, number> = {};
     for (const n of visibleNodesById.values()) degCount[n.node_id] = 0;
-    for (const e of baseEdges) {
+    for (const e of displayPool) {
       degCount[e.src_id] = (degCount[e.src_id] || 0) + 1;
       degCount[e.dst_id] = (degCount[e.dst_id] || 0) + 1;
     }
@@ -258,8 +269,8 @@ export default function NetworkGraphClone({
       Array.from(visibleNodesById.keys()).filter((id) => (degCount[id] || 0) >= minConnections)
     );
 
-    const adj = new Map<string, { neighborId: string; edge: GraphEdge }[]>();
-    for (const e of baseEdges) {
+    const adj = new Map<string, { neighborId: string; edge: AggregatedGraphEdge }[]>();
+    for (const e of displayPool) {
       if (!keepIds.has(e.src_id) || !keepIds.has(e.dst_id)) continue;
       if (!adj.has(e.src_id)) adj.set(e.src_id, []);
       if (!adj.has(e.dst_id)) adj.set(e.dst_id, []);
@@ -289,10 +300,16 @@ export default function NetworkGraphClone({
       .map((id) => visibleNodesById.get(id)!)
       .filter(Boolean)
       .map((n) => ({ ...n, degree: degCount[n.node_id] ?? n.degree ?? 0 }));
-    const finalEdges = baseEdges.filter((e) => keepIds.has(e.src_id) && keepIds.has(e.dst_id));
+    const finalEdges = displayPool.filter((e) => keepIds.has(e.src_id) && keepIds.has(e.dst_id));
 
-    return { filteredNodes: finalNodes, filteredEdges: finalEdges, maxDegree: maxDeg, adjacency: adj };
-  }, [nodes, edges, activeCategories, hiddenRelTypes, cameraFilter, density, timeBounds, timeWindowPct, minConnections, egoMode, selectedNodeId, hopDepth]);
+    return {
+      filteredNodes: finalNodes,
+      filteredEdges: finalEdges,
+      rawMatchedCount: baseEdges.length,
+      maxDegree: maxDeg,
+      adjacency: adj,
+    };
+  }, [nodes, edges, activeCategories, hiddenRelTypes, minStrength, aggregateByPair, minConnections, egoMode, selectedNodeId, hopDepth]);
 
   const selectedNode = useMemo(
     () => filteredNodes.find((n) => n.node_id === selectedNodeId) || nodes.find((n) => n.node_id === selectedNodeId) || null,
@@ -365,7 +382,7 @@ export default function NetworkGraphClone({
     if (filteredNodes.length === 0) return;
 
     type SimNode = GraphNode & d3.SimulationNodeDatum;
-    type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: GraphEdge; pairCurveOffset: number };
+    type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: AggregatedGraphEdge; pairCurveOffset: number };
 
     const simNodes: SimNode[] = filteredNodes.map((n) => ({ ...n }));
     const nodeById = new Map(simNodes.map((n) => [n.node_id, n]));
@@ -493,13 +510,17 @@ export default function NetworkGraphClone({
       .attr("pointer-events", "stroke")
       .style("cursor", "pointer")
       .on("mouseenter", (event, d) => {
+        const rels = d.raw.combinedRelations && d.raw.combinedRelations.length > 1
+          ? d.raw.combinedRelations
+          : [d.raw];
+        const titleRels = Array.from(new Set(rels.map((r) => r.relation))).join(" + ");
         setHoverInfo({
           x: event.clientX + 12,
           y: event.clientY + 12,
-          title: `${d.raw.relation} (${strengthTier(d.raw.confidence)})`,
+          title: `${titleRels} (${strengthTier(d.raw.confidence)})`,
           lines: [
             `Why: ${d.raw.basis}`,
-            `Confidence: ${(d.raw.confidence * 100).toFixed(0)}%`,
+            rels.length > 1 ? `${rels.length} combined relation types · max conf ${(d.raw.confidence * 100).toFixed(0)}%` : `Confidence: ${(d.raw.confidence * 100).toFixed(0)}%`,
             "Click line to inspect clip evidence",
           ],
         });
@@ -762,18 +783,26 @@ export default function NetworkGraphClone({
   function exportPng() {
     const svgEl = svgRef.current;
     if (!svgEl) return;
-    const xml = new XMLSerializer().serializeToString(svgEl);
+    const w = svgEl.clientWidth || 1200;
+    const h = svgEl.clientHeight || 720;
+    const clone = svgEl.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("width", String(w));
+    clone.setAttribute("height", String(h));
+    const cs = getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue("--bg").trim() || "#0a0908";
+    const xml = new XMLSerializer().serializeToString(clone);
     const svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(svgBlob);
     const img = new Image();
     img.onload = () => {
       const canvas = document.createElement("canvas");
-      canvas.width = svgEl.clientWidth || 1200;
-      canvas.height = svgEl.clientHeight || 720;
+      canvas.width = w;
+      canvas.height = h;
       const ctx = canvas.getContext("2d");
       if (ctx) {
-        ctx.fillStyle = "#0a0908";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0);
         const a = document.createElement("a");
         a.href = canvas.toDataURL("image/png");
@@ -806,29 +835,46 @@ export default function NetworkGraphClone({
 
         <div className="ng-toolbar">
           <button
+            data-testid="full-network-btn"
             className={`ng-pill-btn ${!egoMode ? "active" : ""}`}
             onClick={() => {
-              setEgoMode((v) => !v);
+              setEgoMode(false);
               setPathResult(null);
             }}
           >
-            {egoMode && selectedNode ? `Focus: ${shortNodeLabel(selectedNode)}` : "Show Full Network"}
+            {egoMode && selectedNode ? `Reset (${shortNodeLabel(selectedNode)})` : "Show Full Network"}
           </button>
 
           <div className="ng-seg" role="group" aria-label="Hop depth">
             {([1, 2, 3] as const).map((h) => (
               <button
                 key={h}
-                className={egoMode && hopDepth === h ? "active" : ""}
+                disabled={!selectedNodeId}
+                title={selectedNodeId ? `Show ${h}-hop neighbors of ${shortNodeLabel(selectedNode || nodes[0])}` : "Select a node first to filter N-hop neighborhood"}
+                className={egoMode && hopDepth === h && Boolean(selectedNodeId) ? "active" : ""}
                 onClick={() => {
-                  setHopDepth(h);
-                  setEgoMode(true);
+                  if (!selectedNodeId) return;
+                  if (egoMode && hopDepth === h) {
+                    setEgoMode(false);
+                  } else {
+                    setHopDepth(h);
+                    setEgoMode(true);
+                  }
                 }}
               >
                 {h}-hop
               </button>
             ))}
           </div>
+
+          <button
+            data-testid="pair-aggregate-toggle"
+            className={`ng-pill-btn ${aggregateByPair ? "active" : ""}`}
+            title="Combine multiple relationship types between the same pair into one edge"
+            onClick={() => setAggregateByPair((v) => !v)}
+          >
+            {aggregateByPair ? "One edge/pair" : "All edges"}
+          </button>
 
           <button className="ng-pill-btn" title="Export graph as PNG" onClick={exportPng}>
             PNG
@@ -853,16 +899,30 @@ export default function NetworkGraphClone({
         </div>
       </div>
 
-      {/* Collapsible Filters Bar */}
-      <div className="ng-filter-toggle-row" style={{ flexWrap: "wrap", gap: 8 }}>
+      {/* Controls & Visible Edge Strength Slider */}
+      <div className="ng-filter-toggle-row" style={{ flexWrap: "wrap", gap: 10 }}>
         <button className="ng-filter-toggle-btn" onClick={() => setFiltersOpen((o) => !o)}>
           <span>{filtersOpen ? "v" : ">"}</span>
           <span>FILTERS</span>
         </button>
-        <span>
-          {filteredNodes.length} nodes, {filteredEdges.length} links
+        <span data-testid="edge-count-counter">
+          {filteredNodes.length} nodes · showing {rawMatchedCount} of {edges.length} edges
+          {aggregateByPair ? ` (${filteredEdges.length} pairs)` : ""}
           {communities.length > 0 ? ` · ${communities.length} clusters` : ""}
         </span>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)" }}>
+          <span>Min strength: {Math.round(minStrength * 100)}%</span>
+          <input
+            data-testid="edge-strength-slider"
+            type="range"
+            min={0}
+            max={95}
+            step={5}
+            value={Math.round(minStrength * 100)}
+            onChange={(e) => setMinStrength(Number(e.target.value) / 100)}
+            style={{ width: 110 }}
+          />
+        </label>
         {presentRelTypes.length > 0 && (
           <div
             data-testid="dynamic-edge-legend"
@@ -902,23 +962,21 @@ export default function NetworkGraphClone({
           />
 
           <div className="ng-cat-pills">
-            {(Object.keys(CATEGORY_META) as CategoryKey[])
-              .filter((k) => k !== "event")
-              .map((key) => {
-                const meta = CATEGORY_META[key];
-                const on = activeCategories[key];
-                return (
-                  <button
-                    key={key}
-                    className={`ng-cat-pill ${on ? "active" : ""}`}
-                    style={{ borderColor: on ? meta.color : undefined }}
-                    onClick={() => setActiveCategories((prev) => ({ ...prev, [key]: !prev[key] }))}
-                  >
-                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color, display: "inline-block" }} />
-                    {meta.label}
-                  </button>
-                );
-              })}
+            {presentCategories.map((key) => {
+              const meta = CATEGORY_META[key];
+              const on = activeCategories[key];
+              return (
+                <button
+                  key={key}
+                  className={`ng-cat-pill ${on ? "active" : ""}`}
+                  style={{ borderColor: on ? meta.color : undefined }}
+                  onClick={() => setActiveCategories((prev) => ({ ...prev, [key]: !prev[key] }))}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color, display: "inline-block" }} />
+                  {meta.label}
+                </button>
+              );
+            })}
           </div>
 
           {presentRelTypes.length > 0 && (
@@ -960,67 +1018,17 @@ export default function NetworkGraphClone({
               ))}
             </div>
 
-            <label style={{ fontSize: 12, color: "var(--muted)" }}>
-              Camera:
-              <select value={cameraFilter} onChange={(e) => setCameraFilter(e.target.value)} style={{ marginLeft: 6 }}>
-                <option value="all">All cameras</option>
-                {feeds.map((f) => (
-                  <option key={f.feed_id} value={f.feed_id}>{f.name || f.feed_id}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-              <span style={{ fontSize: 12, color: "var(--muted)" }}>Connection Density</span>
-              <button className="ghost" style={{ padding: "1px 6px", fontSize: 11 }} onClick={() => setShowDensityHelp((v) => !v)}>?</button>
-            </div>
-            {showDensityHelp && (
-              <div className="help-hint">Core shows high-confidence links (&gt;=80%). Standard shows moderate+ (&gt;=55%). Full shows every detected link.</div>
-            )}
-            <div className="ng-density-bar">
-              {(["core", "standard", "full"] as DensityPreset[]).map((p) => (
-                <button key={p} className={density === p ? "active" : ""} onClick={() => setDensity(p)}>
-                  {p.charAt(0).toUpperCase() + p.slice(1)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-            <label style={{ display: "block", fontSize: 12, color: "var(--muted)" }}>
-              Min connections: {minConnections}
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--muted)", marginLeft: "auto" }}>
+              <span>Min connections: {minConnections}</span>
               <input
+                data-testid="min-connections-slider"
                 type="range"
                 min={0}
                 max={maxDegree}
                 value={minConnections}
                 onChange={(e) => setMinConnections(Number(e.target.value))}
-                style={{ width: "100%", marginTop: 4 }}
+                style={{ width: 140 }}
               />
-            </label>
-
-            <label style={{ display: "block", fontSize: 12, color: "var(--muted)" }}>
-              Time window ({timeWindowPct[0]}% – {timeWindowPct[1]}%)
-              <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
-                <input
-                  type="range"
-                  min={0}
-                  max={timeWindowPct[1]}
-                  value={timeWindowPct[0]}
-                  onChange={(e) => setTimeWindowPct([Number(e.target.value), timeWindowPct[1]])}
-                  style={{ width: "50%" }}
-                />
-                <input
-                  type="range"
-                  min={timeWindowPct[0]}
-                  max={100}
-                  value={timeWindowPct[1]}
-                  onChange={(e) => setTimeWindowPct([timeWindowPct[0], Number(e.target.value)])}
-                  style={{ width: "50%" }}
-                />
-              </div>
             </label>
           </div>
         </div>
@@ -1229,7 +1237,7 @@ export default function NetworkGraphClone({
           {filteredNodes.length === 0 ? (
             <div className="empty-state" style={{ margin: 32 }}>
               <strong>No graph relationships yet</strong>
-              <p className="help-hint">Analyze a video first or widen your Confidence Density / Min Connections filters.</p>
+              <p className="help-hint">Analyze a video first or lower your Min Strength / Min Connections filters.</p>
             </div>
           ) : (
             <svg ref={svgRef} className="ng-canvas-svg" />
@@ -1242,12 +1250,32 @@ export default function NetworkGraphClone({
                 <strong style={{ color: "var(--gold)", fontSize: 13 }}>Connection Evidence</strong>
                 <button className="ghost" style={{ padding: "2px 7px" }} onClick={() => setSelectedEdge(null)}>×</button>
               </div>
-              <div style={{ fontSize: 12, marginBottom: 4 }}>
-                <strong>{selectedEdge.rel_type}</strong> ({strengthTier(selectedEdge.confidence)} · {(selectedEdge.confidence * 100).toFixed(0)}%)
-              </div>
-              <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
-                Why: <code>{selectedEdge.basis}</code>
-              </div>
+              {selectedEdge.combinedRelations && selectedEdge.combinedRelations.length > 1 ? (
+                <div style={{ display: "grid", gap: 6, marginBottom: 8, maxHeight: 160, overflowY: "auto" }}>
+                  <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                    {selectedEdge.combinedRelations.length} combined relationship types between this pair:
+                  </div>
+                  {selectedEdge.combinedRelations.map((cr) => (
+                    <div key={cr.edge_id} style={{ padding: "5px 7px", borderRadius: 5, background: "var(--panel-elev)", fontSize: 11.5 }}>
+                      <div>
+                        <strong>{cr.rel_type}</strong> ({strengthTier(cr.confidence)} · {(cr.confidence * 100).toFixed(0)}%) · {(cr.frame_offset_ms / 1000).toFixed(1)}s
+                      </div>
+                      <div style={{ color: "var(--muted)", marginTop: 2 }}>
+                        Why: <code>{cr.basis}</code>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  <div style={{ fontSize: 12, marginBottom: 4 }}>
+                    <strong>{selectedEdge.rel_type}</strong> ({strengthTier(selectedEdge.confidence)} · {(selectedEdge.confidence * 100).toFixed(0)}%)
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
+                    Why: <code>{selectedEdge.basis}</code>
+                  </div>
+                </>
+              )}
               <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
                 Time: <strong>{(selectedEdge.frame_offset_ms / 1000).toFixed(1)}s</strong>
                 {selectedEdge.duration_sec ? ` · Duration: ${selectedEdge.duration_sec.toFixed(1)}s` : ""}
