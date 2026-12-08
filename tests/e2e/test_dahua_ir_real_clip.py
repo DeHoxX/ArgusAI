@@ -37,8 +37,7 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
 
     # Strict default Analysis-Only settings (zero heuristics, zero legacy agents, no VLM)
     settings = ArgusSettings()
-    assert settings.legacy_agent_mode is False
-    assert settings.vlm_provider == "none"
+    assert settings.allow_heuristic_fallback is False
 
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "dahua_data", settings=settings)
     site = SiteConfig(site_id="site-driveway", name="Driveway")
@@ -60,7 +59,6 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
     assert res["mode"] == "analysis_only"
     assert res["is_grayscale_ir"] is True
     assert res["active_detector_model"] == "yolox-s-coco"
-    assert res["vlm_mode"] == "none"
     tracks = res["tracks"]
     persons = [t for t in tracks if t["label"] == "person"]
     cars = [t for t in tracks if t["label"] in {"car", "truck", "bus"}]
@@ -116,10 +114,11 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
-            page.wait_for_selector("[data-testid='vlm-status-pill']")
+            page.wait_for_selector("header.topbar")
+            assert page.locator("[data-testid='vlm-status-pill']").count() == 0
             assert "mock" not in page.inner_text("body").lower()
             nav_txt = page.inner_text("header.topbar").lower()
-            for tab_bad in ("alerts", "catalog", "sankey", "agents"):
+            for tab_bad in ("alerts", "catalog", "sankey", "agents", "vlm", "demo", "advanced"):
                 assert tab_bad not in nav_txt
 
             page.get_by_role("button", name="View Latest Results").first.click()

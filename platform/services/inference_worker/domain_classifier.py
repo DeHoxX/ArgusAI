@@ -74,7 +74,6 @@ class DomainCandidate:
     visual_score: float
     detector_score: float
     scene_score: float
-    vlm_score: float
     raw_siglip: float
 
 
@@ -92,7 +91,6 @@ class DomainClassificationResult:
     scene_cues: dict[str, Any] = field(default_factory=dict)
     detector_class_counts: dict[str, int] = field(default_factory=dict)
     siglip_used: bool = False
-    vlm_refined: bool = False
     manual_override: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -229,9 +227,9 @@ class SiglipVisionSession:
 
     def __exit__(
         self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _tb: TracebackType | None,
     ) -> None:
         if self.session is not None:
             del self.session
@@ -474,8 +472,6 @@ def classify_clip_domain(
     tracks: list[Any] | None = None,
     raw_class_counts: dict[str, int] | None = None,
     is_ir_hint: bool | None = None,
-    vlm_captions: list[str] | None = None,
-    vlm_active: bool = False,
     domains_yaml: Path | None = None,
     models_cache_dir: Path | None = None,
     siglip_classifier: SiglipZeroShotClassifier | None = None,
@@ -522,9 +518,6 @@ def classify_clip_domain(
     # Signal (b): Detector class + motion affinities
     det_scores, det_notes = compute_detector_affinities(class_counts, moving_counts, static_counts, cues.lighting)
 
-    # Signal (d): Optional real VLM caption keyword refinement (only when real VLM produced text)
-    vlm_text = " ".join(c.lower() for c in (vlm_captions or []) if isinstance(c, str)) if vlm_active else ""
-
     specializations = [d for d in domains if str(d["id"]) != "general"]
 
     # Softmax visual contrast among specializations to combine cleanly with calibrated SigLIP magnitude
@@ -563,13 +556,7 @@ def classify_clip_domain(
         }:
             sc_score += 0.04
 
-        vlm_bonus = 0.0
-        if vlm_text:
-            dom_words = [w for w in did.replace("_", " ").split() if len(w) > 3]
-            if any(w in vlm_text for w in dom_words):
-                vlm_bonus = 0.06
-
-        total = round(min(0.99, vis_score + det_score + sc_score + vlm_bonus), 4)
+        total = round(min(0.99, vis_score + det_score + sc_score), 4)
 
         # Pick best sub-type within this domain using SigLIP sub-type cue similarity (+ motion tie-breaker)
         sub_types = list(d.get("sub_types", []))
@@ -594,7 +581,6 @@ def classify_clip_domain(
                 visual_score=vis_score,
                 detector_score=det_score,
                 scene_score=round(sc_score, 4),
-                vlm_score=vlm_bonus,
                 raw_siglip=round(raw_s, 4),
             )
         )
@@ -668,8 +654,6 @@ def classify_clip_domain(
         f"Scene cues: {cues.camera_motion.replace('_', ' ')}, {cues.environment}, "
         f"{cues.lighting.replace('_', ' ')} (luma={cues.mean_luma}, sat={cues.mean_saturation}, flow={cues.bg_flow_px}px)"
     )
-    if vlm_text:
-        reasons.append("Real VLM caption alignment checked")
     if fallback_used:
         reasons.append(f"Fallback to General: {fallback_reason}")
 
@@ -684,7 +668,6 @@ def classify_clip_domain(
             "visual_score": c.visual_score,
             "detector_score": c.detector_score,
             "scene_score": c.scene_score,
-            "vlm_score": c.vlm_score,
         }
         for c in candidates[:3]
     ]
@@ -702,5 +685,4 @@ def classify_clip_domain(
         scene_cues=asdict(cues),
         detector_class_counts=class_counts,
         siglip_used=sig_available,
-        vlm_refined=bool(vlm_text),
     )

@@ -15,7 +15,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -44,7 +43,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -73,7 +71,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -102,7 +99,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -128,7 +124,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -138,31 +133,6 @@ agents:
   maturity: real
   license: Apache-2.0
   basis_template: kinematic:moving_vs_static_ratio
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: education-classroom-presentation-vlm
-  name: Classroom Activity Context VLM
-  description: Describes room layout and whiteboard setup via active VLM.
-  domains:
-  - education_campus
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_campus_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_classroom_frame
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

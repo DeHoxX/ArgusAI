@@ -13,7 +13,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -41,7 +40,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -69,7 +67,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -96,7 +93,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -106,32 +102,6 @@ agents:
   maturity: real
   license: Apache-2.0
   basis_template: kinematic:visitor_heading_balance
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: banking-atm-tampering-vlm
-  name: ATM Enclosure Context VLM
-  description: Inspects terminal surroundings and enclosure activity visually via
-    active VLM.
-  domains:
-  - banking_atm
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_atm_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_kiosk_frame
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true
@@ -148,7 +118,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: door-state-sensor
   outputs:
     node_attributes: []

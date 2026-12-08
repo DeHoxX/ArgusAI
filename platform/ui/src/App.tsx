@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import NetworkGraphClone, { GraphEdge, GraphNode } from "./components/NetworkGraphClone";
 
-type MainTab = "analyze" | "graph" | "query" | "adv-legacy" | "adv-registry";
+type MainTab = "analyze" | "graph" | "query";
 type FlowStep = 1 | 2 | 3;
 
 interface DomainSubType {
@@ -17,19 +17,6 @@ interface DomainCatalogEntry {
   sub_types: DomainSubType[];
   description?: string;
   licensing_and_ethics_notes?: string;
-}
-
-interface DomainSankeyData {
-  total_domains: number;
-  total_agents: number;
-  maturity_counts: Record<string, number>;
-  reuse_summary: {
-    agent_id: string;
-    name: string;
-    domains: string[];
-    maturity: string;
-    license: string;
-  }[];
 }
 
 interface AgentRanItem {
@@ -87,17 +74,12 @@ interface AnalysisRun {
   frames_analyzed: number;
   is_grayscale_ir: boolean;
   detector_model: string;
-  vlm_mode: string;
-  vlm_model_id?: string;
   summary_text: string;
-  vlm_summary?: string;
-  scene_captions?: { timestamp_sec: number; caption: string; confidence: number; model_id: string }[];
   timeline_items: TimelineItem[];
   annotated_clip_uri: string;
   raw_clip_uri: string;
   entity_count: number;
   edge_count: number;
-  is_demo: boolean;
   domain_id?: string;
   domain_name?: string;
   sub_type?: string;
@@ -118,28 +100,6 @@ interface AnalysisRun {
   agent_report?: AgentReport;
 }
 
-interface HardwareVLM {
-  ram_total_gb: number;
-  ram_available_gb: number;
-  ollama_path: string | null;
-  llama_server_path: string | null;
-  ollama_running: boolean;
-  ollama_models: string[];
-  recommended_model: string | null;
-  recommended_min_free_gb: number;
-  fits_with_headroom: boolean;
-  recommendation_reason: string;
-}
-
-interface VLMTestResult {
-  ok: boolean;
-  endpoint_ok: boolean;
-  ram_ok: boolean;
-  status: { mode: string; model_id: string; reason?: string; last_latency_ms?: number };
-  hardware: HardwareVLM;
-  guidance: string[];
-}
-
 interface RunResultsPayload {
   run: AnalysisRun;
   graph: {
@@ -149,14 +109,11 @@ interface RunResultsPayload {
   };
   annotated_clip_url: string;
   raw_clip_url: string;
-  vlm_status: { mode: string; model_id: string; reason?: string };
-  legacy_agent_mode: boolean;
 }
 
 interface NLQueryResult {
   question: string;
   answer: string;
-  detections: { event_id: string; feed_id: string; event_type: string; severity: string; timestamp: string; clip_url: string }[];
   graph_edges: GraphEdge[];
   matched_nodes?: GraphNode[];
 }
@@ -171,20 +128,7 @@ export default function App() {
   const [flowStep, setFlowStep] = useState<FlowStep>(1);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
 
-  // System & Run-Isolated Graph state (no login on local loopback)
-  const [legacyMode, setLegacyMode] = useState(false);
-  const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; reason?: string; is_cloud?: boolean } | null>(null);
-  const [hardwareVlm, setHardwareVlm] = useState<HardwareVLM | null>(null);
-  const [showVlmModal, setShowVlmModal] = useState(false);
-  const [vlmProviderMode, setVlmProviderMode] = useState("none");
-  const [vlmEndpoint, setVlmEndpoint] = useState("http://127.0.0.1:11434/v1");
-  const [vlmModelId, setVlmModelId] = useState("moondream:v2");
-  const [vlmAllowCloud, setVlmAllowCloud] = useState(false);
-  const [vlmApiKey, setVlmApiKey] = useState("");
-  const [vlmHasSavedKey, setVlmHasSavedKey] = useState(false);
-  const [vlmTestResult, setVlmTestResult] = useState<VLMTestResult | null>(null);
-  const [vlmBusy, setVlmBusy] = useState(false);
-  const [showDemoData, setShowDemoData] = useState(false);
+  // Run-Isolated Graph & Video Analysis state (no login on local loopback)
   const [availableVideos, setAvailableVideos] = useState<AvailableVideo[]>([]);
   const [runs, setRuns] = useState<AnalysisRun[]>([]);
   const [activeRunId, setActiveRunId] = useState("");
@@ -193,7 +137,6 @@ export default function App() {
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [communities, setCommunities] = useState<{ community_id: number; size: number }[]>([]);
   const [domainsCatalog, setDomainsCatalog] = useState<DomainCatalogEntry[]>([]);
-  const [domainSankey, setDomainSankey] = useState<DomainSankeyData | null>(null);
   const [overrideDomainId, setOverrideDomainId] = useState("general");
   const [overrideSubType, setOverrideSubType] = useState("general_scene");
   const [rerunBusy, setRerunBusy] = useState(false);
@@ -298,98 +241,15 @@ export default function App() {
     }
   }
 
-  async function loadVlmConfig() {
-    const resp = await fetch("/api/v1/vlm/config");
-    if (!resp.ok) return;
-    const data = await resp.json();
-    setVlmProviderMode(data.provider_mode || "none");
-    setVlmEndpoint(data.endpoint || "http://127.0.0.1:11434/v1");
-    setVlmModelId(data.model_id || "moondream:v2");
-    setVlmAllowCloud(Boolean(data.allow_cloud_vlm));
-    setVlmHasSavedKey(Boolean(data.has_api_key));
-    if (data.status) setVlmStatus(data.status);
-    if (data.hardware) setHardwareVlm(data.hardware);
-  }
-
-  async function saveVlmConfig(e?: React.FormEvent) {
-    if (e) e.preventDefault();
-    setVlmBusy(true);
-    const resp = await fetch("/api/v1/vlm/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        provider_mode: vlmProviderMode,
-        endpoint: vlmEndpoint,
-        model_id: vlmModelId,
-        allow_cloud_vlm: vlmAllowCloud,
-        api_key: vlmApiKey,
-      }),
-    });
-    const body = await resp.json();
-    setVlmBusy(false);
-    if (!resp.ok) {
-      setVlmTestResult({
-        ok: false,
-        endpoint_ok: false,
-        ram_ok: true,
-        status: { mode: "none", model_id: "none", reason: body.detail || "Configuration error" },
-        hardware: hardwareVlm as HardwareVLM,
-        guidance: [body.detail || "Check VLM settings and try again."],
-      });
-      return;
-    }
-    setVlmApiKey("");
-    setVlmHasSavedKey(vlmProviderMode === "cloud_openai_compatible");
-    if (body.status) setVlmStatus(body.status);
-    if (body.hardware) setHardwareVlm(body.hardware);
-    setVlmTestResult({
-      ok: Boolean(body.ok),
-      endpoint_ok: Boolean(body.endpoint_ok),
-      ram_ok: Boolean(body.ram_ok),
-      status: body.status,
-      hardware: body.hardware,
-      guidance: Array.isArray(body.guidance) ? body.guidance : [],
-    });
-  }
-
-  async function testVlmConnection() {
-    setVlmBusy(true);
-    const resp = await fetch("/api/v1/vlm/test", { method: "POST" });
-    setVlmBusy(false);
-    if (!resp.ok) return;
-    const data: VLMTestResult = await resp.json();
-    setVlmTestResult(data);
-    setVlmStatus(data.status);
-    setHardwareVlm(data.hardware);
-  }
-
-  async function loadAll(preferredRunId?: string, includeDemoOverride?: boolean) {
-    const useDemo = includeDemoOverride !== undefined ? includeDemoOverride : showDemoData;
-    const [capResp, avResp, runsResp, vlmResp, domResp] = await Promise.all([
-      fetch("/api/v1/capabilities"),
+  async function loadAll(preferredRunId?: string) {
+    const [avResp, runsResp, domResp] = await Promise.all([
       fetch("/api/v1/videos/available"),
-      fetch(`/api/v1/runs?include_demo=${useDemo ? "true" : "false"}`),
-      fetch("/api/v1/vlm/config"),
+      fetch("/api/v1/runs"),
       fetch("/api/v1/domains"),
     ]);
-    if (capResp.ok) {
-      const cap = await capResp.json();
-      setLegacyMode(Boolean(cap.legacy_agent_mode));
-      setVlmStatus(cap.vlm || { mode: "none", model_id: "none" });
-      if (cap.hardware_vlm) setHardwareVlm(cap.hardware_vlm);
-    }
-    if (vlmResp.ok) {
-      const vc = await vlmResp.json();
-      setVlmProviderMode(vc.provider_mode || "none");
-      setVlmEndpoint(vc.endpoint || "http://127.0.0.1:11434/v1");
-      setVlmModelId(vc.model_id || "moondream:v2");
-      setVlmAllowCloud(Boolean(vc.allow_cloud_vlm));
-      setVlmHasSavedKey(Boolean(vc.has_api_key));
-    }
     if (domResp.ok) {
       const domBody = await domResp.json();
       if (Array.isArray(domBody.domains)) setDomainsCatalog(domBody.domains);
-      if (domBody.sankey) setDomainSankey(domBody.sankey);
     }
     if (avResp.ok) {
       const vids: AvailableVideo[] = await avResp.json();
@@ -527,12 +387,10 @@ export default function App() {
     if (resp.ok) setNlResult(await resp.json());
   }
 
-  const vlmMode = vlmStatus?.mode || "none";
   const maxDurationSec = runResults?.run.duration_sec || 12;
 
   return (
     <div>
-      {/* Clean Top Bar: No Alerts, Catalog, Sankey, or Agents clutter */}
       <header className="topbar">
         <div className="brand-row">
           <div className="brand-mark">A</div>
@@ -558,18 +416,16 @@ export default function App() {
           >
             Ask Questions
           </button>
-          {legacyMode && (
-            <button
-              className={`tab ${tab === "adv-legacy" ? "active" : ""}`}
-              onClick={() => setTab("adv-legacy")}
-            >
-              Legacy Mode
-            </button>
-          )}
         </nav>
 
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {runs.length > 0 && tab === "analyze" && flowStep !== 3 && (
+            <button className="ghost" style={{ fontSize: 12 }} onClick={() => setFlowStep(3)}>
+              View Latest Results ({runs.length} run{runs.length === 1 ? "" : "s"})
+            </button>
+          )}
           <button
+            data-testid="theme-toggle-btn"
             className="ghost"
             style={{ fontSize: 12 }}
             onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
@@ -578,190 +434,6 @@ export default function App() {
           </button>
         </div>
       </header>
-
-      {/* Honest VLM Status Banner (never displays mock output or implies incomplete analysis when VLM is off) */}
-      <div className={`vlm-banner ${vlmMode === "real" ? "real" : ""}`} data-testid="vlm-status-pill">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span>
-            {vlmMode === "real"
-              ? `VLM: ${vlmStatus?.model_id} active`
-              : "VLM: off"}
-          </span>
-          <button
-            data-testid="enable-vlm-btn"
-            className="ghost"
-            style={{ fontSize: 12 }}
-            onClick={() => setShowVlmModal((v) => !v)}
-          >
-            {vlmMode === "real" ? "VLM Settings" : "Enable VLM"}
-          </button>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <label style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
-            <input
-              type="checkbox"
-              checked={showDemoData}
-              onChange={(e) => {
-                const next = e.target.checked;
-                setShowDemoData(next);
-                void loadAll(undefined, next);
-              }}
-            />
-            DEMO
-          </label>
-          <button
-            data-testid="advanced-registry-btn"
-            className="ghost"
-            style={{ fontSize: 11 }}
-            onClick={() => setTab(tab === "adv-registry" ? "analyze" : "adv-registry")}
-          >
-            {tab === "adv-registry" ? "Back to Analysis" : "Advanced"}
-          </button>
-          {runs.length > 0 && tab === "analyze" && flowStep !== 3 && (
-            <button className="ghost" style={{ fontSize: 12 }} onClick={() => setFlowStep(3)}>
-              View Latest Results ({runs.length} run{runs.length === 1 ? "" : "s"})
-            </button>
-          )}
-        </div>
-      </div>
-
-      {showVlmModal && (
-        <div className="container" style={{ paddingBottom: 0 }}>
-          <div className="card" data-testid="vlm-setup-panel" style={{ marginBottom: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <strong>Optional Real VLM Setup (Local-First or Opt-In Cloud — Never Mock)</strong>
-              <button className="ghost" onClick={() => setShowVlmModal(false)}>Close</button>
-            </div>
-            {hardwareVlm && (
-              <p className="help-hint" style={{ marginBottom: 10 }}>
-                Host RAM: <strong>{hardwareVlm.ram_available_gb} GB free</strong> / {hardwareVlm.ram_total_gb} GB total ·{" "}
-                Recommended: <code>{hardwareVlm.recommended_model || "moondream:v2"}</code> (Apache-2.0) ·{" "}
-                {hardwareVlm.ollama_running
-                  ? `Ollama online (${hardwareVlm.ollama_models.length ? hardwareVlm.ollama_models.join(", ") : "no models pulled yet"})`
-                  : "Ollama server offline"}
-                <br />
-                {hardwareVlm.recommendation_reason}
-              </p>
-            )}
-            <form onSubmit={(e) => void saveVlmConfig(e)} style={{ display: "grid", gap: 10 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "220px 1fr 220px", gap: 10 }}>
-                <label style={{ fontSize: 12 }}>
-                  Provider Mode
-                  <select
-                    data-testid="vlm-provider-select"
-                    value={vlmProviderMode}
-                    onChange={(e) => {
-                      const m = e.target.value;
-                      setVlmProviderMode(m);
-                      if (m === "local_ollama") {
-                        setVlmEndpoint("http://127.0.0.1:11434/v1");
-                        setVlmModelId("moondream:v2");
-                        setVlmAllowCloud(false);
-                      } else if (m === "local_llama_cpp") {
-                        setVlmEndpoint("http://127.0.0.1:8080/v1");
-                        setVlmModelId("moondream:v2");
-                        setVlmAllowCloud(false);
-                      } else if (m === "cloud_openai_compatible") {
-                        setVlmEndpoint("https://api.openai.com/v1");
-                        setVlmModelId("gpt-4o-mini");
-                      }
-                    }}
-                    style={{ width: "100%", marginTop: 4 }}
-                  >
-                    <option value="none">No VLM (OFF — Geometry + ONNX only)</option>
-                    <option value="local_ollama">Local Ollama (Sequential Load/Unload)</option>
-                    <option value="local_llama_cpp">Local llama.cpp OpenAI Server</option>
-                    <option value="cloud_openai_compatible">Cloud OpenAI-Compatible (Opt-In)</option>
-                  </select>
-                </label>
-                <label style={{ fontSize: 12 }}>
-                  OpenAI-Compatible Endpoint URL
-                  <input
-                    data-testid="vlm-endpoint-input"
-                    value={vlmEndpoint}
-                    onChange={(e) => setVlmEndpoint(e.target.value)}
-                    disabled={vlmProviderMode === "none"}
-                    style={{ width: "100%", marginTop: 4 }}
-                  />
-                </label>
-                <label style={{ fontSize: 12 }}>
-                  Model ID
-                  <input
-                    data-testid="vlm-model-input"
-                    value={vlmModelId}
-                    onChange={(e) => setVlmModelId(e.target.value)}
-                    disabled={vlmProviderMode === "none"}
-                    style={{ width: "100%", marginTop: 4 }}
-                  />
-                </label>
-              </div>
-              {vlmProviderMode === "local_ollama" && (
-                <div className="help-hint" style={{ margin: 0 }}>
-                  Setup commands: <code>ollama serve</code> then <code>ollama pull moondream:v2</code> (requires ~2.8 GB free RAM; loads only for queued keyframes &amp; face-blurred crops, then unloads).
-                </div>
-              )}
-              {vlmProviderMode === "cloud_openai_compatible" && (
-                <div style={{ display: "grid", gap: 8 }}>
-                  <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
-                    <input
-                      data-testid="vlm-cloud-optin"
-                      type="checkbox"
-                      checked={vlmAllowCloud}
-                      onChange={(e) => setVlmAllowCloud(e.target.checked)}
-                    />
-                    I explicitly opt in to sending face-blurred crops &amp; keyframes to this remote endpoint.
-                  </label>
-                  <input
-                    data-testid="vlm-api-key-input"
-                    type="password"
-                    value={vlmApiKey}
-                    onChange={(e) => setVlmApiKey(e.target.value)}
-                    placeholder={vlmHasSavedKey ? "API key saved (enter new key to replace)" : "Enter cloud API key"}
-                  />
-                </div>
-              )}
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <button data-testid="save-vlm-btn" className="primary" type="submit" disabled={vlmBusy}>
-                  Save VLM Config
-                </button>
-                <button
-                  data-testid="test-vlm-btn"
-                  type="button"
-                  className="ghost"
-                  disabled={vlmBusy}
-                  onClick={() => void testVlmConnection()}
-                >
-                  Test VLM
-                </button>
-              </div>
-            </form>
-            {vlmTestResult && (
-              <div
-                data-testid="vlm-test-output"
-                style={{
-                  marginTop: 10,
-                  padding: 10,
-                  borderRadius: 6,
-                  background: "var(--panel-elev)",
-                  fontSize: 12,
-                }}
-              >
-                <strong>
-                  {vlmTestResult.ok ? "VLM Ready" : "VLM Offline / Skipped"}:
-                </strong>{" "}
-                {vlmTestResult.status.reason}
-                {vlmTestResult.guidance.length > 0 && (
-                  <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
-                    {vlmTestResult.guidance.map((g, idx) => (
-                      <li key={idx}>{g}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
       <main className="container">
         {/* ==================== TAB 1: 3-STEP VIDEO ANALYSIS ==================== */}
@@ -1092,21 +764,6 @@ export default function App() {
                           <p style={{ margin: "0 0 12px 0", fontSize: 13, lineHeight: 1.5 }}>
                             {runResults.run.summary_text}
                           </p>
-                          {runResults.run.vlm_summary && (
-                            <div
-                              data-testid="vlm-summary-box"
-                              style={{
-                                margin: "0 0 12px 0",
-                                padding: 10,
-                                borderRadius: 6,
-                                background: "var(--panel-elev)",
-                                border: "1px dashed var(--gold)",
-                                fontSize: 12.5,
-                              }}
-                            >
-                              <strong>{runResults.run.vlm_summary}</strong>
-                            </div>
-                          )}
 
                           {runResults.run.timeline_items.length > 0 && (
                             <div className="alert-list">
@@ -1304,47 +961,6 @@ export default function App() {
           </div>
         )}
 
-        {tab === "adv-registry" && (
-          <div className="card" data-testid="advanced-registry-view">
-            <h2>Advanced: Hierarchical Domain &amp; Agent Registry</h2>
-            <p className="help-hint">
-              Live declarative counts computed directly from <code>platform/registry/domains.yaml</code> and <code>platform/registry/domain_agents/*.yaml</code>. Kept off default navigation.
-            </p>
-            {domainSankey && (
-              <div style={{ display: "grid", gap: 14 }}>
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <span className="badge">Domains: {domainSankey.total_domains}</span>
-                  <span className="badge">Total Agents: {domainSankey.total_agents}</span>
-                  {Object.entries(domainSankey.maturity_counts).map(([k, v]) => (
-                    <span key={k} className="badge">{k}: {v}</span>
-                  ))}
-                </div>
-                <table>
-                  <thead>
-                    <tr><th>Agent ID</th><th>Domains</th><th>Maturity</th><th>License</th></tr>
-                  </thead>
-                  <tbody>
-                    {domainSankey.reuse_summary.map((row) => (
-                      <tr key={row.agent_id}>
-                        <td><code>{row.agent_id}</code></td>
-                        <td>{row.domains.join(", ")}</td>
-                        <td><span className="badge">{row.maturity}</span></td>
-                        <td>{row.license}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-
-        {tab === "adv-legacy" && legacyMode && (
-          <div className="card">
-            <h2>Legacy Agent Mode Active</h2>
-            <p className="help-hint">Started with <code>ARGUS_LEGACY_AGENT_MODE=true</code>. Legacy agent catalog/alert endpoints remain accessible via API.</p>
-          </div>
-        )}
       </main>
     </div>
   );

@@ -106,7 +106,7 @@ models:
     commercial_use_allowed: false
     enabled_by_default: false
     version: "1.0.0"
-    notes: "No verified local Apache-2.0 fire/smoke ONNX weights bundled (community weights often AGPL/HF-gated); disabled by default. Fire agents use HSV pre-trigger + VLM verification."
+    notes: "No verified local Apache-2.0 fire/smoke ONNX weights bundled (community weights often AGPL/HF-gated); disabled by default."
 
   - model_id: yolo11n-pose
     model_type: pose
@@ -118,49 +118,6 @@ models:
     enabled_by_default: false
     version: "11.0.2"
     notes: "Flagged AGPL-3.0; disabled by default in favor of mediapipe-pose (Apache-2.0)."
-
-  - model_id: paddleocr
-    model_type: ocr
-    runtime: onnx
-    vram_mb: 768
-    ram_mb: 512
-    license_spdx: Apache-2.0
-    commercial_use_allowed: true
-    enabled_by_default: true
-    version: "2.8.1"
-
-  - model_id: moondream-v2
-    model_type: vlm
-    runtime: ollama
-    vram_mb: 0
-    ram_mb: 2600
-    license_spdx: Apache-2.0
-    commercial_use_allowed: true
-    enabled_by_default: true
-    version: "v2"
-    notes: "Lightweight Apache-2.0 vision-language model (~1.7 GB download, ~2.6 GB RAM via Ollama/llama.cpp); automatic fallback to MockVLMProvider when unavailable."
-
-  - model_id: qwen2.5vl-3b
-    model_type: vlm
-    runtime: ollama
-    vram_mb: 0
-    ram_mb: 6144
-    license_spdx: Apache-2.0
-    commercial_use_allowed: true
-    enabled_by_default: true
-    version: "3b"
-    notes: "Recommended Apache-2.0 local VLM (~3.2 GB download) on hosts with >=12 GB RAM and >=6 GB free headroom."
-
-  - model_id: qwen2.5-vl-7b
-    model_type: vlm
-    runtime: vllm
-    vram_mb: 16384
-    ram_mb: 2048
-    license_spdx: Apache-2.0
-    commercial_use_allowed: true
-    enabled_by_default: true
-    version: "2.5.0"
-    notes: "Configurable VLM interface; defaults to MockVLMProvider on CPU."
 
   - model_id: osnet-reid-local
     model_type: reid

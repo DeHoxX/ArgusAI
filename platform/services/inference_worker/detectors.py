@@ -100,82 +100,6 @@ def _iou(a: list[float], b: list[float]) -> float:
     return inter / (area_a + area_b - inter + 1e-6)
 
 
-class IoUTracker:
-    """Per-camera ByteTrack-style IoU tracker assigning anonymous track IDs."""
-
-    def __init__(self, iou_thresh: float = 0.25, max_missed: int = 8) -> None:
-        self.iou_thresh = iou_thresh
-        self.max_missed = max_missed
-        self._next_id: dict[str, int] = {}
-        self._tracks: dict[str, dict[str, Any]] = {}
-
-    def update(self, feed_id: str, detections: list[RawDetection]) -> list[TrackedEntity]:
-        active = self._tracks.setdefault(feed_id, {})
-        matched_tracks: set[str] = set()
-        results: list[TrackedEntity] = []
-
-        for det in detections:
-            best_tid: str | None = None
-            best_score = self.iou_thresh
-            for tid, state in active.items():
-                if state["label"] != det.label or tid in matched_tracks:
-                    continue
-                score = _iou(state["bbox"], det.bbox_norm)
-                if score > best_score:
-                    best_score = score
-                    best_tid = tid
-
-            if best_tid is None:
-                seq = self._next_id.get(feed_id, 0) + 1
-                self._next_id[feed_id] = seq
-                prefix = det.label[0]
-                best_tid = f"trk-{prefix}-{seq}"
-                vx, vy = 0.0, 0.0
-                age = 1
-            else:
-                prev_box = active[best_tid]["bbox"]
-                cx_prev = 0.5 * (prev_box[0] + prev_box[2])
-                cy_prev = 0.5 * (prev_box[1] + prev_box[3])
-                cx_now = 0.5 * (det.bbox_norm[0] + det.bbox_norm[2])
-                cy_now = 0.5 * (det.bbox_norm[1] + det.bbox_norm[3])
-                vx = cx_now - cx_prev
-                vy = cy_now - cy_prev
-                age = active[best_tid]["age"] + 1
-
-            matched_tracks.add(best_tid)
-            active[best_tid] = {
-                "label": det.label,
-                "bbox": det.bbox_norm,
-                "missed": 0,
-                "age": age,
-                "vx": vx,
-                "vy": vy,
-            }
-            results.append(
-                TrackedEntity(
-                    track_id=best_tid,
-                    label=det.label,
-                    bbox_norm=det.bbox_norm,
-                    confidence=det.confidence,
-                    vx=vx,
-                    vy=vy,
-                    age_frames=age,
-                    attributes=det.attributes,
-                )
-            )
-
-        stale: list[str] = []
-        for tid, state in active.items():
-            if tid not in matched_tracks:
-                state["missed"] += 1
-                if state["missed"] > self.max_missed:
-                    stale.append(tid)
-        for tid in stale:
-            del active[tid]
-
-        return results
-
-
 COCO_CORE_ACTORS_AND_VEHICLES = {"person", "bicycle", "car", "motorcycle", "bus", "train", "truck"}
 COCO_SCENE_OBJECTS = {
     "traffic light", "stop sign", "bench", "bird", "cat", "dog", "horse", "cow", "sheep",
@@ -411,20 +335,3 @@ class HybridCpuDetector:
         if self.allow_heuristic_fallback:
             return self.fallback.detect(image_bgr)
         return []
-
-
-def compute_appearance_embedding(image_bgr: np.ndarray, bbox_norm: list[float]) -> list[float]:
-    """Compute a normalized 64-dim color-spatial appearance vector for opt-in Re-ID."""
-    h, w = image_bgr.shape[:2]
-    x1 = max(0, min(w - 1, int(bbox_norm[0] * w)))
-    y1 = max(0, min(h - 1, int(bbox_norm[1] * h)))
-    x2 = max(x1 + 1, min(w, int(bbox_norm[2] * w)))
-    y2 = max(y1 + 1, min(h, int(bbox_norm[3] * h)))
-    crop = image_bgr[y1:y2, x1:x2]
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    mid = max(1, hsv.shape[0] // 2)
-    top_hist = cv2.calcHist([hsv[:mid]], [0, 1], None, [8, 4], [0, 180, 0, 256]).flatten()
-    bot_hist = cv2.calcHist([hsv[mid:]], [0, 1], None, [8, 4], [0, 180, 0, 256]).flatten()
-    vec = np.concatenate([top_hist, bot_hist]).astype(np.float32)
-    norm = float(np.linalg.norm(vec)) or 1.0
-    return [round(float(v), 5) for v in (vec / norm).tolist()]

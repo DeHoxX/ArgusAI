@@ -13,7 +13,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -41,7 +40,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -70,7 +68,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -99,7 +96,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -109,31 +105,6 @@ agents:
   maturity: real
   license: Apache-2.0
   basis_template: spatial:shopper_item_gap
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: retail-pos-activity-vlm
-  name: Point-of-Sale Context VLM
-  description: Summarizes register/shelf replenishment scene context via active VLM.
-  domains:
-  - retail_store
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_retail_summary
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_store_scene
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true
@@ -150,7 +121,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: retail-cart-onnx
   outputs:
     node_attributes: []

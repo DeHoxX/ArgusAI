@@ -39,11 +39,12 @@ jobs:
       - name: Lint with Ruff
         run: uv run ruff check platform tests scripts evals .agents/skills/argus-video-intelligence/scripts
 
-      - name: Validate Skill & Catalog Contributions
+      - name: Validate Skill & Registry Specifications
         run: |
           uv run python .agents/skills/argus-video-intelligence/scripts/validate_skill.py
-          uv run python scripts/argus_cli.py validate-contribution catalog/agents
-          uv run python scripts/argus_cli.py validate-contribution catalog/capability-skills
+          uv run python scripts/argus_cli.py validate-contribution platform/registry/domains.yaml
+          uv run python scripts/argus_cli.py validate-contribution platform/registry/domain_agents
+          uv run python scripts/argus_cli.py validate-contribution platform/registry/relabel_groups.yaml
 
       - name: Secret Scan & Dependency/Model License Audit
         run: uv run python scripts/audit_licenses_and_sbom.py --check

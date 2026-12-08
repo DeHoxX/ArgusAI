@@ -17,7 +17,6 @@ MAX_CONTRIB_BYTES = 128 * 1024  # 128 KB max for untrusted declarative YAML/prom
 
 YAML_TAG_RE = re.compile(r"![!<a-zA-Z_]")
 YAML_ANCHOR_RE = re.compile(r"(^|[\s\[{,])([&*][A-Za-z0-9_-]+)", re.MULTILINE)
-VALID_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 PROHIBITED_TRAIT_RE = re.compile(
     r"\b(race|racial|ethnicity|ethnic|nationality|religion|religious|caste|"
     r"skin[_\s-]?tone|sexual[_\s-]?orientation|facial[_\s-]?recognition|face[_\s-]?id|"
@@ -43,8 +42,6 @@ SECRET_RE = re.compile(
     r"(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|"
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|rtsp://[^:\s/]+:[^@\s/]+@)"
 )
-ALLOWED_BASIS_TYPES = {"spatial", "temporal", "kinematic", "semantic", "interaction", "agent_output", "identity"}
-ALLOWED_CLIP_PRIVACY = {"synthetic_no_pii", "cc0_blurred"}
 COCO_80_CLASSES = {
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
     "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
@@ -56,14 +53,6 @@ COCO_80_CLASSES = {
     "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase",
     "scissors", "teddy bear", "hair drier", "toothbrush",
 }
-
-
-def _safe_slug(slug: str) -> str:
-    if ".." in slug or "/" in slug or "\\" in slug or not VALID_SLUG_RE.match(slug):
-        raise ValueError(
-            f"Invalid identifier '{slug}': must match ^[a-z0-9][a-z0-9-]{{1,62}}[a-z0-9]$ with no path separators."
-        )
-    return slug
 
 
 def _check_raw_safety(path: Path) -> list[str]:
@@ -95,74 +84,9 @@ def _check_raw_safety(path: Path) -> list[str]:
     return errors
 
 
-def scaffold_new_agent(agent_id: str, category_id: str = "worker-safety-ppe", out_dir: Path | None = None) -> Path:
-    slug = _safe_slug(agent_id)
-    target_root = out_dir or (REPO_ROOT / "catalog" / "agents" / _safe_slug(category_id))
-    target_root.mkdir(parents=True, exist_ok=True)
-    out_file = target_root / f"{slug}.yaml"
-    if out_file.exists():
-        raise FileExistsError(f"Agent file already exists: {out_file}")
-    tmpl_path = REPO_ROOT / ".agents" / "skills" / "argus-video-intelligence" / "templates" / "agent.template.yaml"
-    doc = yaml.safe_load(tmpl_path.read_text(encoding="utf-8"))
-    doc["maturity"] = "experimental"
-    doc["metadata"]["agent_id"] = slug
-    doc["metadata"]["category_id"] = category_id
-    doc["metadata"]["display_name"] = slug.replace("-", " ").title()
-    doc["execution"]["enabled_by_default"] = False
-    out_file.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    return out_file
-
-
-def scaffold_new_industry(industry_id: str, display_name: str | None = None, out_path: Path | None = None) -> Path:
-    slug = _safe_slug(industry_id)
-    dest = out_path or (REPO_ROOT / "catalog" / "industries" / f"{slug}.yaml")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        raise FileExistsError(f"Industry snippet already exists: {dest}")
-    entry = {
-        "industry_id": slug,
-        "display_name": display_name or slug.replace("-", " ").title(),
-        "description": f"Contributed industry vertical for {slug}.",
-        "origin": "community",
-    }
-    dest.write_text(yaml.safe_dump(entry, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    return dest
-
-
-def scaffold_new_capability_skill(skill_id: str, out_dir: Path | None = None) -> Path:
-    slug = _safe_slug(skill_id)
-    target_dir = out_dir or (REPO_ROOT / "catalog" / "capability-skills")
-    target_dir.mkdir(parents=True, exist_ok=True)
-    out_file = target_dir / f"{slug}.yaml"
-    if out_file.exists():
-        raise FileExistsError(f"Capability skill already exists: {out_file}")
-    tmpl_path = (
-        REPO_ROOT / ".agents" / "skills" / "argus-video-intelligence" / "templates" / "capability-skill.template.yaml"
-    )
-    doc = yaml.safe_load(tmpl_path.read_text(encoding="utf-8"))
-    doc["skill_id"] = slug
-    doc["display_name"] = slug.replace("-", " ").title()
-    out_file.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    return out_file
-
-
-def scaffold_new_prompt(prompt_id: str, version: str = "1.0.0", out_dir: Path | None = None) -> Path:
-    slug = _safe_slug(prompt_id)
-    target_dir = (out_dir or (REPO_ROOT / "catalog" / "prompts")) / slug
-    target_dir.mkdir(parents=True, exist_ok=True)
-    out_file = target_dir / f"v{version}.md"
-    if out_file.exists():
-        raise FileExistsError(f"Prompt template already exists: {out_file}")
-    tmpl_path = REPO_ROOT / ".agents" / "skills" / "argus-video-intelligence" / "templates" / "prompt.template.md"
-    out_file.write_text(tmpl_path.read_text(encoding="utf-8"), encoding="utf-8")
-    return out_file
-
-
 def validate_contribution(target_path: Path, repo_root: Path | None = None) -> dict[str, Any]:
-    """Validate contributed agent/skill/industry/prompt files or directory cleanly without code execution."""
+    """Validate contributed domain/agent/relabel YAML specs cleanly without code execution."""
     root = repo_root or REPO_ROOT
-    agent_schema = json.loads((root / "catalog" / "schemas" / "agent.schema.json").read_text(encoding="utf-8"))
-    skill_schema = json.loads((root / "catalog" / "schemas" / "capability-skill.schema.json").read_text(encoding="utf-8"))
     domains_schema_path = root / "catalog" / "schemas" / "domains.schema.json"
     if not domains_schema_path.exists():
         domains_schema_path = REPO_ROOT / "catalog" / "schemas" / "domains.schema.json"
@@ -183,10 +107,6 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
         if domains_yaml_path.exists()
         else set()
     )
-    models_doc = yaml.safe_load((root / "catalog" / "models" / "models.yaml").read_text(encoding="utf-8"))
-    models_by_id = {m["model_id"]: m for m in models_doc.get("models", [])}
-    manifest_doc = yaml.safe_load((root / "evals" / "fixtures" / "clips_manifest.yaml").read_text(encoding="utf-8"))
-    clips_by_id = {c["clip_id"]: c for c in manifest_doc.get("clips", [])}
 
     if not target_path.exists():
         return {"passed": False, "checked_files": 0, "errors": [f"Target does not exist: {target_path}"], "warnings": []}
@@ -225,8 +145,8 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
             errors.append(f"Expected YAML mapping root in '{fpath.name}'")
             continue
 
-        # Detect kind: Capability Skill (has skill_id + workflow + legacy agent ID list), Domain Agent Pack, Domain Registry, Industry, or legacy Agent
-        if ("agents" in doc and "skill_id" not in doc) or ("id" in doc and "requires" in doc and "maturity" in doc):
+        # Domain Agent Pack or standalone DomainAgent spec
+        if "agents" in doc or ("id" in doc and "requires" in doc and "maturity" in doc):
             pack = doc if "agents" in doc else {"schema_version": doc.get("schema_version", "1.0"), "agents": [doc]}
             if dom_agent_schema is not None:
                 try:
@@ -249,8 +169,6 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
                 req = ag.get("requires", {})
                 mat = ag.get("maturity", "")
                 if mat == "real":
-                    if req.get("vlm"):
-                        errors.append(f"[{fpath.name}] Agent '{aid}' with requires.vlm=true must use maturity='needs_vlm'")
                     if req.get("custom_model"):
                         errors.append(f"[{fpath.name}] Agent '{aid}' requiring custom_model must use maturity='needs_custom_model'")
                     for cls_name in req.get("detector_classes", []):
@@ -302,68 +220,8 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
                 errors.append(f"[{fpath.name}] Guardrail violation in relabel_groups: emotion/expression inference")
             continue
 
-        if "skill_id" in doc and "workflow" in doc:
-            try:
-                jsonschema.validate(instance=doc, schema=skill_schema)
-            except jsonschema.ValidationError as exc:
-                errors.append(f"[{fpath.name}] CapabilitySkill schema error: {exc.message}")
-            continue
-
-        if "industry_id" in doc and "metadata" not in doc:
-            for req_key in ("industry_id", "display_name", "description", "origin"):
-                if not doc.get(req_key):
-                    errors.append(f"[{fpath.name}] Industry entry missing '{req_key}'")
-            continue
-
-        # Treat as Agent YAML
-        try:
-            jsonschema.validate(instance=doc, schema=agent_schema)
-        except jsonschema.ValidationError as exc:
-            errors.append(f"[{fpath.name}] Agent schema error: {exc.message}")
-
-        combined_text = json.dumps(doc)
-        if PROHIBITED_TRAIT_RE.search(combined_text):
-            errors.append(f"[{fpath.name}] Guardrail violation: prohibited protected-trait inference")
-        if EMOTION_RE.search(combined_text) or doc.get("guardrails", {}).get("risk_level") == "high_risk_flagged":
-            errors.append(f"[{fpath.name}] High-risk emotion/facial-expression agent rejected")
-
-        # Maturity vs enabled_by_default discipline
-        maturity = doc.get("maturity")
-        enabled_default = doc.get("execution", {}).get("enabled_by_default")
-        if maturity == "experimental" and enabled_default is True:
-            errors.append(f"[{fpath.name}] Experimental agents MUST set execution.enabled_by_default=false")
-
-        # Model SPDX check
-        binding = doc.get("model_binding", {})
-        primary = binding.get("primary_model_id", "")
-        if primary not in models_by_id:
-            errors.append(f"[{fpath.name}] Unknown primary_model_id '{primary}' in catalog/models/models.yaml")
         else:
-            m = models_by_id[primary]
-            if m.get("license_spdx") != binding.get("license_spdx"):
-                errors.append(f"[{fpath.name}] SPDX mismatch for '{primary}': {binding.get('license_spdx')} vs {m.get('license_spdx')}")
-            if not m.get("enabled_by_default", True):
-                errors.append(f"[{fpath.name}] Model '{primary}' is disabled by default (copyleft/unbundled weights)")
-
-        # Graph edge rule basis discipline
-        edge_rule = doc.get("io", {}).get("graph_edge_rule")
-        if isinstance(edge_rule, dict):
-            btype = edge_rule.get("basis_type", "")
-            if btype not in ALLOWED_BASIS_TYPES:
-                errors.append(f"[{fpath.name}] Invalid graph_edge_rule basis_type '{btype}'")
-            if btype == "identity" and edge_rule.get("observed_or_inferred") != "inferred":
-                errors.append(f"[{fpath.name}] Identity graph edges must declare observed_or_inferred='inferred'")
-
-        # Eval clips manifest & PII hygiene check
-        for ec in doc.get("evaluation", {}).get("eval_clips", []):
-            cid = ec.get("clip_id", "")
-            clip_entry = clips_by_id.get(cid)
-            if clip_entry is None:
-                errors.append(f"[{fpath.name}] Referenced eval clip '{cid}' missing from evals/fixtures/clips_manifest.yaml")
-            elif clip_entry.get("privacy_status") not in ALLOWED_CLIP_PRIVACY:
-                errors.append(
-                    f"[{fpath.name}] Eval clip '{cid}' lacks approved privacy_status ({sorted(ALLOWED_CLIP_PRIVACY)})"
-                )
+            errors.append(f"[{fpath.name}] Unrecognized specification schema (expected DomainAgent, DomainRegistry, or RelabelGroups)")
 
     return {
         "passed": len(errors) == 0,
@@ -374,45 +232,14 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="argus", description="Argus contributor scaffolding and validation CLI")
+    parser = argparse.ArgumentParser(prog="argus", description="Argus contribution validation CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_ag = sub.add_parser("new-agent", help="Scaffold a new declarative agent YAML")
-    p_ag.add_argument("agent_id")
-    p_ag.add_argument("--category", default="worker-safety-ppe")
-    p_ag.add_argument("--out-dir", type=Path, default=None)
-
-    p_ind = sub.add_parser("new-industry", help="Scaffold a new industry vertical snippet")
-    p_ind.add_argument("industry_id")
-    p_ind.add_argument("--display-name", default=None)
-    p_ind.add_argument("--out", type=Path, default=None)
-
-    p_sk = sub.add_parser("new-capability-skill", help="Scaffold a new capability skill YAML")
-    p_sk.add_argument("skill_id")
-    p_sk.add_argument("--out-dir", type=Path, default=None)
-
-    p_pr = sub.add_parser("new-prompt", help="Scaffold a new sanitized Tier 2 VLM prompt markdown template")
-    p_pr.add_argument("prompt_id")
-    p_pr.add_argument("--version", default="1.0.0")
-    p_pr.add_argument("--out-dir", type=Path, default=None)
-
-    p_val = sub.add_parser("validate-contribution", help="Validate YAML/prompt contribution safety & schemas")
+    p_val = sub.add_parser("validate-contribution", help="Validate YAML specification safety & schemas")
     p_val.add_argument("path", type=Path)
 
     args = parser.parse_args(argv)
-    if args.cmd == "new-agent":
-        p = scaffold_new_agent(args.agent_id, category_id=args.category, out_dir=args.out_dir)
-        print(json.dumps({"created": str(p)}, indent=2))
-    elif args.cmd == "new-industry":
-        p = scaffold_new_industry(args.industry_id, display_name=args.display_name, out_path=args.out)
-        print(json.dumps({"created": str(p)}, indent=2))
-    elif args.cmd == "new-capability-skill":
-        p = scaffold_new_capability_skill(args.skill_id, out_dir=args.out_dir)
-        print(json.dumps({"created": str(p)}, indent=2))
-    elif args.cmd == "new-prompt":
-        p = scaffold_new_prompt(args.prompt_id, version=args.version, out_dir=args.out_dir)
-        print(json.dumps({"created": str(p)}, indent=2))
-    elif args.cmd == "validate-contribution":
+    if args.cmd == "validate-contribution":
         report = validate_contribution(args.path)
         print(json.dumps(report, indent=2))
         if not report["passed"]:

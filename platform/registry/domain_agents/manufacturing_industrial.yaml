@@ -13,7 +13,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -41,7 +40,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -70,7 +68,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -98,7 +95,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -126,7 +122,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: ppe-vest-helmet-onnx
   outputs:
     node_attributes: []
@@ -136,32 +131,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:ppe_class_detector
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: manufacturing-machine-state-vlm
-  name: Machine Cell State VLM
-  description: Interprets equipment status lights and line obstructions via active
-    VLM.
-  domains:
-  - manufacturing_industrial
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_machine_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_machine_crop
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

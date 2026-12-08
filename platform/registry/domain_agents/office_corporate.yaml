@@ -16,7 +16,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -46,7 +45,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -74,7 +72,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -100,7 +97,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -129,7 +125,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: access-gate-onnx
   outputs:
     node_attributes: []
@@ -139,31 +134,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:turnstile_detector
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: office-meeting-occupancy-vlm
-  name: Workspace Context VLM
-  description: Describes room usage (whiteboard/desk arrangement) via active VLM.
-  domains:
-  - office_corporate
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_office_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_workspace_frame
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

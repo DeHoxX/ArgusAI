@@ -1,30 +1,24 @@
-"""Local-only embedded storage backends: SQLite WAL, DuckDB analytics, NetworkX+SQLite graph, LocalObjectStore, and sqlite-vec."""
+"""Local-only embedded storage backends: SQLite WAL, NetworkX+SQLite graph, and LocalObjectStore."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-import struct
 import threading
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import networkx as nx
-import numpy as np
 
 from argus_common.schemas import (
-    AlertRecord,
     AnalysisRunRecord,
     AuditLogRecord,
-    EventV1,
     FeedConfig,
     GraphEdge,
     GraphNode,
     SiteConfig,
-    SiteProfilingAuditRecord,
     utc_now,
 )
 
@@ -278,12 +272,22 @@ class EmbeddedGraphStore(GraphStore):
 
     def _load_into_memory(self) -> None:
         with self._lock:
-            for r in self._conn.execute("SELECT payload_json FROM graph_nodes").fetchall():
-                node = GraphNode.model_validate_json(r["payload_json"])
+            for r in self._conn.execute(
+                "SELECT payload_json FROM graph_nodes WHERE node_kind != 'Event'"
+            ).fetchall():
+                try:
+                    node = GraphNode.model_validate_json(r["payload_json"])
+                except ValueError:
+                    continue
                 self._nodes[node.node_id] = node
                 self._nx.add_node(node.node_id, node_kind=node.node_kind, feed_id=node.feed_id)
             for r in self._conn.execute("SELECT payload_json FROM graph_edges").fetchall():
-                edge = GraphEdge.model_validate_json(r["payload_json"])
+                try:
+                    edge = GraphEdge.model_validate_json(r["payload_json"])
+                except ValueError:
+                    continue
+                if edge.src_id not in self._nodes or edge.dst_id not in self._nodes:
+                    continue
                 self._edges[edge.edge_id] = edge
                 self._nx.add_edge(edge.src_id, edge.dst_id, key=edge.edge_id, rel_type=edge.rel_type)
 
@@ -454,89 +458,8 @@ class EmbeddedGraphStore(GraphStore):
             self._conn.close()
 
 
-class LocalVectorStore:
-    """Vector index backed by sqlite-vec (with pure-numpy fallback if extension unavailable)."""
-
-    def __init__(self, db_path: Path, dim: int = 64) -> None:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.dim = dim
-        self._lock = threading.Lock()
-        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self.sqlite_vec_enabled = False
-        with self._lock, self._conn:
-            self._conn.execute("PRAGMA journal_mode=WAL;")
-            try:
-                import sqlite_vec
-
-                self._conn.enable_load_extension(True)
-                sqlite_vec.load(self._conn)
-                self._conn.enable_load_extension(False)
-                self._conn.execute(
-                    f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_items USING vec0(embedding float[{dim}])"
-                )
-                self.sqlite_vec_enabled = True
-            except (sqlite3.OperationalError, ImportError, AttributeError):
-                self.sqlite_vec_enabled = False
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS vector_records (
-                    item_id TEXT PRIMARY KEY,
-                    namespace TEXT NOT NULL,
-                    metadata_json TEXT NOT NULL,
-                    embedding_blob BLOB NOT NULL
-                )
-                """
-            )
-            self._conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_vec_ns ON vector_records (namespace)"
-            )
-
-    def upsert(self, item_id: str, namespace: str, vector: list[float], metadata: dict[str, Any]) -> None:
-        arr = np.asarray(vector, dtype=np.float32)
-        norm = float(np.linalg.norm(arr)) or 1.0
-        arr = arr / norm
-        blob = struct.pack(f"<{len(arr)}f", *arr.tolist())
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO vector_records (item_id, namespace, metadata_json, embedding_blob)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(item_id) DO UPDATE SET
-                    namespace=excluded.namespace, metadata_json=excluded.metadata_json, embedding_blob=excluded.embedding_blob
-                """,
-                (item_id, namespace, json.dumps(metadata), blob),
-            )
-
-    def search(self, namespace: str, query_vector: list[float], top_k: int = 5) -> list[dict[str, Any]]:
-        q = np.asarray(query_vector, dtype=np.float32)
-        q = q / (float(np.linalg.norm(q)) or 1.0)
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT item_id, metadata_json, embedding_blob FROM vector_records WHERE namespace=?",
-                (namespace,),
-            ).fetchall()
-        scored: list[tuple[float, str, dict[str, Any]]] = []
-        for r in rows:
-            blob = r["embedding_blob"]
-            vec = np.frombuffer(blob, dtype=np.float32)
-            if len(vec) != len(q):
-                continue
-            sim = float(np.dot(q, vec))
-            scored.append((sim, r["item_id"], json.loads(r["metadata_json"])))
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return [
-            {"item_id": iid, "score": round(score, 4), "metadata": meta}
-            for score, iid, meta in scored[:top_k]
-        ]
-
-    def close(self) -> None:
-        with self._lock:
-            self._conn.close()
-
-
 class StateStore:
-    """SQLite WAL-mode store for Registry and Time-Series Events + DuckDB analytical queries."""
+    """SQLite WAL-mode store for Sites, Feeds, Analysis Runs, Settings, and Audits."""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -552,12 +475,6 @@ class StateStore:
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.executescript(
                 """
-                CREATE TABLE IF NOT EXISTS industries (
-                    industry_id TEXT PRIMARY KEY,
-                    display_name TEXT NOT NULL,
-                    description TEXT NOT NULL,
-                    origin TEXT NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS sites (
                     site_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -583,66 +500,6 @@ class StateStore:
                     model_id TEXT PRIMARY KEY,
                     spec_json TEXT NOT NULL
                 );
-                CREATE TABLE IF NOT EXISTS agents (
-                    agent_id TEXT PRIMARY KEY,
-                    version TEXT NOT NULL,
-                    category_id TEXT NOT NULL,
-                    tier INTEGER NOT NULL,
-                    priority INTEGER NOT NULL,
-                    risk_level TEXT NOT NULL,
-                    guardrail_status TEXT NOT NULL,
-                    spec_json TEXT NOT NULL,
-                    provenance_sha256 TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS capability_skills (
-                    skill_id TEXT PRIMARY KEY,
-                    display_name TEXT NOT NULL,
-                    spec_json TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS events (
-                    event_id TEXT PRIMARY KEY,
-                    site_id TEXT NOT NULL,
-                    feed_id TEXT NOT NULL,
-                    agent_id TEXT NOT NULL,
-                    event_type TEXT NOT NULL,
-                    claim_kind TEXT NOT NULL,
-                    severity TEXT NOT NULL,
-                    timestamp_start TEXT NOT NULL,
-                    timestamp_end TEXT NOT NULL,
-                    confidence REAL NOT NULL,
-                    payload_json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_events_feed_ts ON events (feed_id, timestamp_start DESC);
-                CREATE INDEX IF NOT EXISTS idx_events_site_type_ts ON events (site_id, event_type, timestamp_start DESC);
-
-                CREATE TABLE IF NOT EXISTS alerts (
-                    alert_id TEXT PRIMARY KEY,
-                    site_id TEXT NOT NULL,
-                    feed_id TEXT NOT NULL,
-                    agent_id TEXT NOT NULL,
-                    event_type TEXT NOT NULL,
-                    severity TEXT NOT NULL,
-                    claim_kind TEXT NOT NULL,
-                    dedup_key TEXT NOT NULL,
-                    first_seen_at TEXT NOT NULL,
-                    last_seen_at TEXT NOT NULL,
-                    event_count INTEGER NOT NULL,
-                    peak_confidence REAL NOT NULL,
-                    clip_uri TEXT NOT NULL,
-                    frame_offset_ms INTEGER NOT NULL,
-                    status TEXT NOT NULL,
-                    verification_status TEXT NOT NULL DEFAULT 'verified',
-                    summary TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_alerts_feed_ts ON alerts (feed_id, last_seen_at DESC);
-
-                CREATE TABLE IF NOT EXISTS site_profiling_audit (
-                    audit_id TEXT PRIMARY KEY,
-                    site_id TEXT NOT NULL,
-                    feed_id TEXT,
-                    payload_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS audit_log (
                     audit_id TEXT PRIMARY KEY,
                     actor_id TEXT NOT NULL,
@@ -666,11 +523,6 @@ class StateStore:
                 );
                 """
             )
-            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(alerts)").fetchall()}
-            if "verification_status" not in cols:
-                self._conn.execute(
-                    "ALTER TABLE alerts ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'verified'"
-                )
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS analysis_runs (
@@ -678,7 +530,6 @@ class StateStore:
                     feed_id TEXT NOT NULL,
                     site_id TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    is_demo INTEGER NOT NULL DEFAULT 0,
                     payload_json TEXT NOT NULL
                 )
                 """
@@ -692,54 +543,6 @@ class StateStore:
                 )
                 """
             )
-
-    def analytical_event_summary(self, site_id: str | None = None) -> list[dict[str, Any]]:
-        """Run fast analytical aggregation over SQLite events via DuckDB in-process engine."""
-        con = duckdb.connect(":memory:")
-        try:
-            con.execute(f"ATTACH '{self.db_path.as_posix()}' AS argus_db (TYPE sqlite, READ_ONLY);")
-            where = "WHERE site_id = ?" if site_id else ""
-            params = [site_id] if site_id else []
-            rows = con.execute(
-                f"""
-                SELECT agent_id, event_type, claim_kind, COUNT(*) AS event_count,
-                       ROUND(AVG(confidence), 3) AS avg_confidence
-                FROM argus_db.events
-                {where}
-                GROUP BY agent_id, event_type, claim_kind
-                ORDER BY event_count DESC
-                """,
-                params,
-            ).fetchall()
-            return [
-                {
-                    "agent_id": r[0],
-                    "event_type": r[1],
-                    "claim_kind": r[2],
-                    "event_count": int(r[3]),
-                    "avg_confidence": float(r[4]),
-                }
-                for r in rows
-            ]
-        finally:
-            con.close()
-
-    def upsert_industry(self, industry_id: str, display_name: str, description: str, origin: str) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO industries (industry_id, display_name, description, origin)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(industry_id) DO UPDATE SET
-                    display_name=excluded.display_name, description=excluded.description
-                """,
-                (industry_id, display_name, description, origin),
-            )
-
-    def list_industries(self) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute("SELECT * FROM industries ORDER BY industry_id").fetchall()
-            return [dict(r) for r in rows]
 
     def upsert_site(self, site: SiteConfig) -> None:
         with self._lock, self._conn:
@@ -865,223 +668,20 @@ class StateStore:
             rows = self._conn.execute("SELECT spec_json FROM models ORDER BY model_id").fetchall()
             return [json.loads(r["spec_json"]) for r in rows]
 
-    def upsert_agent(
-        self,
-        agent_id: str,
-        version: str,
-        category_id: str,
-        tier: int,
-        priority: int,
-        risk_level: str,
-        guardrail_status: str,
-        spec: dict[str, Any],
-        sha256: str,
-    ) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO agents (agent_id, version, category_id, tier, priority, risk_level, guardrail_status, spec_json, provenance_sha256)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(agent_id) DO UPDATE SET
-                    version=excluded.version, category_id=excluded.category_id, tier=excluded.tier,
-                    priority=excluded.priority, risk_level=excluded.risk_level,
-                    guardrail_status=excluded.guardrail_status, spec_json=excluded.spec_json,
-                    provenance_sha256=excluded.provenance_sha256
-                """,
-                (
-                    agent_id,
-                    version,
-                    category_id,
-                    tier,
-                    priority,
-                    risk_level,
-                    guardrail_status,
-                    json.dumps(spec),
-                    sha256,
-                ),
-            )
-
-    def list_agents(self, approved_only: bool = True) -> list[dict[str, Any]]:
-        with self._lock:
-            sql = "SELECT * FROM agents"
-            if approved_only:
-                sql += " WHERE guardrail_status='approved'"
-            rows = self._conn.execute(sql + " ORDER BY priority ASC, agent_id ASC").fetchall()
-            out: list[dict[str, Any]] = []
-            for r in rows:
-                spec = json.loads(r["spec_json"])
-                spec["_guardrail_status"] = r["guardrail_status"]
-                spec["_risk_level"] = r["risk_level"]
-                spec["_provenance_sha256"] = r["provenance_sha256"]
-                out.append(spec)
-            return out
-
-    def upsert_capability_skill(self, skill_id: str, display_name: str, spec: dict[str, Any]) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO capability_skills (skill_id, display_name, spec_json)
-                VALUES (?, ?, ?)
-                ON CONFLICT(skill_id) DO UPDATE SET
-                    display_name=excluded.display_name, spec_json=excluded.spec_json
-                """,
-                (skill_id, display_name, json.dumps(spec)),
-            )
-
-    def list_capability_skills(self) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT spec_json FROM capability_skills ORDER BY skill_id"
-            ).fetchall()
-            return [json.loads(r["spec_json"]) for r in rows]
-
-    def insert_event(self, event: EventV1) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                INSERT OR REPLACE INTO events (event_id, site_id, feed_id, agent_id, event_type, claim_kind, severity, timestamp_start, timestamp_end, confidence, payload_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    event.event_id,
-                    event.site_id,
-                    event.feed_id,
-                    event.agent_id,
-                    event.event_type,
-                    event.claim_kind,
-                    event.severity,
-                    event.timestamp_start.isoformat(),
-                    event.timestamp_end.isoformat(),
-                    event.confidence,
-                    event.model_dump_json(),
-                ),
-            )
-
-    def list_events(self, feed_id: str | None = None, limit: int = 200) -> list[EventV1]:
-        with self._lock:
-            if feed_id:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM events WHERE feed_id=? ORDER BY timestamp_start DESC LIMIT ?",
-                    (feed_id, limit),
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM events ORDER BY timestamp_start DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
-            return [EventV1.model_validate_json(r["payload_json"]) for r in rows]
-
-    def upsert_alert(self, alert: AlertRecord) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO alerts (alert_id, site_id, feed_id, agent_id, event_type, severity, claim_kind, dedup_key, first_seen_at, last_seen_at, event_count, peak_confidence, clip_uri, frame_offset_ms, status, verification_status, summary)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(alert_id) DO UPDATE SET
-                    last_seen_at=excluded.last_seen_at, event_count=excluded.event_count,
-                    peak_confidence=excluded.peak_confidence, severity=excluded.severity,
-                    status=excluded.status, verification_status=excluded.verification_status, summary=excluded.summary
-                """,
-                (
-                    alert.alert_id,
-                    alert.site_id,
-                    alert.feed_id,
-                    alert.agent_id,
-                    alert.event_type,
-                    alert.severity,
-                    alert.claim_kind,
-                    alert.dedup_key,
-                    alert.first_seen_at.isoformat(),
-                    alert.last_seen_at.isoformat(),
-                    alert.event_count,
-                    alert.peak_confidence,
-                    alert.clip_uri,
-                    alert.frame_offset_ms,
-                    alert.status,
-                    alert.verification_status,
-                    alert.summary,
-                ),
-            )
-
-    def list_alerts(self, feed_id: str | None = None, limit: int = 100) -> list[AlertRecord]:
-        with self._lock:
-            if feed_id:
-                rows = self._conn.execute(
-                    "SELECT * FROM alerts WHERE feed_id=? ORDER BY last_seen_at DESC LIMIT ?",
-                    (feed_id, limit),
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT * FROM alerts ORDER BY last_seen_at DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
-            return [
-                AlertRecord(
-                    alert_id=r["alert_id"],
-                    site_id=r["site_id"],
-                    feed_id=r["feed_id"],
-                    agent_id=r["agent_id"],
-                    event_type=r["event_type"],
-                    severity=r["severity"],
-                    claim_kind=r["claim_kind"],
-                    dedup_key=r["dedup_key"],
-                    first_seen_at=datetime.fromisoformat(r["first_seen_at"]),
-                    last_seen_at=datetime.fromisoformat(r["last_seen_at"]),
-                    event_count=r["event_count"],
-                    peak_confidence=r["peak_confidence"],
-                    clip_uri=r["clip_uri"],
-                    frame_offset_ms=r["frame_offset_ms"],
-                    status=r["status"],
-                    verification_status=(
-                        r["verification_status"] if "verification_status" in set(r.keys()) else "verified"
-                    ),
-                    summary=r["summary"],
-                )
-                for r in rows
-            ]
-
-    def insert_profiling_audit(self, record: SiteProfilingAuditRecord) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                "INSERT INTO site_profiling_audit (audit_id, site_id, feed_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                (
-                    record.audit_id,
-                    record.site_id,
-                    record.feed_id,
-                    record.model_dump_json(),
-                    record.created_at.isoformat(),
-                ),
-            )
-
-    def list_profiling_audits(self, site_id: str | None = None) -> list[SiteProfilingAuditRecord]:
-        with self._lock:
-            if site_id:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM site_profiling_audit WHERE site_id=? ORDER BY created_at DESC",
-                    (site_id,),
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT payload_json FROM site_profiling_audit ORDER BY created_at DESC"
-                ).fetchall()
-            return [SiteProfilingAuditRecord.model_validate_json(r["payload_json"]) for r in rows]
-
     def upsert_analysis_run(self, run: AnalysisRunRecord) -> None:
         with self._lock, self._conn:
             self._conn.execute(
                 """
-                INSERT INTO analysis_runs (run_id, feed_id, site_id, created_at, is_demo, payload_json)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO analysis_runs (run_id, feed_id, site_id, created_at, payload_json)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(run_id) DO UPDATE SET
-                    feed_id=excluded.feed_id, site_id=excluded.site_id,
-                    is_demo=excluded.is_demo, payload_json=excluded.payload_json
+                    feed_id=excluded.feed_id, site_id=excluded.site_id, payload_json=excluded.payload_json
                 """,
                 (
                     run.run_id,
                     run.feed_id,
                     run.site_id,
                     run.created_at.isoformat(),
-                    int(run.is_demo),
                     run.model_dump_json(),
                 ),
             )
@@ -1093,13 +693,11 @@ class StateStore:
             ).fetchone()
             return AnalysisRunRecord.model_validate_json(row["payload_json"]) if row else None
 
-    def list_analysis_runs(self, include_demo: bool = False, limit: int = 50) -> list[AnalysisRunRecord]:
+    def list_analysis_runs(self, limit: int = 50) -> list[AnalysisRunRecord]:
         with self._lock:
-            sql = "SELECT payload_json FROM analysis_runs"
-            if not include_demo:
-                sql += " WHERE is_demo=0"
-            sql += " ORDER BY created_at DESC LIMIT ?"
-            rows = self._conn.execute(sql, (limit,)).fetchall()
+            rows = self._conn.execute(
+                "SELECT payload_json FROM analysis_runs ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
             return [AnalysisRunRecord.model_validate_json(r["payload_json"]) for r in rows]
 
     def delete_analysis_run(self, run_id: str) -> bool:

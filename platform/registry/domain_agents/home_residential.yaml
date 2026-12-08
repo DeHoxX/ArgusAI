@@ -15,7 +15,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -42,7 +41,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -72,7 +70,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -99,7 +96,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -126,7 +122,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: parcel-box-onnx
   outputs:
     node_attributes: []
@@ -136,31 +131,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:parcel_onnx_detector
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: home-visitor-context-vlm
-  name: Residential Context VLM
-  description: Generates plain-English doorway/yard context when real VLM is active.
-  domains:
-  - home_residential
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_home_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_residential_frame
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

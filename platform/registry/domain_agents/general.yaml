@@ -13,7 +13,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -41,7 +40,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -70,7 +68,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -98,7 +95,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -125,7 +121,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -152,7 +147,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -177,7 +171,6 @@ agents:
     pose: false
     tracker: false
     geometry: false
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -189,31 +182,6 @@ agents:
   maturity: real
   license: Apache-2.0
   basis_template: image_stats:hsv_luma_optical_flow
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: general-vlm-scene-narrative
-  name: VLM Scene Narrative
-  description: Generates natural-language scene synthesis when a real VLM is active.
-  domains:
-  - general
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: false
-    geometry: false
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_narrative
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_keyframe_inference
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

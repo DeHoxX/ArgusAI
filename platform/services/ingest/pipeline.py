@@ -422,36 +422,6 @@ class Tier0MotionGate:
         return False, motion_score, False
 
 
-class SceneShiftDetector:
-    """Detects major camera scene/lighting/angle shifts against a registered baseline histogram."""
-
-    def __init__(self, shift_threshold: float = 0.35) -> None:
-        self.shift_threshold = shift_threshold
-        self._baselines: dict[str, np.ndarray] = {}
-
-    @staticmethod
-    def _compute_hist(image_bgr: np.ndarray) -> np.ndarray:
-        hsv = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV)
-        hist = cv2.calcHist([hsv], [0, 1], None, [8, 8], [0, 180, 0, 256])
-        cv2.normalize(hist, hist, alpha=1.0, beta=0.0, norm_type=cv2.NORM_L1)
-        return hist
-
-    def register_baseline(self, feed_id: str, image_bgr: np.ndarray) -> None:
-        """Store or refresh the reference histogram baseline for a feed."""
-        self._baselines[feed_id] = self._compute_hist(image_bgr)
-
-    def check_shift(self, feed_id: str, image_bgr: np.ndarray) -> tuple[bool, float]:
-        """Compare frame against baseline histogram; returns (shifted, distance in [0, 1])."""
-        baseline = self._baselines.get(feed_id)
-        if baseline is None:
-            self.register_baseline(feed_id, image_bgr)
-            return False, 0.0
-        current = self._compute_hist(image_bgr)
-        distance = float(cv2.compareHist(baseline, current, cv2.HISTCMP_BHATTACHARYYA))
-        distance = max(0.0, min(1.0, distance))
-        return distance >= self.shift_threshold, round(distance, 4)
-
-
 def read_video_samples(
     video_path: Path,
     site_id: str,

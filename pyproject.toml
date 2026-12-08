@@ -18,13 +18,11 @@ dependencies = [
     "httpx>=0.27,<1.0",
     "python-multipart>=0.0.12,<1.0",
     "networkx>=3.4,<4.0",
-    "duckdb>=1.1,<2.0",
     "onnxruntime>=1.19,<2.0",
     "imageio-ffmpeg>=0.5.1,<1.0",
     "cryptography>=43.0,<47.0",
     "pyjwt>=2.9,<3.0",
     "psutil>=6.0,<8.0",
-    "sqlite-vec>=0.1.6,<1.0",
     "argon2-cffi>=23.1,<26.0",
     "tokenizers>=0.20,<1.0",
 ]

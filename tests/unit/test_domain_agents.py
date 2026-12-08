@@ -79,7 +79,7 @@ def test_domain_agent_packs_validate_cleanly() -> None:
     res = validate_contribution(agents_dir)
     assert res["passed"] is True, res["errors"]
     agents = load_domain_agents(agents_dir)
-    assert len(agents) >= 95
+    assert len(agents) == 85
     # Verify real agent count covers general (6-8) and 4-8 per domain
     by_dom: dict[str, int] = {}
     for ag in agents:
@@ -109,7 +109,7 @@ def test_contrib_cli_rejects_forbidden_traits_and_fake_real_custom_classes(tmp_p
         "description": bad_snippet,
         "domains": ["sports"],
         "sub_types": ["*"],
-        "requires": {"detector_classes": ["person"], "pose": False, "tracker": True, "geometry": True, "vlm": False, "custom_model": None},
+        "requires": {"detector_classes": ["person"], "pose": False, "tracker": True, "geometry": True, "custom_model": None},
         "outputs": {"node_attributes": [], "edge_types": [], "metrics": ["x"]},
         "maturity": "real",
         "license": "Apache-2.0",
@@ -130,7 +130,6 @@ def test_contrib_cli_rejects_forbidden_traits_and_fake_real_custom_classes(tmp_p
         "pose": False,
         "tracker": True,
         "geometry": True,
-        "vlm": False,
         "custom_model": None,
     }
     p2 = tmp_path / "fake_real_forklift.yaml"
@@ -157,7 +156,6 @@ def test_scheduler_selects_domain_and_skips_unmet_requirements() -> None:
         nodes=nodes,
         frames_bgr=frames,
         scene_cues={"lighting": "day_color", "camera_motion": "static_camera", "environment": "indoor"},
-        vlm_active=False,
     )
     ran_ids = {r["agent_id"] for r in bundle.ran}
     skipped_map = {s["agent_id"]: s["reason"] for s in bundle.skipped}
@@ -167,8 +165,6 @@ def test_scheduler_selects_domain_and_skips_unmet_requirements() -> None:
     assert "warehouse-crew-vehicle-proximity" in ran_ids
     assert "sports-jersey-color-team-grouping" in na_ids
     assert "hospital-lying-posture-pose" in na_ids
-    vlm_skip = skipped_map.get("general-vlm-scene-narrative", "")
-    assert ("needs_vlm" in vlm_skip) or ("skipped: needs vlm" in vlm_skip)
     assert "forklift" in skipped_map.get("warehouse-forklift-safety-custom", "")
     assert all(e.source_system != "warehouse-forklift-safety-custom" for e in bundle.edges)
 
@@ -259,19 +255,19 @@ def test_real_sports_traffic_and_pose_execution_and_edge_aggregation() -> None:
     assert agg[0].time_ranges == [[0.0, 1.0], [3.0, 4.0]]
 
 
-def test_domain_sankey_registry_counts(tmp_path: Path) -> None:
+def test_domain_registry_summary_counts(tmp_path: Path) -> None:
     ds = build_domain_sankey_data()
     assert ds["total_domains"] == 16
-    assert ds["total_agents"] >= 95
-    assert ds["maturity_counts"]["real"] >= 65
-    assert ds["maturity_counts"]["needs_vlm"] == 16
-    assert ds["maturity_counts"]["needs_custom_model"] >= 10
+    assert ds["total_agents"] == 85
+    assert ds["maturity_counts"]["real"] == 71
+    assert ds["maturity_counts"]["needs_custom_model"] == 13
+    assert ds["maturity_counts"].get("needs_vlm", 0) == 0
 
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "d", settings=ArgusSettings())
     client = TestClient(create_app(rt))
-    r = client.get("/api/v1/catalog/sankey?scope=domains")
+    r = client.get("/api/v1/domains")
     assert r.status_code == 200
-    assert r.json()["total_domains"] == 16
+    assert r.json()["summary"]["total_domains"] == 16
 
 
 def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path) -> None:
@@ -290,7 +286,7 @@ def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path)
     rt = build_runtime(
         repo_root=REPO_ROOT,
         data_dir=tmp_path / "run_data",
-        settings=ArgusSettings(ARGUS_LEGACY_AGENT_MODE=False, ARGUS_VLM_PROVIDER="none"),
+        settings=ArgusSettings(),
     )
     client = TestClient(create_app(rt))
 
@@ -319,7 +315,6 @@ def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path)
     orig_domain = res1["run"]["domain_id"]
     assert res1["run"]["domain_classification"]["domain_id"] == orig_domain
     assert res1["run"]["agent_report"]["ran_count"] >= 6
-    assert any("skipped: needs" in s["reason"] for s in res1["run"]["agent_report"]["skipped"])
 
     # Override to traffic_road > highway and verify audit preservation
     rerun = client.post(

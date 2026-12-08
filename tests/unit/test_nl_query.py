@@ -1,4 +1,4 @@
-"""Tests for Item 9 NL Query over events and graph with cited evidence & prediction separation."""
+"""Tests for grounded NL query over run-isolated summary and graph entities/edges."""
 
 from __future__ import annotations
 
@@ -6,74 +6,91 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from argus_common.config import ArgusSettings
-from argus_common.schemas import EntityDetection, EventProvenance, EventV1, EvidenceRef
+from argus_common.schemas import AnalysisRunRecord, GraphEdge, GraphNode
 from fastapi.testclient import TestClient
 from services.gateway.app import build_runtime, create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_nl_query_cites_events_graph_and_separates_predictions(tmp_path: Path) -> None:
+def test_nl_query_cites_run_summary_and_graph_edges(tmp_path: Path) -> None:
     rt = build_runtime(
         repo_root=REPO_ROOT,
         data_dir=tmp_path / "nl_data",
-        settings=ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_VLM_PROVIDER="mock"),
+        settings=ArgusSettings(ARGUS_DEVICE="cpu"),
     )
     now = datetime.now(UTC)
-    clip_uri = rt.object_store.put_bytes("clips/s1/f1/c_nl.mp4", b"fake-h264-clip", "video/mp4")
-
-    det_ev = EventV1(
-        site_id="s1",
-        feed_id="dock-1",
-        agent_id="forklift-person-near-miss",
-        event_type="near_miss",
-        claim_kind="detection",
-        severity="high",
-        timestamp_start=now,
-        timestamp_end=now,
-        confidence=0.91,
-        entities=[
-            EntityDetection(
-                entity_key="dock-1:person:trk-1", track_id="trk-1", label="person",
-                bbox_norm=[0.2, 0.2, 0.3, 0.5], confidence=0.9,
-            )
-        ],
-        zone_ids=["loading-dock"],
-        evidence=EvidenceRef(clip_id="c_nl", clip_uri=clip_uri),
-        provenance=EventProvenance(model_id="rule-ttc-proximity", model_version="1.0.0"),
+    run_id = "run-nl-01"
+    rt.graph_store.upsert_node(
+        GraphNode(
+            node_id=f"{run_id}:track:Person-1",
+            run_id=run_id,
+            node_kind="Entity",
+            entity_type="person",
+            label="Person-1",
+            feed_id="cam-1",
+            site_id="s1",
+            track_id="Person-1",
+            first_seen=now,
+            last_seen=now,
+            confidence=0.9,
+            source_agent="yolox-s-coco",
+        )
     )
-    pred_ev = EventV1(
-        site_id="s1",
-        feed_id="dock-1",
-        agent_id="forklift-person-near-miss",
-        event_type="near_miss_forecast",
-        claim_kind="prediction",
-        severity="medium",
-        timestamp_start=now,
-        timestamp_end=now,
-        confidence=0.72,
-        zone_ids=["loading-dock"],
-        evidence=EvidenceRef(clip_id="c_nl", clip_uri=clip_uri),
-        provenance=EventProvenance(model_id="rule-ttc-proximity", model_version="1.0.0"),
+    rt.graph_store.upsert_node(
+        GraphNode(
+            node_id=f"{run_id}:track:Car-1",
+            run_id=run_id,
+            node_kind="Entity",
+            entity_type="car",
+            label="Car-1",
+            feed_id="cam-1",
+            site_id="s1",
+            track_id="Car-1",
+            first_seen=now,
+            last_seen=now,
+            confidence=0.92,
+            source_agent="yolox-s-coco",
+        )
     )
-    rt.store.insert_event(det_ev)
-    rt.store.insert_event(pred_ev)
-    rt.graph_builder.process_event(det_ev)
+    rt.graph_store.upsert_edge(
+        GraphEdge(
+            edge_id=f"{run_id}:edge:1",
+            run_id=run_id,
+            src_id=f"{run_id}:track:Person-1",
+            dst_id=f"{run_id}:track:Car-1",
+            rel_type="NEAR",
+            relation="near",
+            t_start=now,
+            t_end=now,
+            duration_sec=2.5,
+            confidence=0.88,
+            observed_or_inferred="observed",
+            basis_type="spatial",
+            basis="min_center_dist=0.14 norm (~2.5s)",
+            source_system="geometry",
+            clip_uri="s3://argus-evidence/c1.mp4",
+        )
+    )
+    rt.store.upsert_analysis_run(
+        AnalysisRunRecord(
+            run_id=run_id,
+            feed_id="cam-1",
+            site_id="s1",
+            source_name="driveway.mp4",
+            summary_text="Person-1 walked near Car-1 for 2.5s.",
+            entity_count=2,
+            edge_count=1,
+        )
+    )
 
     client = TestClient(create_app(rt))
-    tok = client.post(
-        "/api/v1/auth/bootstrap-admin", json={"username": "u1", "password": "TestPass!2026"}
-    ).json()["access_token"]
     resp = client.post(
         "/api/v1/query/nl",
-        json={"question": "near_miss at loading-dock"},
-        headers={"Authorization": f"Bearer {tok}"},
-    ).json()
-
-    assert len(resp["detections"]) == 1
-    assert len(resp["predictions"]) == 1
-    assert resp["detections"][0]["label_badge"] == "DETECTION"
-    assert resp["predictions"][0]["label_badge"] == "PREDICTION"
-    assert "[PREDICTION" in resp["answer"]
-    assert len(resp["graph_edges"]) >= 1
-    assert resp["detections"][0]["clip_url"].startswith("/api/v1/evidence/clips?uri=")
+        json={"question": "person near car", "run_id": run_id},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "Person-1 walked near Car-1" in body["answer"]
+    assert len(body["graph_edges"]) >= 1
+    assert len(body["matched_nodes"]) >= 1

@@ -15,7 +15,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -42,7 +41,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -71,7 +69,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -98,7 +95,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -125,7 +121,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: forklift-onnx-v1
   outputs:
     node_attributes: []
@@ -135,31 +130,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:forklift_detector_geometry
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: warehouse-pallet-inventory-vlm
-  name: Pallet & Carton Context VLM
-  description: Describes pallet stacking and loading bay status via active VLM.
-  domains:
-  - warehouse_logistics
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_warehouse_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_bay_scene
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

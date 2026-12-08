@@ -17,7 +17,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -48,7 +47,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -78,7 +76,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -109,7 +106,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -140,7 +136,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -167,7 +162,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: anpr-plate-ocr-onnx
   outputs:
     node_attributes: []
@@ -177,32 +171,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: ocr:custom_anpr_pipeline
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: traffic-lane-violation-vlm
-  name: Intersection Context VLM
-  description: Summarizes road lane geometry and traffic congestion context with active
-    VLM.
-  domains:
-  - traffic_road
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_traffic_context
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_road_layout
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

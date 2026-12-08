@@ -36,8 +36,6 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
 
     settings = ArgusSettings(
         ARGUS_DEVICE="cpu",
-        ARGUS_VLM_PROVIDER="none",
-        ARGUS_LEGACY_AGENT_MODE=False,
         ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
         ARGUS_DISABLE_ONNX_FOR_TESTS=True,
     )
@@ -85,15 +83,14 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
-            # Wait until Network Graph tab reports loaded nodes and VLM banner shows "no VLM" (never mock)
+            # Wait until Network Graph tab reports loaded nodes and clean nav (never mock/legacy/VLM)
             page.wait_for_function(
                 "() => document.body.innerText.includes('Network Graph (') && !document.body.innerText.includes('Network Graph (0)')"
             )
-            banner_txt = page.inner_text("[data-testid='vlm-status-pill']").lower()
-            assert "vlm: off" in banner_txt or "no vlm" in banner_txt
-            assert "mock" not in banner_txt
+            assert page.locator("[data-testid='vlm-status-pill']").count() == 0
+            assert "mock" not in page.inner_text("body").lower()
             nav_txt = page.inner_text("header.topbar").lower()
-            for hidden_word in ("alerts", "catalog", "sankey", "agents"):
+            for hidden_word in ("alerts", "catalog", "sankey", "agents", "vlm", "demo", "advanced"):
                 assert hidden_word not in nav_txt
 
             # Check Results Step 3: annotated video + synchronized time slider + data summary

@@ -15,7 +15,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -45,7 +44,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -73,7 +71,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -101,7 +98,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -127,7 +123,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: anpr-plate-ocr-onnx
   outputs:
     node_attributes: []
@@ -137,31 +132,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: ocr:parking_anpr_crop
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: parking-stall-violation-vlm
-  name: Stall Alignment Context VLM
-  description: Assesses painted bay alignment via active VLM.
-  domains:
-  - parking_lot
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_parking_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_parking_lot
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

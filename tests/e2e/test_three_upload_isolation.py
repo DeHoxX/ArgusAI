@@ -12,11 +12,10 @@ from pathlib import Path
 import pytest
 import uvicorn
 from argus_common.config import ArgusSettings
-from argus_common.schemas import FeedConfig, SiteConfig, ZonePolygon
 from playwright.sync_api import sync_playwright
-from services.gateway.app import build_runtime, create_app, run_feed_pipeline
+from services.gateway.app import build_runtime, create_app
 
-from evals.fixtures.sample_video import generate_eval_clip, generate_synthetic_warehouse_mp4
+from evals.fixtures.sample_video import generate_eval_clip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_CLIPS_DIR = REPO_ROOT / "evals" / "real_clips"
@@ -49,39 +48,9 @@ def _pick_three_clips(tmp_path: Path) -> list[Path]:
     return fallback
 
 
-def _start_server(data_dir: Path, *, legacy_mode: bool = False, seed_demo: bool = False) -> tuple[uvicorn.Server, threading.Thread, int]:
-    settings = ArgusSettings(
-        ARGUS_DEVICE="cpu",
-        ARGUS_LEGACY_AGENT_MODE=legacy_mode,
-        ARGUS_VLM_PROVIDER="none",
-    )
+def _start_server(data_dir: Path) -> tuple[uvicorn.Server, threading.Thread, int]:
+    settings = ArgusSettings(ARGUS_DEVICE="cpu")
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=data_dir, settings=settings)
-    if seed_demo:
-        # Simulate pre-existing demo/legacy data in DB from prior sessions
-        site = SiteConfig(site_id="site-wh-demo", name="Demo Distribution Center")
-        rt.store.upsert_site(site)
-        demo_mp4 = data_dir / "demo_seed.mp4"
-        generate_synthetic_warehouse_mp4(demo_mp4, num_frames=16)
-        old_settings = rt.settings.model_copy(update={"legacy_agent_mode": True, "allow_heuristic_fallback": True})
-        rt.settings = old_settings
-        feed = FeedConfig(
-            feed_id="demo-legacy-feed",
-            site_id=site.site_id,
-            name="Legacy Demo Dock",
-            source_type="file",
-            source_uri=str(demo_mp4),
-            target_fps=5.0,
-            zones=[
-                ZonePolygon(
-                    zone_id="z-demo",
-                    name="Demo Restricted",
-                    polygon_norm=[[0.3, 0.25], [0.75, 0.25], [0.75, 0.85], [0.3, 0.85]],
-                )
-            ],
-        )
-        rt.store.upsert_feed(feed)
-        run_feed_pipeline(rt, site, feed, is_demo=True)
-        rt.settings = settings
 
     app = create_app(rt)
     port = _free_port()
@@ -101,9 +70,7 @@ def test_three_sequential_uploads_isolated_and_persist_across_restart(tmp_path: 
 
     clips = _pick_three_clips(tmp_path)
     data_dir = tmp_path / "argus_persistent_data"
-    # Deliberately test when server has legacy_agent_mode=True AND pre-seeded demo data in DB
-    # to ensure user Upload/Analyze still executes the real run_id-isolated flow with zero leakage.
-    server, thread, port = _start_server(data_dir, legacy_mode=True, seed_demo=True)
+    server, thread, port = _start_server(data_dir)
 
     observed_runs: list[dict] = []
     console_errors: list[str] = []
@@ -211,7 +178,7 @@ def test_three_sequential_uploads_isolated_and_persist_across_restart(tmp_path: 
     assert not console_errors, f"Browser console errors occurred: {console_errors}"
 
     # Restart server cleanly against SAME data_dir and verify remaining 2 runs are still listed and loadable
-    server2, thread2, port2 = _start_server(data_dir, legacy_mode=False, seed_demo=False)
+    server2, thread2, port2 = _start_server(data_dir)
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)

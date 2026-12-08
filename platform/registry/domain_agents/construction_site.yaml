@@ -15,7 +15,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -42,7 +41,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -68,7 +66,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -94,7 +91,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -121,7 +117,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: ppe-vest-helmet-onnx
   outputs:
     node_attributes: []
@@ -131,31 +126,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:ppe_hardhat_onnx
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: construction-crane-swing-vlm
-  name: Crane & Excavation VLM
-  description: Describes heavy machinery/scaffolding activity via active VLM.
-  domains:
-  - construction_site
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_construction_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_site_scene
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

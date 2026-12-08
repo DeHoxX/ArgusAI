@@ -15,7 +15,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -43,7 +42,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -70,7 +68,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -98,7 +95,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -127,7 +123,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -138,33 +133,6 @@ agents:
   maturity: real
   license: Apache-2.0
   basis_template: spatial:normalized_x_thirds_dwell
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: sports-referee-action-vlm
-  name: Referee Gesture & Play VLM
-  description: Describes referee signals and play phase using an active vision-language
-    model.
-  domains:
-  - sports
-  sub_types:
-  - '*'
-  requires:
-    detector_classes:
-    - person
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_play_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_sports_frame
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true
@@ -182,7 +150,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: scoreboard-ocr-onnx
   outputs:
     node_attributes: []

@@ -1,76 +1,13 @@
-"""Unit tests for argus_common schemas, EventBus, GraphStore, and registry_sync guardrails."""
+"""Unit tests for argus_common schemas, GraphStore, LocalObjectStore, and StateStore."""
 
 from __future__ import annotations
 
-import copy
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-import yaml
-from argus_common.bus import BusBackpressureError, InMemoryEventBus, SQLiteEventBus
-from argus_common.schemas import (
-    EntityDetection,
-    EventProvenance,
-    EventV1,
-    EvidenceRef,
-    GraphEdge,
-    GraphNode,
-    export_event_schema,
-)
-from argus_common.storage import EmbeddedGraphStore, LocalObjectStore, LocalVectorStore, StateStore
-from services.registry_sync.sync import sync_catalog, validate_agent_dict
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CATALOG_DIR = REPO_ROOT / "catalog"
-
-
-def test_event_v1_schema_export_and_roundtrip(tmp_path: Path) -> None:
-    out = tmp_path / "event.schema.json"
-    schema = export_event_schema(out)
-    assert out.exists()
-    assert schema["title"] == "ArgusEventV1"
-
-    ev = EventV1(
-        site_id="site-1",
-        feed_id="feed-1",
-        agent_id="person-tracker-core",
-        event_type="person_detected",
-        severity="low",
-        timestamp_start=datetime.now(UTC),
-        timestamp_end=datetime.now(UTC),
-        confidence=0.91,
-        entities=[
-            EntityDetection(
-                entity_key="feed-1:person:1",
-                track_id="trk-p-1",
-                label="person",
-                bbox_norm=[0.1, 0.2, 0.3, 0.5],
-                confidence=0.91,
-            )
-        ],
-        evidence=EvidenceRef(
-            clip_id="clip-1",
-            clip_uri="s3://argus-evidence/site-1/clip-1.mp4",
-        ),
-        provenance=EventProvenance(model_id="cpu-hog-motion", model_version="1.0.0"),
-    )
-    restored = EventV1.model_validate_json(ev.model_dump_json())
-    assert restored.event_id == ev.event_id
-    assert restored.entities[0].track_id == "trk-p-1"
-
-
-def test_inmemory_event_bus_consumer_groups() -> None:
-    bus = InMemoryEventBus()
-    bus.publish("argus.events.raw", "feed-1", {"event_id": "e1"})
-    bus.publish("argus.events.raw", "feed-1", {"event_id": "e2"})
-
-    g1 = bus.consume("argus.events.raw", "cg-graph", "worker-1", count=10)
-    g2 = bus.consume("argus.events.raw", "cg-alerts", "worker-1", count=10)
-    assert [m.payload["event_id"] for m in g1] == ["e1", "e2"]
-    assert [m.payload["event_id"] for m in g2] == ["e1", "e2"]
-    assert bus.consume("argus.events.raw", "cg-graph", "worker-1", count=10) == []
+from argus_common.schemas import AnalysisRunRecord, GraphEdge, GraphNode
+from argus_common.storage import EmbeddedGraphStore, LocalObjectStore, StateStore
 
 
 def test_graph_edge_identity_must_be_inferred() -> None:
@@ -102,129 +39,60 @@ def test_local_object_store_blocks_path_traversal(tmp_path: Path) -> None:
         obj.put_bytes("../../escape.txt", b"bad")
 
 
-def test_registry_sync_loads_60_agents(tmp_path: Path) -> None:
-    store = StateStore(tmp_path / "argus.db")
-    result = sync_catalog(CATALOG_DIR, store)
-    assert len(result["approved"]) == 60
-    assert result["rejected"] == []
-    agents = store.list_agents()
-    assert len(agents) == 60
-    assert len({a["metadata"]["category_id"] for a in agents}) == 10
-    assert len(store.list_audit_logs()) >= 1
-
-
-def test_registry_sync_rejects_protected_traits_and_flags_emotion(tmp_path: Path) -> None:
-    schema = json.loads((CATALOG_DIR / "schemas" / "agent.schema.json").read_text("utf-8"))
-    models_doc = yaml.safe_load((CATALOG_DIR / "models" / "models.yaml").read_text("utf-8"))
-    models_by_id = {m["model_id"]: m for m in models_doc["models"]}
-    base = yaml.safe_load(
-        (CATALOG_DIR / "agents" / "perimeter-access-security" / "person-tracker-core.yaml").read_text(
-            "utf-8"
-        )
-    )
-
-    # 1. Protected trait violation
-    bad_trait = copy.deepcopy(base)
-    bad_trait["metadata"]["agent_id"] = "bad-race-classifier"
-    bad_trait["metadata"]["description"] = "Classifies ethnicity and nationality from camera crops."
-    res_trait = validate_agent_dict(bad_trait, schema, models_by_id, CATALOG_DIR / "prompts")
-    assert not res_trait.valid
-    assert any("prohibited protected-trait" in e for e in res_trait.errors)
-
-    # 2. Emotion / facial-expression high-risk flagging & rejection
-    bad_emo = copy.deepcopy(base)
-    bad_emo["metadata"]["agent_id"] = "bad-emotion-detector"
-    bad_emo["metadata"]["description"] = "Detects facial expression and emotion state on workers."
-    res_emo = validate_agent_dict(bad_emo, schema, models_by_id, CATALOG_DIR / "prompts")
-    assert not res_emo.valid
-    assert res_emo.risk_level == "high_risk_flagged"
-    assert res_emo.guardrail_status == "quarantined"
-    assert any("observable alternatives" in e for e in res_emo.errors)
-
-    # 3. Invalid schema rejected
-    bad_schema = copy.deepcopy(base)
-    bad_schema["execution"]["tier"] = 99
-    res_schema = validate_agent_dict(bad_schema, schema, models_by_id, CATALOG_DIR / "prompts")
-    assert not res_schema.valid
-
-
-def test_sqlite_event_bus_durability_replay_and_backpressure(tmp_path: Path) -> None:
-    db_path = tmp_path / "bus.db"
-    bus1 = SQLiteEventBus(db_path, max_pending=2)
-    bus1.publish("argus.events.raw", "f1", {"event_id": "m1"})
-    bus1.publish("argus.events.raw", "f1", {"event_id": "m2"})
-    with pytest.raises(BusBackpressureError):
-        bus1.publish("argus.events.raw", "f1", {"event_id": "m3"})
-    bus1.close()
-
-    # Reopen from disk -> messages survive restart
-    bus2 = SQLiteEventBus(db_path, max_pending=5)
-    batch = bus2.consume("argus.events.raw", "cg-1", "w1", count=10)
-    assert [m.payload["event_id"] for m in batch] == ["m1", "m2"]
-    for m in batch:
-        bus2.ack("argus.events.raw", "cg-1", m.msg_id)
-    assert bus2.pending_count("argus.events.raw", "cg-1") == 0
-
-    # Replay from offset 0
-    bus2.seek_group("argus.events.raw", "cg-1", 0)
-    replay = bus2.consume("argus.events.raw", "cg-1", "w1", count=10)
-    assert [m.payload["event_id"] for m in replay] == ["m1", "m2"]
-    bus2.close()
-
-
-def test_embedded_graph_store_persistence_and_khop(tmp_path: Path) -> None:
+def test_embedded_graph_store_persistence_and_delete_run(tmp_path: Path) -> None:
     gdb = tmp_path / "graph.db"
     now = datetime.now(UTC)
     g1 = EmbeddedGraphStore(gdb)
     g1.upsert_node(
         GraphNode(
-            node_id="n1", node_kind="Entity", entity_type="person", label="person:1",
-            feed_id="f1", site_id="s1", first_seen=now, last_seen=now, confidence=0.9, source_agent="a1"
+            node_id="run-1:n1", run_id="run-1", node_kind="Entity", entity_type="person", label="person:1",
+            feed_id="f1", site_id="s1", first_seen=now, last_seen=now, confidence=0.9, source_agent="yolox-s-coco",
         )
     )
     g1.upsert_node(
         GraphNode(
-            node_id="n2", node_kind="Zone", label="dock",
-            feed_id="f1", site_id="s1", first_seen=now, last_seen=now, confidence=1.0, source_agent="a1"
+            node_id="run-1:n2", run_id="run-1", node_kind="Zone", label="dock",
+            feed_id="f1", site_id="s1", first_seen=now, last_seen=now, confidence=1.0, source_agent="geometry",
         )
     )
     g1.upsert_edge(
         GraphEdge(
-            edge_id="e1", src_id="n1", dst_id="n2", rel_type="ENTERED", relation="entered",
-            t_start=now, t_end=now, confidence=0.9, observed_or_inferred="observed",
-            basis_type="spatial", basis="spatial:zone_containment", source_system="rule",
-            clip_uri="s3://argus-evidence/c1.mp4",
+            edge_id="run-1:e1", run_id="run-1", src_id="run-1:n1", dst_id="run-1:n2",
+            rel_type="ENTERED", relation="entered", t_start=now, t_end=now, confidence=0.9,
+            observed_or_inferred="observed", basis_type="spatial", basis="spatial:zone_containment",
+            source_system="rule", clip_uri="s3://argus-evidence/c1.mp4",
         )
     )
     g1.close()
 
-    # Reopen from disk -> graph survives restart and k-hop works via NetworkX
     g2 = EmbeddedGraphStore(gdb)
-    ego = g2.k_hop_neighbors("n1", hops=1)
-    assert len(ego["nodes"]) == 2
-    assert len(ego["edges"]) == 1
+    sub = g2.query_subgraph(run_id="run-1", limit=50)
+    assert len(sub["nodes"]) == 2
+    assert len(sub["edges"]) == 1
+    assert g2.delete_run("run-1") >= 3
+    assert g2.query_subgraph(run_id="run-1")["nodes"] == []
     g2.close()
 
 
-def test_local_vector_store_and_duckdb_analytics(tmp_path: Path) -> None:
-    vec_store = LocalVectorStore(tmp_path / "vec.db", dim=4)
-    vec_store.upsert("item-1", "test", [1.0, 0.0, 0.0, 0.0], {"label": "forklift"})
-    vec_store.upsert("item-2", "test", [0.0, 1.0, 0.0, 0.0], {"label": "person"})
-    hits = vec_store.search("test", [0.9, 0.1, 0.0, 0.0], top_k=1)
-    assert hits[0]["item_id"] == "item-1"
-    vec_store.close()
-
+def test_state_store_analysis_runs_roundtrip_and_delete(tmp_path: Path) -> None:
     store = StateStore(tmp_path / "state.db")
-    now = datetime.now(UTC)
-    store.insert_event(
-        EventV1(
-            site_id="s1", feed_id="f1", agent_id="person-tracker-core",
-            event_type="person_detected", severity="info",
-            timestamp_start=now, timestamp_end=now, confidence=0.88,
-            evidence=EvidenceRef(clip_id="c1", clip_uri="s3://argus-evidence/c1.mp4"),
-            provenance=EventProvenance(model_id="cpu-hog-motion", model_version="1.0.0"),
-        )
+    rec = AnalysisRunRecord(
+        run_id="run-abc",
+        feed_id="f1",
+        site_id="s1",
+        source_name="clip.mp4",
+        duration_sec=5.5,
+        fps=10.0,
+        frames_analyzed=55,
+        summary_text="1 person walked past 1 parked car.",
+        entity_count=2,
+        edge_count=1,
     )
-    summary = store.analytical_event_summary("s1")
-    assert summary[0]["event_count"] == 1
+    store.upsert_analysis_run(rec)
+    loaded = store.get_analysis_run("run-abc")
+    assert loaded is not None
+    assert loaded.summary_text == rec.summary_text
+    assert len(store.list_analysis_runs()) == 1
+    assert store.delete_analysis_run("run-abc") is True
+    assert store.get_analysis_run("run-abc") is None
     store.close()

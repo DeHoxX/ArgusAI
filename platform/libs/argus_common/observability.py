@@ -8,34 +8,13 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
-from prometheus_client import Counter, Gauge, Histogram, generate_latest
+from prometheus_client import Counter, Histogram, generate_latest
 
-EVENTS_PUBLISHED = Counter(
-    "argus_events_published_total", "Normalized events published to EventBus", ["topic"]
-)
 FRAMES_PROCESSED = Counter(
-    "argus_frames_processed_total", "Frames evaluated by Tier 0/1", ["feed_id", "tier"]
+    "argus_frames_processed_total", "Frames evaluated by analysis worker", ["feed_id", "tier"]
 )
 FRAMES_DROPPED = Counter(
     "argus_ingest_frames_dropped_total", "Frames dropped under bounded queue backpressure", ["feed_id"]
-)
-ALERTS_FIRED = Counter(
-    "argus_alerts_fired_total", "Alerts created or updated", ["severity", "event_type"]
-)
-SCHEDULER_DEGRADE_LEVEL = Gauge(
-    "argus_scheduler_degrade_level", "Current scheduler degrade ladder level (0-4)"
-)
-SCHEDULER_RAM_USED_MB = Gauge(
-    "argus_scheduler_ram_used_mb", "Estimated RAM used by resident models in MB"
-)
-SCHEDULER_QUEUE_DEPTH = Gauge(
-    "argus_scheduler_queue_depth", "Pending inference jobs in scheduler queue", ["tier"]
-)
-MODEL_EVICTIONS_TOTAL = Counter(
-    "argus_model_evictions_total", "LRU model evictions under RAM budget pressure", ["model_id"]
-)
-INFERENCE_BATCH_SIZE = Histogram(
-    "argus_inference_batch_size", "Cross-feed inference batch sizes", ["model_id"]
 )
 INFERENCE_LATENCY = Histogram(
     "argus_inference_latency_seconds", "Inference latency by model", ["model_id"]
@@ -76,10 +55,6 @@ def get_logger(name: str) -> logging.Logger:
         logger.setLevel(logging.INFO)
         logger.propagate = False
     return logger
-
-
-def record_event_published(topic: str) -> None:
-    EVENTS_PUBLISHED.labels(topic=topic).inc()
 
 
 def render_prometheus_metrics() -> bytes:

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
-import json
 import os
 import re
 import secrets
@@ -23,7 +21,6 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 VALID_ROLES = frozenset({"viewer", "operator", "analyst", "analyst_reid", "admin"})
-ROLE_RANK = {"viewer": 1, "operator": 2, "analyst": 3, "analyst_reid": 4, "admin": 5}
 _RTSP_CRED_RE = re.compile(r"^([a-zA-Z0-9+.-]+://)([^:@/\s]+):([^@/\s]+)@(.+)$")
 _PASSWORD_HASHER = PasswordHasher()
 
@@ -193,39 +190,3 @@ class CredentialCipher:
         if not m:
             return uri
         return f"{m.group(1)}***:***@{m.group(4)}"
-
-
-def compute_catalog_hashes(catalog_dir: Path) -> dict[str, str]:
-    """Compute sorted SHA-256 hashes of all YAML/JSON/prompt files in catalog/."""
-    hashes: dict[str, str] = {}
-    for p in sorted(catalog_dir.rglob("*")):
-        if p.is_file() and p.suffix in {".yaml", ".yml", ".json", ".md"}:
-            rel = p.relative_to(catalog_dir).as_posix()
-            hashes[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
-    return hashes
-
-
-def sign_catalog_manifest(catalog_dir: Path, signing_key: bytes) -> dict[str, Any]:
-    """Build an HMAC-SHA256 signed manifest of the catalog directory."""
-    files = compute_catalog_hashes(catalog_dir)
-    canonical = json.dumps(files, sort_keys=True).encode("utf-8")
-    sig = hmac.new(signing_key, canonical, hashlib.sha256).hexdigest()
-    return {"schema_version": "1.0", "files": files, "hmac_sha256": sig}
-
-
-def verify_catalog_manifest(
-    catalog_dir: Path, manifest: dict[str, Any], signing_key: bytes
-) -> tuple[bool, list[str]]:
-    """Verify catalog files match signed manifest without tampering."""
-    expected_files = manifest.get("files", {})
-    canonical = json.dumps(expected_files, sort_keys=True).encode("utf-8")
-    expected_sig = hmac.new(signing_key, canonical, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected_sig, str(manifest.get("hmac_sha256", ""))):
-        return False, ["Catalog manifest signature mismatch"]
-
-    actual = compute_catalog_hashes(catalog_dir)
-    errors: list[str] = []
-    for rel, sha in expected_files.items():
-        if actual.get(rel) != sha:
-            errors.append(f"Tampered or missing catalog file: {rel}")
-    return len(errors) == 0, errors

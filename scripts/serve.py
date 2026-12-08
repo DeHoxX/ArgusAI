@@ -22,7 +22,7 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=None)
     args = parser.parse_args()
 
-    settings = ArgusSettings(ARGUS_GATEWAY_HOST=args.host, ARGUS_GATEWAY_PORT=args.port, ARGUS_LEGACY_AGENT_MODE=False)
+    settings = ArgusSettings(ARGUS_GATEWAY_HOST=args.host, ARGUS_GATEWAY_PORT=args.port)
     validate_bind_host_and_auth(args.host, settings)
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=args.data_dir, settings=settings)
     app = create_app(rt)

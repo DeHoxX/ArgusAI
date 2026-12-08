@@ -45,7 +45,7 @@
         },
         "requires": {
           "type": "object",
-          "required": ["detector_classes", "pose", "tracker", "geometry", "vlm", "custom_model"],
+          "required": ["detector_classes", "pose", "tracker", "geometry", "custom_model"],
           "additionalProperties": false,
           "properties": {
             "detector_classes": {
@@ -55,7 +55,6 @@
             "pose": { "type": "boolean" },
             "tracker": { "type": "boolean" },
             "geometry": { "type": "boolean" },
-            "vlm": { "type": "boolean" },
             "custom_model": { "type": ["string", "null"] }
           }
         },
@@ -71,7 +70,7 @@
         },
         "maturity": {
           "type": "string",
-          "enum": ["real", "needs_vlm", "needs_custom_model", "planned"]
+          "enum": ["real", "needs_custom_model", "planned"]
         },
         "license": { "type": "string", "minLength": 2, "maxLength": 80 },
         "basis_template": { "type": "string", "minLength": 8, "maxLength": 220 },

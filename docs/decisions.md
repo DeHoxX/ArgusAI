@@ -986,3 +986,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 
 
 
+
+
+## D-062 — Remove Unused Features (VLM, Legacy Mode, Alerts, Old Catalog/Skills/Sankey/Scheduler/Profiler/OCR, Demo, Advanced Tab) & Prune Dead Dependencies
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 4)
+- **Status**: accepted
+- **Context**: Argus accumulated disabled legacy subsystems (`ARGUS_LEGACY_AGENT_MODE`, alert engine, 60-agent catalog, capability skills, old Sankey, compute scheduler views, site profiler, event writer/bus, OCR stub, VLM client/UI/prompts, demo scripts/toggle, and the `"Advanced"` UI tab) that added cold-start overhead, maintenance surface, and extra dependencies (`duckdb`, `sqlite-vec`).
+- **Decision**:
+  - **Move `needs_vlm` Domain Agents to Documentation (`docs/planned-agents.md`)**: Extracted all `16` `maturity: needs_vlm` specs out of `platform/registry/domain_agents/*.yaml` into `docs/planned-agents.md`, stripped `vlm` requirement from active YAML specs and `catalog/schemas/domain-agent.schema.json`, leaving `85` active specs (`71 real`, `13 needs_custom_model`, `1 planned`).
+  - **Delete Legacy, Alert, VLM, OCR, Demo & Profiling Subsystems**: Deleted `platform/services/{alert_engine,event_writer,graph_builder,orchestrator,registry_sync,site_profiler}/`, `platform/services/inference_worker/{vlm_client,prompt_builder}.py`, `platform/libs/argus_common/bus.py`, `catalog/{agents,capability-skills,industries,prompts}/`, `catalog/schemas/{agent,capability-skill,event}.schema.json`, `catalog/models/models.yaml` VLM + `paddleocr` entries (`16 -> 12` models), `scripts/{setup_local_vlm,run_demo,run_eval,eval_real_clips}.py`, `evals/benchmarks/`, and 16 legacy/VLM test files.
+  - **Simplify Runtime, Gateway API, Storage, CLI & React UI**: Removed `legacy_agent_mode`/`vlm_*` config fields, `/api/v1/vlm/*`, `/api/v1/alerts*`, `/api/v1/catalog/*`, `/api/v1/feeds/*/reprofile|profiling-audit`, `/api/v1/events`, VLM modal/status pill/summary box, `DEMO` checkbox, and `"Advanced"` tab (`adv-registry`, `adv-legacy`). Added backward-compatible `WHERE node_kind != 'Event'` guard in `EmbeddedGraphStore._load_into_memory()` for pre-existing local SQLite databases.
+  - **Dead-Code Sweep & Dependency Pruning (`vulture`, `pyproject.toml`, SBOM)**: Removed `_extract_padded_crop_bgr`, `IoUTracker`, `compute_appearance_embedding`, `SceneShiftDetector`, `LocalVectorStore`, `analytical_event_summary`, `sign_catalog_manifest`/`verify_catalog_manifest`, and unused `duckdb` + `sqlite-vec` from `pyproject.toml` and `uv.lock`; regenerated `docs/sbom-0.5.0.cdx.json` and `docs/license-audit.md` (`63` Python packages, `185` npm packages, `12` models, `0` secret hits, `0` copyleft violations).
+- **Alternatives considered**: Keeping legacy subsystems behind environment flags; rejected to simplify architecture, shrink dependencies, eliminate dead tests, and improve maintainability.
+- **Reasoning**: Single streamlined ONNX + ByteTrack + SigLIP + Geometric Relationship + Domain Agents architecture with zero VLM dependencies and zero mock/legacy fallback paths.
+- **Code/files affected**: `pyproject.toml`, `uv.lock`, `.github/workflows/{ci.yml,pr-contribution-check.yml}`, `catalog/{models/models.yaml,schemas/domain-agent.schema.json}`, `platform/registry/domain_agents/*.yaml`, `platform/libs/argus_common/{config,contrib_cli,observability,schemas,security,storage}.py`, `platform/services/{gateway/app.py,ingest/pipeline.py,inference_worker/{crop_relabeler,detectors,domain_agents,domain_classifier,worker}.py,query_service/router.py}`, `platform/ui/src/{App.tsx,components/NetworkGraphClone.tsx,styles.css}`, `platform/ui/dist/*`, `scripts/serve.py`, `docs/{planned-agents,license-audit,decisions}.md`, `docs/sbom-0.5.0.cdx.json`, `tests/{unit,e2e}/*.py`.
+- **Consequences and risks**: Legacy `/api/v1/alerts*`, `/api/v1/vlm/*`, and `/api/v1/catalog/*` routes return `404`; existing `.argus_data/graph.db` files skip old `Event` nodes on load.
+- **Revisit trigger**: Future decision to add an Apache-2.0 CPU-viable VLM or alert workflow on top of run-isolated graphs.
+- **Source**: User v0.6.0 Hardening Spec (Item 4)

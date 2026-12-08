@@ -20,7 +20,6 @@ from services.inference_worker.domain_classifier import (
 from services.inference_worker.tracker import (
     EntityTrackSummary,
     TrackRecord,
-    _blur_person_head,
     reassign_track_ids_after_relabel,
 )
 
@@ -76,23 +75,6 @@ def _load_or_encode_relabel_texts(
     except OSError:
         pass
     return emb
-
-
-def _extract_padded_crop_bgr(image_bgr: np.ndarray, bbox_norm: list[float], pad_frac: float = 0.10) -> np.ndarray | None:
-    h, w = image_bgr.shape[:2]
-    if h < 4 or w < 4:
-        return None
-    bw = max(0.01, bbox_norm[2] - bbox_norm[0])
-    bh = max(0.01, bbox_norm[3] - bbox_norm[1])
-    x1 = max(0, min(w - 2, int((bbox_norm[0] - pad_frac * bw) * w)))
-    y1 = max(0, min(h - 2, int((bbox_norm[1] - pad_frac * bh) * h)))
-    x2 = max(x1 + 2, min(w, int((bbox_norm[2] + pad_frac * bw) * w)))
-    y2 = max(y1 + 2, min(h, int((bbox_norm[3] + pad_frac * bh) * h)))
-    crop = image_bgr[y1:y2, x1:x2]
-    if crop.size == 0:
-        return None
-    # Guard privacy on any human head/face overlapping top region of crop
-    return _blur_person_head(crop, label="person") if False else crop.copy()
 
 
 def _blur_faces_in_crop(

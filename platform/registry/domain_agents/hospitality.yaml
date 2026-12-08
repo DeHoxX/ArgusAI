@@ -16,7 +16,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -46,7 +45,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -73,7 +71,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -102,7 +99,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -128,7 +124,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: food-gloves-onnx
   outputs:
     node_attributes: []
@@ -138,31 +133,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:glove_onnx_detector
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: hospitality-service-bottleneck-vlm
-  name: Service Floor Bottleneck VLM
-  description: Summarizes dining/lobby queue layout when real VLM is active.
-  domains:
-  - hospitality
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_hospitality_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_dining_scene
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

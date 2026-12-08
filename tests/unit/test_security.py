@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from argus_common.config import ArgusSettings
-from argus_common.security import hash_password, sign_catalog_manifest, verify_password
-from argus_common.storage import StateStore
+from argus_common.security import hash_password, verify_password
 from fastapi.testclient import TestClient
 from services.gateway.app import build_runtime, create_app
-from services.registry_sync.sync import sync_catalog
 
 from evals.fixtures.sample_video import generate_synthetic_warehouse_mp4
 
@@ -40,7 +37,7 @@ def test_bootstrap_once_rbac_rate_limit_expiry_and_refresh_rotation(tmp_path: Pa
     # Public health/auth-status work; protected /api/v1/* return 401
     assert client.get("/healthz").status_code == 200
     assert client.get("/api/v1/auth/status").json()["initialized"] is False
-    for path in ("/api/v1/feeds", "/api/v1/alerts", "/api/v1/graph/subgraph", "/api/v1/catalog/sankey"):
+    for path in ("/api/v1/feeds", "/api/v1/runs", "/api/v1/graph/subgraph", "/api/v1/domains"):
         assert client.get(path).status_code == 401
 
     # Old passwordless/role-pick payload must fail 422/401
@@ -226,19 +223,3 @@ def test_feed_credentials_encrypted_aes_256_gcm_and_redacted(tmp_path: Path) -> 
 
     feeds_list = client.get("/api/v1/feeds", headers={"Authorization": f"Bearer {op_tok}"}).json()
     assert feeds_list[0]["source_uri"] == "rtsp://***:***@192.168.1.50:554/stream1"
-
-
-def test_signed_catalog_manifest_rejects_tampering(tmp_path: Path) -> None:
-    cat_copy = tmp_path / "catalog"
-    shutil.copytree(REPO_ROOT / "catalog", cat_copy)
-    key = b"test-signing-key-32bytes-minimum!"
-    manifest = sign_catalog_manifest(cat_copy, key)
-
-    store = StateStore(tmp_path / "cat.db")
-    res = sync_catalog(cat_copy, store, signed_manifest=manifest, signing_key=key)
-    assert len(res["approved"]) == 60
-
-    victim = cat_copy / "agents" / "fire-hazard-emergency" / "fire-smoke-detector.yaml"
-    victim.write_text(victim.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="signature verification failed"):
-        sync_catalog(cat_copy, store, signed_manifest=manifest, signing_key=key)

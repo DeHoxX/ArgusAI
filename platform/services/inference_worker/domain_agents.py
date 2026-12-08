@@ -79,7 +79,6 @@ def check_agent_requirements(
     pose_available: bool,
     tracker_available: bool,
     geometry_available: bool,
-    vlm_active: bool,
     loaded_custom_models: set[str],
 ) -> tuple[bool, str]:
     """Return (True, '') when requirements are satisfied, else (False, 'skipped: needs ...')."""
@@ -89,9 +88,6 @@ def check_agent_requirements(
     if mat == "planned":
         cm = req.get("custom_model")
         return False, f"skipped: needs {cm or 'planned implementation'}"
-
-    if req.get("vlm") and not vlm_active:
-        return False, "skipped: needs vlm"
 
     cm = req.get("custom_model")
     if cm and str(cm) not in loaded_custom_models:
@@ -109,9 +105,6 @@ def check_agent_requirements(
 
     if req.get("geometry") and not geometry_available:
         return False, "skipped: needs geometry"
-
-    if mat == "needs_vlm" and not vlm_active:
-        return False, "skipped: needs vlm"
 
     if mat == "needs_custom_model" and (not cm or str(cm) not in loaded_custom_models):
         return False, f"skipped: needs {cm or 'custom_model'}"
@@ -324,8 +317,6 @@ def select_and_run_domain_agents(
     nodes: list[GraphNode],
     frames_bgr: list[np.ndarray],
     scene_cues: dict[str, Any],
-    vlm_active: bool = False,
-    vlm_summary: str = "",
     clip_uri: str = "memory://clip",
     video_start_ts: datetime | None = None,
     available_classes: set[str] | None = None,
@@ -376,7 +367,6 @@ def select_and_run_domain_agents(
             pose_available=pose_ok,
             tracker_available=tracker_ok,
             geometry_available=geometry_ok,
-            vlm_active=vlm_active,
             loaded_custom_models=custom_ok,
         )
         if not ok:
@@ -839,11 +829,6 @@ def select_and_run_domain_agents(
             out_count += len(emitted_edges)
             agent_metrics = {"edges_emitted": len(emitted_edges)}
 
-        # 11. Active Real VLM Agent
-        elif ag.get("maturity") == "needs_vlm" and vlm_active:
-            agent_metrics = {"vlm_narrative": vlm_summary or "Real VLM active"}
-            out_count += 1 if vlm_summary else 0
-
         if emitted_edges:
             emitted_edges = aggregate_pair_edges(emitted_edges)
             bundle.edges.extend(emitted_edges)
@@ -886,7 +871,7 @@ def build_domain_sankey_data(
     domains = (yaml.safe_load(dpath.read_text(encoding="utf-8")) or {}).get("domains", [])
     agents = load_domain_agents(agents_dir)
 
-    maturity_counts: dict[str, int] = {"real": 0, "needs_vlm": 0, "needs_custom_model": 0, "planned": 0}
+    maturity_counts: dict[str, int] = {"real": 0, "needs_custom_model": 0, "planned": 0}
     dom_mat_counts: dict[tuple[str, str], int] = {}
     reuse_rows: list[dict[str, Any]] = []
 
@@ -911,7 +896,7 @@ def build_domain_sankey_data(
         )
 
     domain_ids = [str(d["id"]) for d in domains]
-    mat_keys = [m for m in ("real", "needs_vlm", "needs_custom_model", "planned") if maturity_counts.get(m, 0) > 0]
+    mat_keys = [m for m in ("real", "needs_custom_model", "planned") if maturity_counts.get(m, 0) > 0]
     top_agents = [r["agent_id"] for r in sorted(reuse_rows, key=lambda x: (0 if x["maturity"] == "real" else 1, x["agent_id"]))[:24]]
 
     nodes = (

@@ -898,12 +898,12 @@ export default function NetworkGraphClone({
             className="ng-search-box"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Highlight node (person, vehicle, zone, alert)...  [/]"
+            placeholder="Highlight node (person, vehicle, zone, object)...  [/]"
           />
 
           <div className="ng-cat-pills">
             {(Object.keys(CATEGORY_META) as CategoryKey[])
-              .filter((k) => k !== "event" || nodes.some((n) => n.node_kind === "Event"))
+              .filter((k) => k !== "event")
               .map((key) => {
                 const meta = CATEGORY_META[key];
                 const on = activeCategories[key];
@@ -1084,20 +1084,6 @@ export default function NetworkGraphClone({
               </div>
             )}
 
-            {(typeof props.vlm_description === "string" || typeof props.vlm_action === "string") && (
-              <div className="card" style={{ padding: 10, background: "var(--panel-elev)", fontSize: 12 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                  VLM-described ({String(props.vlm_model || "vlm")} · t={typeof props.vlm_timestamp_sec === "number" ? fmtMmSs(props.vlm_timestamp_sec) : "0:00"})
-                </div>
-                {typeof props.vlm_action === "string" && props.vlm_action && (
-                  <div>Action: <strong>{props.vlm_action}</strong></div>
-                )}
-                {typeof props.vlm_description === "string" && props.vlm_description && (
-                  <div style={{ color: "var(--muted)", marginTop: 2 }}>{props.vlm_description}</div>
-                )}
-              </div>
-            )}
-
             <div className="ng-kpi-row">
               <div>
                 <div className="ng-kpi-val">{durSec != null ? `${durSec.toFixed(1)}s` : `${selectedNode.clip_count ?? 1}`}</div>
@@ -1136,7 +1122,7 @@ export default function NetworkGraphClone({
             </div>
 
             {(() => {
-              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score", "vlm_description", "vlm_action", "vlm_model", "vlm_timestamp_sec"]);
+              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score"]);
               const domAttrs = Object.entries(props).filter(([k, v]) => !skipKeys.has(k) && v !== null && v !== undefined && v !== "");
               if (domAttrs.length === 0) return null;
               return (

@@ -15,7 +15,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -43,7 +42,6 @@ agents:
     pose: true
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes:
@@ -73,7 +71,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -103,7 +100,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -132,7 +128,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -159,7 +154,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: hand-hygiene-dispenser-onnx
   outputs:
     node_attributes: []
@@ -169,32 +163,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:dispenser_action_detector
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: hospital-clinical-equipment-vlm
-  name: Clinical Scene VLM Summary
-  description: Adds high-level spatial layout description via an active vision-language
-    model.
-  domains:
-  - hospital_healthcare
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - clinical_room_layout
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_non_diagnostic_layout
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

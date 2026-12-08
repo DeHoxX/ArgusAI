@@ -3,7 +3,9 @@ name: PR Contribution & Guardrail Check
 on:
   pull_request:
     paths:
-      - "catalog/**"
+      - "catalog/models/**"
+      - "catalog/schemas/**"
+      - "platform/registry/**"
       - ".agents/skills/**"
       - "evals/fixtures/clips_manifest.yaml"
 
@@ -26,10 +28,11 @@ jobs:
       - name: Install minimal validation deps
         run: uv sync --extra dev
 
-      - name: Validate Skill Package, Agent Catalog & Guardrails
+      - name: Validate Skill Package, Domain Registry & Guardrails
         run: |
           uv run python .agents/skills/argus-video-intelligence/scripts/validate_skill.py
-          uv run python scripts/argus_cli.py validate-contribution catalog/agents
-          uv run python scripts/argus_cli.py validate-contribution catalog/capability-skills
+          uv run python scripts/argus_cli.py validate-contribution platform/registry/domains.yaml
+          uv run python scripts/argus_cli.py validate-contribution platform/registry/domain_agents
+          uv run python scripts/argus_cli.py validate-contribution platform/registry/relabel_groups.yaml
           uv run python scripts/audit_licenses_and_sbom.py --check
-          uv run pytest tests/unit/test_agent_maturity.py tests/unit/test_contribution_security_fuzz.py tests/unit/test_skill_package.py -v
+          uv run pytest tests/unit/test_domain_registry.py tests/unit/test_domain_agents.py tests/unit/test_contribution_security_fuzz.py tests/unit/test_skill_package.py -v

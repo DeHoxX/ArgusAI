@@ -13,7 +13,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -40,7 +39,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -68,7 +66,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -98,7 +95,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: null
   outputs:
     node_attributes: []
@@ -125,7 +121,6 @@ agents:
     pose: false
     tracker: true
     geometry: true
-    vlm: false
     custom_model: luggage-ownership-onnx
   outputs:
     node_attributes: []
@@ -135,31 +130,6 @@ agents:
   maturity: needs_custom_model
   license: Custom-Model-Required
   basis_template: custom:bag_ownership_tracker
-  guardrails:
-    anonymous_tracks_only: true
-    prohibited_trait_attestation: true
-- id: transit-crowd-bottleneck-vlm
-  name: Terminal Crowd Context VLM
-  description: Describes terminal gate bottlenecks via active VLM.
-  domains:
-  - public_transport
-  sub_types:
-  - '*'
-  requires:
-    detector_classes: []
-    pose: false
-    tracker: true
-    geometry: true
-    vlm: true
-    custom_model: null
-  outputs:
-    node_attributes: []
-    edge_types: []
-    metrics:
-    - vlm_transit_notes
-  maturity: needs_vlm
-  license: VLM-Provider
-  basis_template: semantic:vlm_terminal_scene
   guardrails:
     anonymous_tracks_only: true
     prohibited_trait_attestation: true

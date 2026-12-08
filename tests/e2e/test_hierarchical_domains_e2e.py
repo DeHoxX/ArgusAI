@@ -62,7 +62,7 @@ def test_hierarchical_domains_real_ui_and_screenshots(tmp_path: Path) -> None:
     if not all(p.exists() for p in required_real):
         pytest.skip("Real clips in evals/real_clips/ not all present locally")
 
-    settings = ArgusSettings(ARGUS_DEVICE="cpu", ARGUS_LEGACY_AGENT_MODE=False, ARGUS_VLM_PROVIDER="none")
+    settings = ArgusSettings(ARGUS_DEVICE="cpu")
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "e2e_dom_data", settings=settings)
     app = create_app(rt)
     port = _free_port()
@@ -92,11 +92,11 @@ def test_hierarchical_domains_real_ui_and_screenshots(tmp_path: Path) -> None:
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
-            page.wait_for_selector("[data-testid='vlm-status-pill']")
+            page.wait_for_selector("header.topbar")
 
             # Clean nav check
             nav_txt = page.inner_text("header.topbar").lower()
-            for hidden_word in ("alerts", "catalog", "sankey", "agents"):
+            for hidden_word in ("alerts", "catalog", "sankey", "agents", "vlm", "demo", "advanced"):
                 assert hidden_word not in nav_txt
 
             # 1. Driveway IR clip
@@ -105,7 +105,7 @@ def test_hierarchical_domains_real_ui_and_screenshots(tmp_path: Path) -> None:
             assert "home & residential" in hdr1 or "general" in hdr1
             assert page.locator("[data-testid='domain-reasons-list'] li").count() >= 2
             rep1 = page.locator("[data-testid='agent-report-section']").inner_text().lower()
-            assert "skipped: needs vlm" in rep1
+            assert "ran:" in rep1
             assert "mock" not in page.inner_text("body").lower()
             page.screenshot(path=str(DOCS_DIR / "argus-v05-driveway.png"), full_page=True)
 
@@ -160,11 +160,6 @@ def test_hierarchical_domains_real_ui_and_screenshots(tmp_path: Path) -> None:
             page.locator("[data-testid='graph-node']").first.wait_for(timeout=10_000)
             svg_nodes = page.locator("[data-testid='graph-node']").count()
             assert svg_nodes == nav_count and svg_nodes < 120
-
-            page.click("[data-testid='advanced-registry-btn']")
-            page.wait_for_selector("[data-testid='advanced-registry-view']")
-            adv_txt = page.locator("[data-testid='advanced-registry-view']").inner_text()
-            assert "Domains: 16" in adv_txt
 
             assert len(console_errors) == 0, f"Browser console errors: {console_errors}"
             browser.close()
