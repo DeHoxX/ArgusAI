@@ -92,9 +92,6 @@ def test_hierarchical_domains_real_ui_and_screenshots(tmp_path: Path) -> None:
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
-            page.fill("[data-testid='auth-username']", "domain_admin")
-            page.fill("[data-testid='auth-password']", "ArgusDomain!2026")
-            page.click("[data-testid='auth-submit']")
             page.wait_for_selector("[data-testid='vlm-status-pill']")
 
             # Clean nav check

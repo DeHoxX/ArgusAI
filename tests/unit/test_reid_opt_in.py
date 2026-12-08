@@ -25,6 +25,7 @@ def test_reid_is_disabled_by_default(tmp_path: Path) -> None:
         data_dir=tmp_path / "reid_off",
         settings=ArgusSettings(
             ARGUS_DEVICE="cpu",
+            ARGUS_AUTH_ENABLED=True,
             ARGUS_VLM_PROVIDER="mock",
             ARGUS_LEGACY_AGENT_MODE=True,
             ARGUS_ALLOW_HEURISTIC_FALLBACK=True,
@@ -52,6 +53,7 @@ def test_reid_opt_in_requires_rbac_and_logs_audit(tmp_path: Path) -> None:
         data_dir=tmp_path / "reid_on",
         settings=ArgusSettings(
             ARGUS_DEVICE="cpu",
+            ARGUS_AUTH_ENABLED=True,
             ARGUS_VLM_PROVIDER="mock",
             ARGUS_LEGACY_AGENT_MODE=True,
             ARGUS_ALLOW_HEURISTIC_FALLBACK=True,

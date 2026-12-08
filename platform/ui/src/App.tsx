@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import NetworkGraphClone, { GraphEdge, GraphNode } from "./components/NetworkGraphClone";
 
 type MainTab = "analyze" | "graph" | "query" | "adv-legacy" | "adv-registry";
@@ -171,17 +171,7 @@ export default function App() {
   const [flowStep, setFlowStep] = useState<FlowStep>(1);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
 
-  // Auth state
-  const [authToken, setAuthToken] = useState(() => localStorage.getItem("argus_token") || "");
-  const [refreshToken, setRefreshToken] = useState(() => localStorage.getItem("argus_refresh_token") || "");
-  const [authUser, setAuthUser] = useState(() => localStorage.getItem("argus_user") || "");
-  const [authRole, setAuthRole] = useState(() => localStorage.getItem("argus_role") || "");
-  const [authInitialized, setAuthInitialized] = useState<boolean | null>(null);
-  const [authUsernameInput, setAuthUsernameInput] = useState("");
-  const [authPasswordInput, setAuthPasswordInput] = useState("");
-  const [authError, setAuthError] = useState("");
-
-  // System & Run-Isolated Graph state
+  // System & Run-Isolated Graph state (no login on local loopback)
   const [legacyMode, setLegacyMode] = useState(false);
   const [vlmStatus, setVlmStatus] = useState<{ mode: string; model_id: string; reason?: string; is_cloud?: boolean } | null>(null);
   const [hardwareVlm, setHardwareVlm] = useState<HardwareVLM | null>(null);
@@ -237,69 +227,13 @@ export default function App() {
   const [question, setQuestion] = useState("What people or vehicles connected in this clip?");
   const [nlResult, setNlResult] = useState<NLQueryResult | null>(null);
 
-  const authHeaders = useMemo(
-    () => (authToken ? { Authorization: `Bearer ${authToken}` } : ({} as Record<string, string>)),
-    [authToken]
-  );
-
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  useEffect(() => {
-    fetch("/api/v1/auth/status")
-      .then((r) => r.json())
-      .then((d) => setAuthInitialized(Boolean(d.initialized)))
-      .catch(() => setAuthInitialized(true));
-  }, []);
-
-  async function submitAuth(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthError("");
-    const endpoint = authInitialized ? "/api/v1/auth/login" : "/api/v1/auth/bootstrap-admin";
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: authUsernameInput.trim(), password: authPasswordInput }),
-    });
-    const body = await resp.json();
-    if (!resp.ok) {
-      setAuthError(body.detail || "Sign in failed");
-      return;
-    }
-    localStorage.setItem("argus_token", body.access_token);
-    localStorage.setItem("argus_refresh_token", body.refresh_token || "");
-    localStorage.setItem("argus_user", body.username);
-    localStorage.setItem("argus_role", body.role);
-    setAuthToken(body.access_token);
-    setRefreshToken(body.refresh_token || "");
-    setAuthUser(body.username);
-    setAuthRole(body.role);
-    setAuthInitialized(true);
-    setAuthPasswordInput("");
-  }
-
-  async function signOut() {
-    if (refreshToken) {
-      await fetch("/api/v1/auth/logout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      }).catch(() => {});
-    }
-    localStorage.removeItem("argus_token");
-    localStorage.removeItem("argus_refresh_token");
-    localStorage.removeItem("argus_user");
-    localStorage.removeItem("argus_role");
-    setAuthToken("");
-    setRefreshToken("");
-    setAuthUser("");
-    setAuthRole("");
-  }
-
   async function loadRunResults(runId: string) {
-    if (!runId || !authToken) return;
-    const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/results`, { headers: authHeaders });
+    if (!runId) return;
+    const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/results`);
     if (!resp.ok) {
       setRunResults(null);
       setNodes([]);
@@ -320,13 +254,13 @@ export default function App() {
   }
 
   async function rerunWithDomainOverride() {
-    if (!activeRunId || !authToken || rerunBusy) return;
+    if (!activeRunId || rerunBusy) return;
     setRerunBusy(true);
     setAnalyzeError("");
     try {
       const resp = await fetch(`/api/v1/runs/${encodeURIComponent(activeRunId)}/rerun`, {
         method: "POST",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ domain_id: overrideDomainId, sub_type: overrideSubType }),
       });
       if (!resp.ok) {
@@ -346,10 +280,9 @@ export default function App() {
   }
 
   async function deleteSelectedRun(runId: string) {
-    if (!runId || !authToken) return;
+    if (!runId) return;
     const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}`, {
       method: "DELETE",
-      headers: authHeaders,
     });
     if (!resp.ok) return;
     const nextRuns = runs.filter((r) => r.run_id !== runId);
@@ -366,8 +299,7 @@ export default function App() {
   }
 
   async function loadVlmConfig() {
-    if (!authToken) return;
-    const resp = await fetch("/api/v1/vlm/config", { headers: authHeaders });
+    const resp = await fetch("/api/v1/vlm/config");
     if (!resp.ok) return;
     const data = await resp.json();
     setVlmProviderMode(data.provider_mode || "none");
@@ -384,7 +316,7 @@ export default function App() {
     setVlmBusy(true);
     const resp = await fetch("/api/v1/vlm/config", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         provider_mode: vlmProviderMode,
         endpoint: vlmEndpoint,
@@ -422,7 +354,7 @@ export default function App() {
 
   async function testVlmConnection() {
     setVlmBusy(true);
-    const resp = await fetch("/api/v1/vlm/test", { method: "POST", headers: authHeaders });
+    const resp = await fetch("/api/v1/vlm/test", { method: "POST" });
     setVlmBusy(false);
     if (!resp.ok) return;
     const data: VLMTestResult = await resp.json();
@@ -432,19 +364,14 @@ export default function App() {
   }
 
   async function loadAll(preferredRunId?: string, includeDemoOverride?: boolean) {
-    if (!authToken) return;
     const useDemo = includeDemoOverride !== undefined ? includeDemoOverride : showDemoData;
     const [capResp, avResp, runsResp, vlmResp, domResp] = await Promise.all([
-      fetch("/api/v1/capabilities", { headers: authHeaders }),
-      fetch("/api/v1/videos/available", { headers: authHeaders }),
-      fetch(`/api/v1/runs?include_demo=${useDemo ? "true" : "false"}`, { headers: authHeaders }),
-      fetch("/api/v1/vlm/config", { headers: authHeaders }),
-      fetch("/api/v1/domains", { headers: authHeaders }),
+      fetch("/api/v1/capabilities"),
+      fetch("/api/v1/videos/available"),
+      fetch(`/api/v1/runs?include_demo=${useDemo ? "true" : "false"}`),
+      fetch("/api/v1/vlm/config"),
+      fetch("/api/v1/domains"),
     ]);
-    if (capResp.status === 401) {
-      await signOut();
-      return;
-    }
     if (capResp.ok) {
       const cap = await capResp.json();
       setLegacyMode(Boolean(cap.legacy_agent_mode));
@@ -489,13 +416,13 @@ export default function App() {
 
   useEffect(() => {
     void loadAll();
-  }, [authToken]);
+  }, []);
 
   // Poll Step 2 job progress
   useEffect(() => {
-    if (!jobState || jobState.status !== "running" || !authToken) return;
+    if (!jobState || jobState.status !== "running") return;
     const timer = setInterval(async () => {
-      const resp = await fetch(`/api/v1/jobs/${encodeURIComponent(jobState.job_id)}`, { headers: authHeaders });
+      const resp = await fetch(`/api/v1/jobs/${encodeURIComponent(jobState.job_id)}`);
       if (!resp.ok) return;
       const data = await resp.json();
       setJobState(data);
@@ -509,7 +436,7 @@ export default function App() {
       }
     }, 450);
     return () => clearInterval(timer);
-  }, [jobState, authToken]);
+  }, [jobState]);
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -520,7 +447,6 @@ export default function App() {
     form.append("file", file);
     const resp = await fetch("/api/v1/videos/upload", {
       method: "POST",
-      headers: authHeaders,
       body: form,
     });
     const body = await resp.json();
@@ -544,7 +470,7 @@ export default function App() {
     const feedId = `cam-${Date.now().toString(36)}`;
     const resp = await fetch("/api/v1/jobs/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         feed_id: feedId,
         site_id: "site-local-01",
@@ -595,52 +521,10 @@ export default function App() {
     e.preventDefault();
     const resp = await fetch("/api/v1/query/nl", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, run_id: activeRunId || undefined }),
     });
     if (resp.ok) setNlResult(await resp.json());
-  }
-
-  if (!authToken) {
-    return (
-      <div className="container" style={{ maxWidth: 440, margin: "80px auto" }}>
-        <div className="card">
-          <div className="brand-row" style={{ marginBottom: 10 }}>
-            <div className="brand-mark">A</div>
-            <div className="brand">ARGUS VIDEO INTELLIGENCE</div>
-          </div>
-          <h2 style={{ margin: "4px 0 6px 0" }}>
-            {authInitialized === false ? "Create Local Admin Account" : "Sign In"}
-          </h2>
-          <p className="help-hint">
-            {authInitialized === false
-              ? "Set up your local password (at least 8 characters). Everything stays 100% on your computer."
-              : "Enter your local Argus username and password to continue."}
-          </p>
-          <form onSubmit={submitAuth} style={{ display: "grid", gap: 10 }}>
-            <input
-              data-testid="auth-username"
-              value={authUsernameInput}
-              onChange={(e) => setAuthUsernameInput(e.target.value)}
-              placeholder="Username"
-              required
-            />
-            <input
-              data-testid="auth-password"
-              type="password"
-              value={authPasswordInput}
-              onChange={(e) => setAuthPasswordInput(e.target.value)}
-              placeholder="Password (8+ characters)"
-              required
-            />
-            {authError && <div style={{ color: "var(--danger)", fontSize: 13 }}>{authError}</div>}
-            <button data-testid="auth-submit" className="primary" type="submit">
-              {authInitialized === false ? "Create Account & Enter" : "Sign In"}
-            </button>
-          </form>
-        </div>
-      </div>
-    );
   }
 
   const vlmMode = vlmStatus?.mode || "none";
@@ -691,12 +575,6 @@ export default function App() {
             onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
           >
             {theme === "dark" ? "Light Mode" : "Dark Mode"}
-          </button>
-          <span style={{ fontSize: 12, color: "var(--muted)" }}>
-            {authUser} ({authRole})
-          </span>
-          <button className="ghost" style={{ fontSize: 12 }} onClick={() => void signOut()}>
-            Sign Out
           </button>
         </div>
       </header>
@@ -1174,7 +1052,7 @@ export default function App() {
                               data-testid="annotated-results-video"
                               controls
                               onTimeUpdate={(e) => setVideoTimeSec(e.currentTarget.currentTime)}
-                              src={`${runResults.annotated_clip_url}&token=${encodeURIComponent(authToken)}`}
+                              src={runResults.annotated_clip_url}
                             />
                           ) : (
                             <div className="empty-state">Annotated playback clip is still encoding or unavailable.</div>
@@ -1264,7 +1142,6 @@ export default function App() {
                           nodes={nodes}
                           edges={edges}
                           communities={communities}
-                          authToken={authToken}
                           feeds={[{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }]}
                           compact
                           activeTimeSec={syncGraphWithTime ? videoTimeSec : null}
@@ -1374,7 +1251,6 @@ export default function App() {
               nodes={nodes}
               edges={edges}
               communities={communities}
-              authToken={authToken}
               feeds={runResults ? [{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }] : []}
               activeTimeSec={null}
             />

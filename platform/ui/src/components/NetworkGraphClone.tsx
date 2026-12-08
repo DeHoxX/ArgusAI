@@ -42,7 +42,6 @@ interface NetworkGraphCloneProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
   communities?: { community_id: number; size: number }[];
-  authToken: string;
   feeds: { feed_id: string; name: string }[];
   compact?: boolean;
   activeTimeSec?: number | null;
@@ -148,7 +147,6 @@ export default function NetworkGraphClone({
   nodes,
   edges,
   communities = [],
-  authToken,
   feeds,
   compact = false,
   activeTimeSec = null,
@@ -1065,7 +1063,7 @@ export default function NetworkGraphClone({
             {thumbUri && (
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <img
-                  src={`/api/v1/evidence/clips?uri=${encodeURIComponent(thumbUri)}&token=${encodeURIComponent(authToken)}`}
+                  src={`/api/v1/evidence/clips?uri=${encodeURIComponent(thumbUri)}`}
                   alt={shortNodeLabel(selectedNode)}
                   style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 6, border: "1px solid var(--border)" }}
                 />
@@ -1280,7 +1278,7 @@ export default function NetworkGraphClone({
                   data-testid="evidence-video"
                   controls
                   autoPlay
-                  src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}&token=${encodeURIComponent(authToken)}`}
+                  src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}`}
                 />
               )}
             </div>

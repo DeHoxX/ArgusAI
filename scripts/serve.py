@@ -11,7 +11,7 @@ for _p in (str(REPO_ROOT), str(REPO_ROOT / "platform"), str(REPO_ROOT / "platfor
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from argus_common.config import ArgusSettings
+from argus_common.config import ArgusSettings, validate_bind_host_and_auth
 from services.gateway.app import build_runtime, create_app
 
 
@@ -22,7 +22,8 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=None)
     args = parser.parse_args()
 
-    settings = ArgusSettings(ARGUS_LEGACY_AGENT_MODE=False)
+    settings = ArgusSettings(ARGUS_GATEWAY_HOST=args.host, ARGUS_GATEWAY_PORT=args.port, ARGUS_LEGACY_AGENT_MODE=False)
+    validate_bind_host_and_auth(args.host, settings)
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=args.data_dir, settings=settings)
     app = create_app(rt)
     import uvicorn

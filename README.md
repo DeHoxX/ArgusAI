@@ -37,12 +37,12 @@ No Docker, Redis, Postgres, MinIO, or Memgraph installation required.
    uv run pytest -v
    ```
 
-4. **Start the local Video Analysis UI (one command, clean analysis-only default):**
+4. **Start the local Video Analysis UI (one command, opens straight to Upload — no login on `127.0.0.1`):**
    ```powershell
    uv run python scripts/serve.py
    ```
-   Open `http://127.0.0.1:8000` in your browser (status summary at `http://127.0.0.1:8000/status`, Prometheus metrics at `http://127.0.0.1:8000/metrics`).
-   *(To seed synthetic demo warehouse clips instead, run `uv run python scripts/run_demo.py --serve`.)*
+   Open `http://127.0.0.1:8000` in your browser (opens straight to Step 1 Upload; status summary at `http://127.0.0.1:8000/status`, Prometheus metrics at `http://127.0.0.1:8000/metrics`).
+   - **Loopback / Optional Auth Guard**: By default, Argus binds `127.0.0.1` only with authentication disabled (`ARGUS_AUTH_ENABLED=false`). If you bind a non-loopback host (e.g. `--host 0.0.0.0` or `ARGUS_GATEWAY_HOST=0.0.0.0`), the server refuses to start unless `ARGUS_AUTH_ENABLED=true` is explicitly set (protecting routes with `POST /api/v1/auth/bootstrap-admin` and `POST /api/v1/auth/login` Bearer JWTs).
 
 5. **Run the synthetic pipeline-correctness check:**
    ```powershell

@@ -41,9 +41,22 @@ class ArgusSettings(BaseSettings):
 
     gateway_host: str = Field(default="127.0.0.1", alias="ARGUS_GATEWAY_HOST")
     gateway_port: int = Field(default=8000, alias="ARGUS_GATEWAY_PORT")
-    auth_enabled: bool = Field(default=True, alias="ARGUS_AUTH_ENABLED")
+    auth_enabled: bool = Field(default=False, alias="ARGUS_AUTH_ENABLED")
     jwt_secret: str = Field(default="", alias="ARGUS_JWT_SECRET")
     encryption_key: str = Field(default="", alias="ARGUS_ENCRYPTION_KEY")
+
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def validate_bind_host_and_auth(host: str, settings: ArgusSettings) -> None:
+    """Refuse non-loopback bind unless ARGUS_AUTH_ENABLED=true is set explicitly."""
+    normalized = host.strip().lower().strip("[]")
+    if normalized not in LOOPBACK_HOSTS and not settings.auth_enabled:
+        raise ValueError(
+            f"Refusing to bind non-loopback host '{host}' without ARGUS_AUTH_ENABLED=true. "
+            "Use 127.0.0.1 for local no-login mode or set ARGUS_AUTH_ENABLED=true explicitly."
+        )
 
 
 @lru_cache(maxsize=1)

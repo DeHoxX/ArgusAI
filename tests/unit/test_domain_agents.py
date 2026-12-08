@@ -269,8 +269,7 @@ def test_domain_sankey_registry_counts(tmp_path: Path) -> None:
 
     rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "d", settings=ArgusSettings())
     client = TestClient(create_app(rt))
-    tok = client.post("/api/v1/auth/bootstrap-admin", json={"username": "adm", "password": "TestPass!2026"}).json()["access_token"]
-    r = client.get("/api/v1/catalog/sankey?scope=domains", headers={"Authorization": f"Bearer {tok}"})
+    r = client.get("/api/v1/catalog/sankey?scope=domains")
     assert r.status_code == 200
     assert r.json()["total_domains"] == 16
 
@@ -294,14 +293,9 @@ def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path)
         settings=ArgusSettings(ARGUS_LEGACY_AGENT_MODE=False, ARGUS_VLM_PROVIDER="none"),
     )
     client = TestClient(create_app(rt))
-    tok = client.post(
-        "/api/v1/auth/bootstrap-admin", json={"username": "adm2", "password": "TestPass!2026"}
-    ).json()["access_token"]
-    hdr = {"Authorization": f"Bearer {tok}"}
 
     job = client.post(
         "/api/v1/jobs/analyze",
-        headers=hdr,
         json={
             "feed_id": "feed-test-1",
             "name": "Test Clip",
@@ -313,13 +307,13 @@ def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path)
     run_id = job["run_id"]
     st = {}
     for _ in range(150):
-        st = client.get(f"/api/v1/jobs/{job['job_id']}", headers=hdr).json()
+        st = client.get(f"/api/v1/jobs/{job['job_id']}").json()
         if st["status"] in ("done", "failed"):
             break
         time.sleep(0.2)
     assert st.get("status") == "done", st
 
-    res1 = client.get(f"/api/v1/runs/{run_id}/results", headers=hdr)
+    res1 = client.get(f"/api/v1/runs/{run_id}/results")
     assert res1.status_code == 200, res1.text
     res1 = res1.json()
     orig_domain = res1["run"]["domain_id"]
@@ -330,7 +324,6 @@ def test_pipeline_domain_classification_and_rerun_override_audit(tmp_path: Path)
     # Override to traffic_road > highway and verify audit preservation
     rerun = client.post(
         f"/api/v1/runs/{run_id}/rerun",
-        headers=hdr,
         json={"domain_id": "traffic_road", "sub_type": "highway"},
     )
     assert rerun.status_code == 200

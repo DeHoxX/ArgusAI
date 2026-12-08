@@ -115,9 +115,6 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
 
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
-            page.fill("[data-testid='auth-username']", "dahua_admin")
-            page.fill("[data-testid='auth-password']", "NightIrPass!2026")
-            page.click("[data-testid='auth-submit']")
 
             page.wait_for_selector("[data-testid='vlm-status-pill']")
             assert "mock" not in page.inner_text("body").lower()

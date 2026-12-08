@@ -116,9 +116,6 @@ def test_three_sequential_uploads_isolated_and_persist_across_restart(tmp_path: 
             page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
 
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
-            page.get_by_test_id("auth-username").fill("admin")
-            page.get_by_test_id("auth-password").fill("AdminPass123!")
-            page.get_by_test_id("auth-submit").click()
             page.get_by_text("Choose or Upload a Video").wait_for(timeout=15000)
 
             # Before any user upload, default nav graph MUST be (0), NOT legacy/demo 400!
@@ -221,9 +218,6 @@ def test_three_sequential_uploads_isolated_and_persist_across_restart(tmp_path: 
             context = browser.new_context(viewport={"width": 1440, "height": 900})
             page = context.new_page()
             page.goto(f"http://127.0.0.1:{port2}/", wait_until="networkidle")
-            page.get_by_test_id("auth-username").fill("admin")
-            page.get_by_test_id("auth-password").fill("AdminPass123!")
-            page.get_by_test_id("auth-submit").click()
             page.locator("button.step-pill", has_text="3. Results").wait_for(timeout=15000)
             page.locator("button.step-pill", has_text="3. Results").click()
             page.get_by_test_id("run-selector").wait_for(timeout=15000)

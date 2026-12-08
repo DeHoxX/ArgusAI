@@ -1,10 +1,10 @@
-"""Security tests: Argon2id accounts, CLI init, rate limiting, refresh/expiry, RBAC, AES-GCM, signing."""
+"""Security tests: no-login loopback default, non-loopback bind fail-fast, optional auth, AES-GCM, signing."""
 
 from __future__ import annotations
 
-import builtins
-import getpass
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from services.gateway.app import build_runtime, create_app
 from services.registry_sync.sync import sync_catalog
 
-from scripts import init_admin
+from evals.fixtures.sample_video import generate_synthetic_warehouse_mp4
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -119,23 +119,77 @@ def test_bootstrap_once_rbac_rate_limit_expiry_and_refresh_rotation(tmp_path: Pa
     )
 
 
-def test_first_run_cli_init_admin(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("ARGUS_LOCAL_DATA_DIR", str(tmp_path / "cli_data"))
-    from argus_common.config import get_settings
+def test_no_login_default_fresh_start_upload_and_anonymous_audit(tmp_path: Path) -> None:
+    """Fresh start on default 127.0.0.1 has auth_enabled=False, allows upload/analyze/delete with 0 users, and logs anonymous audit."""
+    import time
 
-    get_settings.cache_clear()
-    monkeypatch.setattr(builtins, "input", lambda _prompt="": "cliadmin")
-    passwords = iter(["CliStrong!Pass1", "CliStrong!Pass1"])
-    monkeypatch.setattr(getpass, "getpass", lambda _prompt="": next(passwords))
-    init_admin.main()
+    mp4 = tmp_path / "fresh_clip.mp4"
+    generate_synthetic_warehouse_mp4(mp4, num_frames=12)
 
-    store = StateStore((tmp_path / "cli_data") / "argus.db")
-    u = store.get_user("cliadmin")
-    assert u is not None
-    assert u["role"] == "admin"
-    assert str(u["password_hash"]).startswith("$argon2id$")
-    assert verify_password(str(u["password_hash"]), "CliStrong!Pass1") is True
-    get_settings.cache_clear()
+    rt = build_runtime(repo_root=REPO_ROOT, data_dir=tmp_path / "fresh_data", settings=ArgusSettings(ARGUS_DEVICE="cpu"))
+    assert rt.settings.auth_enabled is False
+    assert rt.store.count_users() == 0
+
+    client = TestClient(create_app(rt))
+    assert client.get("/api/v1/runs").status_code == 200
+    assert client.get("/api/v1/auth/status").json()["auth_enabled"] is False
+
+    with mp4.open("rb") as f:
+        up = client.post("/api/v1/videos/upload", files={"file": ("fresh_clip.mp4", f, "video/mp4")})
+    assert up.status_code == 200
+    src_uri = up.json()["source_uri"]
+
+    job = client.post(
+        "/api/v1/jobs/analyze",
+        json={"feed_id": "fresh-cam-1", "name": "Fresh Clip", "source_uri": src_uri, "target_fps": 5.0},
+    )
+    assert job.status_code == 200
+    jdata = job.json()
+    for _ in range(120):
+        st = client.get(f"/api/v1/jobs/{jdata['job_id']}").json()
+        if st["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    assert st["status"] == "done"
+
+    run_id = jdata["run_id"]
+    rerun = client.post(f"/api/v1/runs/{run_id}/rerun", json={"domain_id": "general", "sub_type": "general_scene"})
+    assert rerun.status_code == 200
+    assert client.delete(f"/api/v1/runs/{run_id}").status_code == 200
+
+    audits = client.get("/api/v1/audit-logs").json()
+    by_action = {a["action"]: a for a in audits}
+    for req_act in ("run_created", "domain_override_rerun", "run_deleted"):
+        assert req_act in by_action
+        assert by_action[req_act]["actor_id"] == "local"
+
+
+def test_non_loopback_bind_refuses_without_auth_enabled(tmp_path: Path) -> None:
+    """Binding any non-loopback host without ARGUS_AUTH_ENABLED=true must fail fast with a clear message."""
+    with pytest.raises(ValueError, match="ARGUS_AUTH_ENABLED=true"):
+        build_runtime(
+            repo_root=REPO_ROOT,
+            data_dir=tmp_path / "blocked_data",
+            settings=ArgusSettings(ARGUS_GATEWAY_HOST="0.0.0.0"),
+        )
+
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "serve.py"), "--host", "0.0.0.0", "--data-dir", str(tmp_path / "cli_blk")],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "ARGUS_AUTH_ENABLED=true" in (proc.stderr + proc.stdout)
+
+    # With explicit ARGUS_AUTH_ENABLED=true, non-loopback runtime succeeds cleanly
+    rt_auth = build_runtime(
+        repo_root=REPO_ROOT,
+        data_dir=tmp_path / "allowed_data",
+        settings=ArgusSettings(ARGUS_GATEWAY_HOST="0.0.0.0", ARGUS_AUTH_ENABLED=True),
+    )
+    assert rt_auth.settings.auth_enabled is True
 
 
 def test_feed_credentials_encrypted_aes_256_gcm_and_redacted(tmp_path: Path) -> None:

@@ -85,11 +85,6 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
-            # Real first-run admin bootstrap form in browser UI
-            page.fill("[data-testid='auth-username']", "uiadmin")
-            page.fill("[data-testid='auth-password']", "BrowserPass!2026")
-            page.click("[data-testid='auth-submit']")
-
             # Wait until Network Graph tab reports loaded nodes and VLM banner shows "no VLM" (never mock)
             page.wait_for_function(
                 "() => document.body.innerText.includes('Network Graph (') && !document.body.innerText.includes('Network Graph (0)')"

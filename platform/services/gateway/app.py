@@ -14,7 +14,7 @@ from urllib.parse import quote, unquote
 
 import jwt
 from argus_common.bus import EventBus, SQLiteEventBus
-from argus_common.config import ArgusSettings, get_settings
+from argus_common.config import ArgusSettings, get_settings, validate_bind_host_and_auth
 from argus_common.observability import get_logger, render_prometheus_metrics
 from argus_common.schemas import (
     AnalysisRunRecord,
@@ -223,6 +223,7 @@ def build_runtime(
 ) -> ArgusRuntime:
     """Assemble Argus Phase 1 runtime in local or infra mode."""
     cfg = settings or get_settings()
+    validate_bind_host_and_auth(cfg.gateway_host, cfg)
     root = repo_root or Path(__file__).resolve().parents[3]
     runtime_dir = data_dir or (root / cfg.local_data_dir)
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -419,6 +420,15 @@ def run_feed_pipeline(
             source_uri_enc=rt.cipher.encrypt_uri(str(video_path)),
         )
         rt.store.upsert_analysis_run(run_rec)
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id="local",
+                action="run_created",
+                resource_type="analysis_run",
+                resource_id=active_run_id,
+                details={"feed_id": plain_feed.feed_id, "domain_id": run_rec.domain_id},
+            )
+        )
 
         result = {
             "mode": "analysis_only",
@@ -552,10 +562,10 @@ def run_feed_pipeline(
 
 
 def _auth_dep(request: Request, token: str | None = Query(default=None)) -> dict[str, Any]:
-    """Authenticate Bearer JWT (or query token for media elements) and store caller on request state."""
+    """Optional Bearer JWT when ARGUS_AUTH_ENABLED=true; no-auth local caller on loopback default."""
     rt: ArgusRuntime = request.app.state.runtime
     if not rt.settings.auth_enabled:
-        caller = {"sub": "local-dev", "role": "admin"}
+        caller = {"sub": "local", "role": "admin"}
         request.state.caller = caller
         return caller
     raw_auth = request.headers.get("authorization", "")
@@ -1088,7 +1098,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Analysis run not found")
         rt.store.append_audit_log(
             AuditLogRecord(
-                actor_id=str(caller.get("sub", "operator")),
+                actor_id="local",
                 action="run_deleted",
                 resource_type="analysis_run",
                 resource_id=run_id,
@@ -1148,7 +1158,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         override_info = {
             "domain_id": req.domain_id,
             "sub_type": req.sub_type or domains_by_id[req.domain_id]["sub_types"][0]["id"],
-            "overridden_by": str(caller.get("sub", "operator")),
+            "overridden_by": "local",
             "overridden_at": datetime.now(UTC).isoformat(),
         }
         preserved_clf = dict(run_rec.domain_classification)
@@ -1173,7 +1183,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         )
         rt.store.append_audit_log(
             AuditLogRecord(
-                actor_id=str(caller.get("sub", "operator")),
+                actor_id="local",
                 action="domain_override_rerun",
                 resource_type="analysis_run",
                 resource_id=run_id,

@@ -142,9 +142,6 @@ def test_real_vlm_ui_opt_in_sequential_jobs_and_dashed_semantic_edges(tmp_path: 
             page = context.new_page()
 
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
-            page.get_by_test_id("auth-username").fill("admin")
-            page.get_by_test_id("auth-password").fill("AdminPass123!")
-            page.get_by_test_id("auth-submit").click()
             page.get_by_test_id("vlm-status-pill").wait_for(timeout=15000)
 
             # Default state cleanly shows 'VLM: off' with Enable VLM button

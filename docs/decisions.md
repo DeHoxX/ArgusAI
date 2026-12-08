@@ -962,6 +962,25 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: User v0.6.0 Hardening Spec (Item 2)
 
 
+## D-061 — Remove Login UI, Default to Loopback No-Auth, Fail Fast on Non-Loopback Without Auth
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 3)
+- **Status**: accepted
+- **Context**: Requiring local username/password account creation and sign-in friction on `127.0.0.1` hurt single-user local workflow. Needed a zero-login local default on `127.0.0.1` with a strict safety guard preventing accidental unauthenticated non-loopback network exposure.
+- **Decision**:
+  - **Loopback-Only No-Auth Default (`platform/libs/argus_common/config.py`, `scripts/serve.py`, `platform/services/gateway/app.py`)**: Changed `ArgusSettings.auth_enabled` default to `False`. Added `validate_bind_host_and_auth(host, settings)` so binding any non-loopback host (`host not in {"127.0.0.1", "localhost", "::1"}`) raises `ValueError` and fails fast unless `ARGUS_AUTH_ENABLED=true` is explicitly set (minimal optional Bearer JWT path preserved for that case; documented in `README.md`).
+  - **Remove Login / Admin Bootstrap / Logout UI & `scripts/init_admin.py` (`platform/ui/src/App.tsx`, `NetworkGraphClone.tsx`)**: Removed all login, first-run create-admin, logout buttons, user/role badges, `&token=` URL query params, and deleted `scripts/init_admin.py`. App opens directly to Step 1 (Upload).
+  - **Anonymous Local Audit Trail (`platform/services/gateway/app.py`)**: Retained audit logging for `run_created`, `run_deleted`, and `domain_override_rerun` under `actor_id="local"` without recording user identity.
+  - **Tests (`tests/unit/test_security.py`, E2E suites)**: Added `test_no_login_default_fresh_start_upload_and_anonymous_audit` and `test_non_loopback_bind_refuses_without_auth_enabled`; updated Playwright E2E and API tests for no-login default.
+- **Alternatives considered**: Deleting `AuthManager` and all JWT checks completely; rejected so non-loopback opt-in (`ARGUS_AUTH_ENABLED=true`) still has real authentication rather than exposing an unauthenticated LAN socket.
+- **Reasoning**: Gives instant local-first usability on `127.0.0.1` while eliminating accidental unauthenticated network exposure and user-identity tracking in local logs.
+- **Code/files affected**: `platform/libs/argus_common/config.py`, `scripts/serve.py`, `scripts/init_admin.py` (deleted), `platform/services/gateway/app.py`, `platform/ui/src/{App.tsx,components/NetworkGraphClone.tsx}`, `platform/ui/dist/*`, `README.md`, `tests/unit/{test_security,test_reid_opt_in,test_domain_agents}.py`, `tests/e2e/{test_browser_playback,test_dahua_ir_real_clip,test_hierarchical_domains_e2e,test_three_upload_isolation,test_vlm_pipeline_and_ui}.py`, `docs/decisions.md`.
+- **Consequences and risks**: When `ARGUS_AUTH_ENABLED=true` is enabled for non-loopback binding, callers use the HTTP API endpoints directly (`/api/v1/auth/bootstrap-admin`, `/api/v1/auth/login`) since no browser login form remains in the local desktop UI.
+- **Revisit trigger**: Addition of multi-tenant remote server deployment requirements.
+- **Source**: User v0.6.0 Hardening Spec (Item 3)
+
+
+
 
 
 
