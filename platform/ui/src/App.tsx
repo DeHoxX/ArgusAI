@@ -123,10 +123,23 @@ function fmtSec(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function readInitialTheme(): "dark" | "light" {
+  try {
+    const saved = window.localStorage.getItem("argus-theme");
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // Ignore storage access failures in restricted frames.
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    if (window.matchMedia("(prefers-color-scheme: light)").matches) return "light";
+  }
+  return "dark";
+}
+
 export default function App() {
   const [tab, setTab] = useState<MainTab>("analyze");
   const [flowStep, setFlowStep] = useState<FlowStep>(1);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [theme, setTheme] = useState<"dark" | "light">(readInitialTheme);
 
   // Run-Isolated Graph & Video Analysis state (no login on local loopback)
   const [availableVideos, setAvailableVideos] = useState<AvailableVideo[]>([]);
@@ -172,6 +185,11 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    try {
+      window.localStorage.setItem("argus-theme", theme);
+    } catch {
+      // Ignore storage access failures in restricted frames.
+    }
   }, [theme]);
 
   async function loadRunResults(runId: string) {

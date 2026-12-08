@@ -1026,3 +1026,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Users switching between `One edge/pair` and `All edges` expand/collapse parallel relationship lines deterministically without losing evidence details.
 - **Revisit trigger**: Multi-camera cross-view graphs where a camera selector becomes meaningful again.
 - **Source**: User v0.6.0 Hardening Spec (Item 5)
+
+
+## D-064 — Light & Dark Theme Tokenization, WCAG AA Contrast Audit, and OS/Storage Persistence
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 6)
+- **Status**: accepted
+- **Context**: Light theme left hardcoded dark-mode colors in `styles.css` (`.step-pill.done` `#4ade80`, `button.primary` dark text on `#a16207`, `.badge.sev-*` pastels, `.ng-leg-line`), `App.tsx` initialized `"dark"` unconditionally without reading `localStorage` or `prefers-color-scheme`, and `NetworkGraphClone.tsx` hardcoded dark SVG node labels (`#ede8df`), halos/strokes (`#0a0908`), and bright yellow/pastel palettes (`#eab308`, `#facc15`, `#d4a64a`) with poor contrast on `#f6f4ef` light canvas. Additionally, visual inspection of `argus-v06-graph-light.png` revealed `trajectory` array JSON overflowing the node drawer and flex-shrink squishing `DOMAIN ATTRIBUTES`.
+- **Decision**:
+  - **Full CSS Tokenization & WCAG AA Enforcement (`styles.css`)**: Tokenized all surfaces, borders, buttons, badges, step pills, legends, and graph canvas tokens across `:root` (dark) and `[data-theme="light"]` (`#8a5205` bronze primary with `#ffffff` `--primary-fg` = 6.2:1, `#575048` muted text, `#15803d` step-done, `#475569`/`#64748b` edge stroke tokens).
+  - **Theme Persistence & OS Default (`App.tsx`)**: Added `readInitialTheme()` reading `localStorage.getItem("argus-theme")` with fallback to `window.matchMedia("(prefers-color-scheme: light)")`, and synced changes to both `data-theme` attribute and `localStorage`.
+  - **Live Theme-Reactive D3 SVG Graph (`NetworkGraphClone.tsx`)**: Added dual light/dark color maps (`CATEGORY_META_LIGHT/DARK`, `CLUSTER_COLORS_LIGHT/DARK`, `REL_COLORS_LIGHT/DARK`, `FALLBACK_REL_PALETTE_LIGHT/DARK`, `getThemeGraphColors`), `MutationObserver` watching `data-theme` on `document.documentElement`, in-place SVG fill/stroke/halo repaint (`paint-order: stroke fill`) without restarting D3 force layout, and excluded internal `trajectory` array from the node drawer while adding `flex-shrink: 0` on `.ng-drawer > *`.
+  - **Automated WCAG AA + Browser Verification + Screenshots**: Added `tests/unit/test_theme_wcag.py` validating CSS token and D3 palette WCAG AA ratios (`>= 4.5:1` text, `>= 3.0:1` UI/SVG graphics), extended `tests/e2e/test_browser_playback.py` to test computed SVG contrast in Light Mode, `localStorage` reload persistence, and `prefers-color-scheme: light`, and captured `docs/argus-v06-{upload,results,graph,query}-{dark,light}.png` and `docs/argus-v06-progress-dark.png` with `0` console errors.
+- **Alternatives considered**: Remounting or restarting the entire D3 simulation on theme change; rejected because in-place attribute updates preserve node coordinates and prevent visual jitter.
+- **Reasoning**: Guarantees legible, accessible contrast across every page, SVG node/edge/label, and state transition in both dark and light modes.
+- **Code/files affected**: `platform/ui/src/styles.css`, `platform/ui/src/App.tsx`, `platform/ui/src/components/NetworkGraphClone.tsx`, `platform/ui/dist/*`, `tests/unit/test_theme_wcag.py`, `tests/e2e/test_browser_playback.py`, `docs/argus-v06-*.png`, `docs/decisions.md`.
+- **Consequences and risks**: Any new visual token added to CSS or `NetworkGraphClone.tsx` is automatically checked by `test_theme_wcag.py`.
+- **Revisit trigger**: Addition of custom high-contrast or user-selectable themes.
+- **Source**: User v0.6.0 Hardening Spec (Item 6)

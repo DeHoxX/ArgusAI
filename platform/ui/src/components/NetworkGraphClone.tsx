@@ -54,8 +54,10 @@ interface NetworkGraphCloneProps {
 
 type CategoryKey = "person" | "vehicle" | "object" | "zone" | "scene";
 type ColorByMode = "category" | "community" | "relationship" | "confidence";
+type SimNode = GraphNode & d3.SimulationNodeDatum;
+type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: AggregatedGraphEdge; pairCurveOffset: number };
 
-const CATEGORY_META: Record<CategoryKey, { label: string; color: string }> = {
+const CATEGORY_META_DARK: Record<CategoryKey, { label: string; color: string }> = {
   person: { label: "Person", color: "#3b82f6" },
   vehicle: { label: "Vehicle", color: "#eab308" },
   object: { label: "Object", color: "#22c55e" },
@@ -63,8 +65,18 @@ const CATEGORY_META: Record<CategoryKey, { label: string; color: string }> = {
   scene: { label: "Scene / Frame", color: "#a855f7" },
 };
 
-const CLUSTER_COLORS = ["#dc2626", "#3b82f6", "#eab308", "#22c55e", "#d946ef", "#14b8a6", "#f97316", "#8b5cf6"];
-const REL_COLORS: Record<string, string> = {
+const CATEGORY_META_LIGHT: Record<CategoryKey, { label: string; color: string }> = {
+  person: { label: "Person", color: "#1d4ed8" },
+  vehicle: { label: "Vehicle", color: "#8a5205" },
+  object: { label: "Object", color: "#15803d" },
+  zone: { label: "Zone", color: "#a21caf" },
+  scene: { label: "Scene / Frame", color: "#6d28d9" },
+};
+
+const CLUSTER_COLORS_DARK = ["#ef4444", "#3b82f6", "#eab308", "#22c55e", "#d946ef", "#14b8a6", "#f97316", "#8b5cf6"];
+const CLUSTER_COLORS_LIGHT = ["#b91c1c", "#1d4ed8", "#8a5205", "#15803d", "#a21caf", "#0f766e", "#c2410c", "#6d28d9"];
+
+const REL_COLORS_DARK: Record<string, string> = {
   NEAR: "#d4a64a",
   STAYS_NEAR: "#eab308",
   MOVES_TOWARD: "#3b82f6",
@@ -93,12 +105,60 @@ const REL_COLORS: Record<string, string> = {
   CARRIES_LUGGAGE: "#4ade80",
 };
 
-const FALLBACK_REL_PALETTE = ["#38bdf8", "#a78bfa", "#fb7185", "#34d399", "#fbbf24", "#f472b6"];
-function relTypeColor(relType: string): string {
-  if (REL_COLORS[relType]) return REL_COLORS[relType];
+const REL_COLORS_LIGHT: Record<string, string> = {
+  NEAR: "#8a5205",
+  STAYS_NEAR: "#a16207",
+  MOVES_TOWARD: "#1d4ed8",
+  MOVES_AWAY: "#0369a1",
+  OVERLAPS: "#c2410c",
+  CROSSES_PATH: "#be185d",
+  ENTERS_FRAME: "#15803d",
+  LEAVES_FRAME: "#475569",
+  ENTERED: "#a21caf",
+  CO_MOVES_WITH: "#0f766e",
+  PLAYS_WITH_BALL: "#c2410c",
+  PASSES_TO: "#92400e",
+  SAME_TEAM: "#1e40af",
+  FOLLOWS: "#0369a1",
+  VRU_NEAR_VEHICLE: "#b91c1c",
+  AT_BED: "#be185d",
+  SEATED_AT: "#047857",
+  OCCUPIES_SEAT: "#047857",
+  USES_WORKSTATION: "#4338ca",
+  SHARES_TABLE: "#92400e",
+  APPROACHES_VEHICLE: "#be123c",
+  WORKS_NEAR_VEHICLE: "#c2410c",
+  WORKS_NEAR: "#0e7490",
+  WALKS_NEAR_VEHICLE: "#b45309",
+  ATTENDS_BEDSIDE: "#7e22ce",
+  CARRIES_LUGGAGE: "#15803d",
+};
+
+const FALLBACK_REL_PALETTE_DARK = ["#38bdf8", "#a78bfa", "#fb7185", "#34d399", "#fbbf24", "#f472b6"];
+const FALLBACK_REL_PALETTE_LIGHT = ["#0369a1", "#6d28d9", "#be123c", "#047857", "#92400e", "#be185d"];
+
+function relTypeColor(relType: string, isLight: boolean): string {
+  const relMap = isLight ? REL_COLORS_LIGHT : REL_COLORS_DARK;
+  if (relMap[relType]) return relMap[relType];
+  const palette = isLight ? FALLBACK_REL_PALETTE_LIGHT : FALLBACK_REL_PALETTE_DARK;
   let hash = 0;
   for (let i = 0; i < relType.length; i++) hash = (hash * 31 + relType.charCodeAt(i)) >>> 0;
-  return FALLBACK_REL_PALETTE[hash % FALLBACK_REL_PALETTE.length];
+  return palette[hash % palette.length];
+}
+
+function getThemeGraphColors(isLight: boolean) {
+  return {
+    gold: isLight ? "#8a5205" : "#d4a64a",
+    blue: isLight ? "#1d4ed8" : "#3b82f6",
+    warn: isLight ? "#b45309" : "#f59e0b",
+    mutedEdge: isLight ? "#475569" : "#94a3b8",
+    weakEdge: isLight ? "#64748b" : "#64748b",
+    nodeStroke: isLight ? "#ffffff" : "#0a0908",
+    labelFill: isLight ? "#1c1917" : "#ede8df",
+    labelHalo: isLight ? "#f6f4ef" : "#0a0908",
+    clusters: isLight ? CLUSTER_COLORS_LIGHT : CLUSTER_COLORS_DARK,
+    categories: isLight ? CATEGORY_META_LIGHT : CATEGORY_META_DARK,
+  };
 }
 
 function fmtMmSs(sec: number): string {
@@ -131,11 +191,12 @@ function strengthTier(conf: number): "strong" | "moderate" | "weak" {
   return "weak";
 }
 
-function edgeStrokeColor(conf: number): string {
+function edgeStrokeColor(conf: number, isLight: boolean): string {
   const tier = strengthTier(conf);
-  if (tier === "strong") return "#d4a64a";
-  if (tier === "moderate") return "#7c8b99";
-  return "#475569";
+  const tc = getThemeGraphColors(isLight);
+  if (tier === "strong") return tc.gold;
+  if (tier === "moderate") return tc.mutedEdge;
+  return tc.weakEdge;
 }
 
 function shortNodeLabel(n: GraphNode): string {
@@ -181,12 +242,26 @@ export default function NetworkGraphClone({
   const [pathFindingFrom, setPathFindingFrom] = useState<string | null>(null);
   const [pathResult, setPathResult] = useState<{ nodes: Set<string>; edges: Set<string>; chain: string[] } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; title: string; lines: string[] } | null>(null);
+  const [isLightTheme, setIsLightTheme] = useState<boolean>(
+    () => typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "light"
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const syncTheme = () => setIsLightTheme(root.getAttribute("data-theme") === "light");
+    syncTheme();
+    const obs = new MutationObserver(syncTheme);
+    obs.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => obs.disconnect();
+  }, []);
+
+  const categoryMeta = isLightTheme ? CATEGORY_META_LIGHT : CATEGORY_META_DARK;
 
   const presentCategories = useMemo(() => {
     const present = new Set<CategoryKey>();
     for (const n of nodes) present.add(classifyNode(n));
-    return (Object.keys(CATEGORY_META) as CategoryKey[]).filter((k) => present.has(k));
-  }, [nodes]);
+    return (Object.keys(categoryMeta) as CategoryKey[]).filter((k) => present.has(k));
+  }, [nodes, categoryMeta]);
 
   const presentRelTypes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -194,9 +269,9 @@ export default function NetworkGraphClone({
       counts.set(e.rel_type, (counts.get(e.rel_type) || 0) + 1);
     }
     return Array.from(counts.entries())
-      .map(([rel_type, count]) => ({ rel_type, count, color: relTypeColor(rel_type) }))
+      .map(([rel_type, count]) => ({ rel_type, count, color: relTypeColor(rel_type, isLightTheme) }))
       .sort((a, b) => b.count - a.count || a.rel_type.localeCompare(b.rel_type));
-  }, [edges]);
+  }, [edges, isLightTheme]);
 
   useEffect(() => {
     setHiddenRelTypes({});
@@ -381,9 +456,6 @@ export default function NetworkGraphClone({
     const height = svgEl.clientHeight || 560;
     if (filteredNodes.length === 0) return;
 
-    type SimNode = GraphNode & d3.SimulationNodeDatum;
-    type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: AggregatedGraphEdge; pairCurveOffset: number };
-
     const simNodes: SimNode[] = filteredNodes.map((n) => ({ ...n }));
     const nodeById = new Map(simNodes.map((n) => [n.node_id, n]));
     const validRawEdges = filteredEdges.filter((e) => nodeById.has(e.src_id) && nodeById.has(e.dst_id));
@@ -422,18 +494,19 @@ export default function NetworkGraphClone({
     const q = searchText.trim().toLowerCase();
 
     function nodeFill(n: GraphNode): string {
+      const tc = getThemeGraphColors(isLightTheme);
       if (colorBy === "community") {
-        return CLUSTER_COLORS[(n.community_id ?? 0) % CLUSTER_COLORS.length];
+        return tc.clusters[(n.community_id ?? 0) % tc.clusters.length];
       }
       if (colorBy === "confidence") {
         const tier = strengthTier(n.confidence);
-        return tier === "strong" ? "#d4a64a" : tier === "moderate" ? "#3b82f6" : "#64748b";
+        return tier === "strong" ? tc.gold : tier === "moderate" ? tc.blue : tc.weakEdge;
       }
       if (colorBy === "relationship") {
-        const firstLink = adjacency.get(n.node_id)?.[0]?.edge.rel_type || "CO_OCCURS";
-        return REL_COLORS[firstLink] || "#7c8b99";
+        const firstLink = adjacency.get(n.node_id)?.[0]?.edge.rel_type;
+        return firstLink ? relTypeColor(firstLink, isLightTheme) : tc.mutedEdge;
       }
-      return CATEGORY_META[classifyNode(n)].color;
+      return tc.categories[classifyNode(n)].color;
     }
 
     function nodeRadius(n: GraphNode): number {
@@ -465,6 +538,7 @@ export default function NetworkGraphClone({
       return true;
     }
 
+    const tcInit = getThemeGraphColors(isLightTheme);
     const linkSel = linkGroup
       .selectAll<SVGPathElement, SimLink>("path.ng-link-vis")
       .data(simLinks)
@@ -474,14 +548,14 @@ export default function NetworkGraphClone({
       .attr("pointer-events", "none")
       .attr("stroke", (d) =>
         pathResult?.edges.has(d.raw.edge_id)
-          ? "#d4a64a"
+          ? tcInit.gold
           : d.raw.basis_type === "semantic"
-            ? "#f59e0b"
+            ? tcInit.warn
             : colorBy === "relationship"
-              ? relTypeColor(d.raw.rel_type)
+              ? relTypeColor(d.raw.rel_type, isLightTheme)
               : activeTimeSec != null && isEdgeActiveAtTime(d.raw)
-                ? "#d4a64a"
-                : edgeStrokeColor(d.raw.confidence)
+                ? tcInit.gold
+                : edgeStrokeColor(d.raw.confidence, isLightTheme)
       )
       .attr("stroke-dasharray", (d) => (d.raw.basis_type === "semantic" ? "5,4" : null))
       .attr("stroke-width", (d) => {
@@ -543,7 +617,7 @@ export default function NetworkGraphClone({
       .attr("r", (d) => nodeRadius(d))
       .attr("fill", (d) => nodeFill(d))
       .attr("stroke", (d) =>
-        selectedNodeId === d.node_id || pathResult?.nodes.has(d.node_id) ? "#d4a64a" : "#0a0908"
+        selectedNodeId === d.node_id || pathResult?.nodes.has(d.node_id) ? tcInit.gold : tcInit.nodeStroke
       )
       .attr("stroke-width", (d) => (selectedNodeId === d.node_id ? 3.2 : 1.6))
       .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.95 : 0.2))
@@ -556,7 +630,7 @@ export default function NetworkGraphClone({
         const mot = typeof props.motion_state === "string" ? props.motion_state : "";
         const detCls = typeof props.detector_class === "string" ? props.detector_class : "";
         const prov = typeof props.label_provenance === "string" ? props.label_provenance : `detector: ${d.source_agent}`;
-        const clsStr = String(props.class || CATEGORY_META[classifyNode(d)].label);
+        const clsStr = String(props.class || categoryMeta[classifyNode(d)].label);
         setHoverInfo({
           x: event.clientX + 12,
           y: event.clientY + 12,
@@ -610,12 +684,17 @@ export default function NetworkGraphClone({
       .selectAll<SVGTextElement, SimNode>("text")
       .data(simNodes)
       .join("text")
+      .attr("data-testid", "graph-node-label")
       .text((d) => shortNodeLabel(d))
       .attr("font-size", (d) => ((d.degree || 0) >= 4 || d.node_id === selectedNodeId ? 11 : 9.5))
-      .attr("fill", "#ede8df")
+      .attr("fill", tcInit.labelFill)
+      .attr("stroke", tcInit.labelHalo)
+      .attr("stroke-width", 3)
+      .attr("stroke-linejoin", "round")
+      .style("paint-order", "stroke fill")
       .attr("text-anchor", "middle")
       .attr("dy", (d) => nodeRadius(d) + 12)
-      .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.9 : 0.16))
+      .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.94 : 0.24))
       .style("pointer-events", "none");
 
     const isSmallGraph = simNodes.length <= 12;
@@ -666,7 +745,8 @@ export default function NetworkGraphClone({
           grouped.get(cid)!.push([n.x ?? 0, n.y ?? 0]);
         }
         grouped.forEach((pts, cid) => {
-          const col = CLUSTER_COLORS[cid % CLUSTER_COLORS.length];
+          const tcTick = getThemeGraphColors(document.documentElement.getAttribute("data-theme") === "light");
+          const col = tcTick.clusters[cid % tcTick.clusters.length];
           if (pts.length >= 3) {
             const hull = d3.polygonHull(pts);
             if (hull) {
@@ -706,7 +786,7 @@ export default function NetworkGraphClone({
               .attr("x", n.x ?? 0)
               .attr("y", (n.y ?? 0) - nodeRadius(n) - 6)
               .attr("text-anchor", "middle")
-              .attr("fill", "#d4a64a")
+              .attr("fill", getThemeGraphColors(document.documentElement.getAttribute("data-theme") === "light").gold)
               .attr("font-size", 10)
               .text(`Note: ${note}`);
           }
@@ -723,6 +803,48 @@ export default function NetworkGraphClone({
       simulation.stop();
     };
   }, [filteredNodes, filteredEdges, colorBy, searchText, selectedNodeId, selectedEdge, pathResult, pathFindingFrom, showAnnotations, userNotes, adjacency, onJumpToVideoTime]);
+
+  // Repaint graph SVG tokens in-place on theme switch without resetting node layout
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const svg = d3.select(svgEl);
+    const tc = getThemeGraphColors(isLightTheme);
+
+    svg.selectAll<SVGPathElement, SimLink>("path.ng-link-vis")
+      .attr("stroke", (d) => {
+        if (!d || !d.raw) return tc.mutedEdge;
+        if (pathResult?.edges.has(d.raw.edge_id)) return tc.gold;
+        if (d.raw.basis_type === "semantic") return tc.warn;
+        if (colorBy === "relationship") return relTypeColor(d.raw.rel_type, isLightTheme);
+        return edgeStrokeColor(d.raw.confidence, isLightTheme);
+      });
+
+    svg.selectAll<SVGCircleElement, SimNode>(".ng-nodes circle")
+      .attr("fill", (d) => {
+        if (!d) return tc.mutedEdge;
+        if (colorBy === "community") return tc.clusters[(d.community_id ?? 0) % tc.clusters.length];
+        if (colorBy === "confidence") {
+          const tier = strengthTier(d.confidence);
+          return tier === "strong" ? tc.gold : tier === "moderate" ? tc.blue : tc.weakEdge;
+        }
+        if (colorBy === "relationship") {
+          const firstLink = adjacency.get(d.node_id)?.[0]?.edge.rel_type;
+          return firstLink ? relTypeColor(firstLink, isLightTheme) : tc.mutedEdge;
+        }
+        return tc.categories[classifyNode(d)].color;
+      })
+      .attr("stroke", (d) =>
+        d && (selectedNodeId === d.node_id || pathResult?.nodes.has(d.node_id)) ? tc.gold : tc.nodeStroke
+      );
+
+    svg.selectAll<SVGTextElement, SimNode>(".ng-labels text")
+      .attr("fill", tc.labelFill)
+      .attr("stroke", tc.labelHalo);
+
+    svg.selectAll<SVGTextElement, unknown>(".ng-annotations text")
+      .attr("fill", tc.gold);
+  }, [isLightTheme, colorBy, pathResult, selectedNodeId, adjacency]);
 
   // Lightweight time-sync highlight (updates stroke/opacity without restarting D3 force physics)
   useEffect(() => {
@@ -963,7 +1085,7 @@ export default function NetworkGraphClone({
 
           <div className="ng-cat-pills">
             {presentCategories.map((key) => {
-              const meta = CATEGORY_META[key];
+              const meta = categoryMeta[key];
               const on = activeCategories[key];
               return (
                 <button
@@ -1051,9 +1173,9 @@ export default function NetworkGraphClone({
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                   <span
                     className="badge"
-                    style={{ borderColor: CATEGORY_META[classifyNode(selectedNode)].color, color: CATEGORY_META[classifyNode(selectedNode)].color }}
+                    style={{ borderColor: categoryMeta[classifyNode(selectedNode)].color, color: categoryMeta[classifyNode(selectedNode)].color }}
                   >
-                    {String(props.class || CATEGORY_META[classifyNode(selectedNode)].label)}
+                    {String(props.class || categoryMeta[classifyNode(selectedNode)].label)}
                   </span>
                   {motionState && <span className="badge">{motionState}</span>}
                 </div>
@@ -1130,19 +1252,21 @@ export default function NetworkGraphClone({
             </div>
 
             {(() => {
-              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score"]);
+              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score", "trajectory"]);
               const domAttrs = Object.entries(props).filter(([k, v]) => !skipKeys.has(k) && v !== null && v !== undefined && v !== "");
               if (domAttrs.length === 0) return null;
               return (
-                <div className="card" data-testid="node-domain-attrs" style={{ padding: 8, background: "var(--panel-elev)", fontSize: 11.5 }}>
+                <div className="card" data-testid="node-domain-attrs" style={{ padding: 8, background: "var(--panel-elev)", fontSize: 11.5, overflow: "hidden" }}>
                   <div style={{ fontWeight: 600, marginBottom: 4, color: "var(--muted)", fontSize: 10.5, letterSpacing: "0.06em" }}>
                     DOMAIN ATTRIBUTES
                   </div>
                   <div style={{ display: "grid", gap: 3 }}>
                     {domAttrs.map(([k, v]) => (
-                      <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                      <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, minWidth: 0 }}>
                         <span style={{ color: "var(--muted)" }}>{k}:</span>
-                        <code>{typeof v === "object" ? JSON.stringify(v) : String(v)}</code>
+                        <code style={{ overflowWrap: "anywhere", textAlign: "right" }}>
+                          {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                        </code>
                       </div>
                     ))}
                   </div>

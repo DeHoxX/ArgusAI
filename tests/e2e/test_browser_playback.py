@@ -80,7 +80,8 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             if browser is None:
                 pytest.skip(f"No Chromium/Edge browser binary available: {last_err}")
 
-            page = browser.new_page()
+            ctx = browser.new_context(color_scheme="dark")
+            page = ctx.new_page()
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
             # Wait until Network Graph tab reports loaded nodes and clean nav (never mock/legacy/VLM)
@@ -177,6 +178,58 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             assert video_state["duration"] > 0
             assert video_state["videoWidth"] == 320
             assert video_state["videoHeight"] == 240
+
+            # Toggle Light Mode, verify live CSS + SVG label/edge contrast & localStorage persistence
+            assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
+            page.get_by_test_id("theme-toggle-btn").click()
+            page.wait_for_function("() => document.documentElement.getAttribute('data-theme') === 'light'")
+            assert page.evaluate("() => window.localStorage.getItem('argus-theme')") == "light"
+
+            light_svg = page.evaluate(
+                """() => {
+                    const parseRgb = (s) => {
+                        const m = s.match(/\\d+(\\.\\d+)?/g);
+                        return m ? m.slice(0, 3).map(Number) : [0, 0, 0];
+                    };
+                    const lum = ([r, g, b]) => {
+                        const c = (v) => {
+                            const x = v / 255;
+                            return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+                        };
+                        return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b);
+                    };
+                    const cr = (a, b) => {
+                        const la = lum(a), lb = lum(b);
+                        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+                    };
+                    const bg = parseRgb(getComputedStyle(document.querySelector('.ng-canvas-wrap')).backgroundColor);
+                    const lbl = document.querySelector("[data-testid='graph-node-label']");
+                    const lblRgb = lbl ? parseRgb(getComputedStyle(lbl).fill) : [0, 0, 0];
+                    const edge = document.querySelector("path.ng-link-vis");
+                    const edgeRgb = edge ? parseRgb(getComputedStyle(edge).stroke) : [0, 0, 0];
+                    return {
+                        labelContrast: cr(lblRgb, bg),
+                        edgeContrast: cr(edgeRgb, bg),
+                    };
+                }"""
+            )
+            assert light_svg["labelContrast"] >= 4.5, f"Light SVG label contrast too low: {light_svg}"
+            assert light_svg["edgeContrast"] >= 3.0, f"Light SVG edge contrast too low: {light_svg}"
+
+            # Persistence across reload, and toggle back to dark
+            page.reload(wait_until="networkidle")
+            assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "light"
+            page.get_by_test_id("theme-toggle-btn").click()
+            page.wait_for_function("() => document.documentElement.getAttribute('data-theme') === 'dark'")
+            assert page.evaluate("() => window.localStorage.getItem('argus-theme')") == "dark"
+            ctx.close()
+
+            # Fresh incognito context respecting OS prefers-color-scheme: light
+            light_ctx = browser.new_context(color_scheme="light")
+            light_page = light_ctx.new_page()
+            light_page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+            assert light_page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "light"
+            light_ctx.close()
             browser.close()
     finally:
         server.should_exit = True
