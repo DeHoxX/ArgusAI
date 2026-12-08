@@ -9,8 +9,8 @@ from typing import Any
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 import yaml
+from argus_common.onnx_utils import create_cpu_session
 
 from services.inference_worker.domain_classifier import (
     DEFAULT_MODELS_CACHE,
@@ -61,7 +61,7 @@ def _load_or_encode_relabel_texts(
     tok.enable_padding(pad_id=1, pad_token="</s>", length=64)
     input_ids = np.array([tok.encode(p).ids for p in prompts], dtype=np.int64)
 
-    t_sess = ort.InferenceSession(str(text_path), providers=["CPUExecutionProvider"])
+    t_sess = create_cpu_session(text_path)
     try:
         emb = t_sess.run(["pooler_output"], {"input_ids": input_ids})[0]
     finally:

@@ -76,7 +76,7 @@ class InferencePipelineWorker:
         site: SiteConfig,
         feed: FeedConfig,
         sampled_frames: list[SampledFrame],
-        ring_buffer: ClipRingBuffer,
+        ring_buffer: ClipRingBuffer | None = None,
         progress_cb: Callable[[int, str], None] | None = None,
         domain_override: dict[str, str] | None = None,
         existing_classifier_output: dict[str, Any] | None = None,
@@ -109,9 +109,7 @@ class InferencePipelineWorker:
 
         self.byte_tracker.reset_feed(feed.feed_id)
         clip_id = f"clip-{run_id}"
-        base_clip_uri, _kf_uris, _ring_offset_ms, _encode_fut = self.clip_encoder.submit_flush(
-            ring_buffer, self.object_store, site.site_id, feed.feed_id, clip_id, self.tmp_dir
-        )
+        base_clip_uri = ""
         det_model_id = self.detector.active_model_id
         t0_ts = sampled_frames[0].timestamp
         fps_src = max(float(sampled_frames[0].fps), 1.0)
@@ -126,7 +124,7 @@ class InferencePipelineWorker:
             t_start = time.perf_counter()
             t_sec = max(0.0, (sf.frame_index - sampled_frames[0].frame_index) / fps_src)
             FRAMES_PROCESSED.labels(feed_id=feed.feed_id, tier="1").inc()
-            raw_dets = self.detector.detect(sf.image_bgr)
+            raw_dets = self.detector.detect(sf.image_bgr, ir_hint=grayscale_flag)
             self.byte_tracker.update(
                 feed.feed_id,
                 raw_dets,
@@ -145,7 +143,7 @@ class InferencePipelineWorker:
                     ],
                 }
             )
-            if progress_cb is not None and (frame_pos == total_frames or frame_pos % 8 == 0):
+            if progress_cb is not None and (frame_pos == total_frames or frame_pos % 4 == 0):
                 pct = 35 + int(42 * frame_pos / max(total_frames, 1))
                 progress_cb(pct, f"Detecting & tracking ({frame_pos}/{total_frames} frames)...")
 
@@ -199,38 +197,8 @@ class InferencePipelineWorker:
                     object_store=self.object_store,
                 )
 
-        # Build frame -> finalized box map so video overlay matches unified track IDs (Person-1, Car-1)
-        boxes_by_frame: dict[int, list[dict[str, Any]]] = {}
-        for trk in tracks:
-            for pt in trk.trajectory:
-                boxes_by_frame.setdefault(int(pt["frame_index"]), []).append(
-                    {
-                        "label": trk.label,
-                        "track_id": trk.track_id,
-                        "bbox_norm": pt["bbox_norm"],
-                        "confidence": pt["confidence"],
-                    }
-                )
-
         annotated_key = f"clips/{site.site_id}/{feed.feed_id}/{clip_id}_annotated.mp4"
-        annotated_frames: list[tuple[int, Any, Any]] = []
-        zone_polys = [z.polygon_norm for z in feed.zones]
-        for sf in sampled_frames:
-            t_sec = max(0.0, (sf.frame_index - sampled_frames[0].frame_index) / fps_src)
-            frame_ents = boxes_by_frame.get(sf.frame_index, [])
-            ann_img = draw_frame_annotations(
-                sf.image_bgr,
-                frame_ents,
-                zones=zone_polys,
-                caption=f"{feed.name} | {t_sec:.1f}s | {det_model_id}",
-            )
-            annotated_frames.append((sf.frame_index, sf.timestamp, ann_img))
-
-        span_sec = max(0.5, (annotated_frames[-1][1] - annotated_frames[0][1]).total_seconds()) if len(annotated_frames) >= 2 else 1.0
-        ann_fps = max(1.0, len(annotated_frames) / span_sec)
-        annotated_clip_uri, _ann_fut = self.clip_encoder.submit_frames(
-            annotated_frames, ann_fps, self.object_store, annotated_key, f"{clip_id}_annotated", self.tmp_dir
-        )
+        annotated_clip_uri = self.object_store.build_uri(annotated_key)
         self.last_annotated_uri_by_feed[feed.feed_id] = annotated_clip_uri
 
         graph_data = build_entity_relationship_graph(
@@ -289,6 +257,46 @@ class InferencePipelineWorker:
         all_edges = aggregate_pair_edges(list(graph_data["edges"]) + list(agent_bundle.edges))
         all_timeline = list(graph_data["timeline_items"]) + list(agent_bundle.timeline_items)
         all_timeline.sort(key=lambda item: (float(item.get("t_start_sec", 0.0)), str(item.get("rel_type", ""))))
+
+        # Release retained per-track full-frame image references now that crops and pose checks finished
+        frames_bgr.clear()
+        for rec in rec_by_id.values():
+            rec.best_image_bgr = None
+
+        # Render annotations in-place over sampled frames after crops/agents complete to avoid extra 500MB copy
+        boxes_by_frame: dict[int, list[dict[str, Any]]] = {}
+        for trk in tracks:
+            for pt in trk.trajectory:
+                boxes_by_frame.setdefault(int(pt["frame_index"]), []).append(
+                    {
+                        "label": trk.label,
+                        "track_id": trk.track_id,
+                        "bbox_norm": pt["bbox_norm"],
+                        "confidence": pt["confidence"],
+                    }
+                )
+        zone_polys = [z.polygon_norm for z in feed.zones]
+        annotated_frames: list[tuple[int, Any, Any]] = []
+        for sf in sampled_frames:
+            t_sec = max(0.0, (sf.frame_index - sampled_frames[0].frame_index) / fps_src)
+            frame_ents = boxes_by_frame.get(sf.frame_index, [])
+            ann_img = draw_frame_annotations(
+                sf.image_bgr,
+                frame_ents,
+                zones=zone_polys,
+                caption=f"{feed.name} | {t_sec:.1f}s | {det_model_id}",
+                in_place=True,
+            )
+            annotated_frames.append((sf.frame_index, sf.timestamp, ann_img))
+        span_sec = max(0.5, (annotated_frames[-1][1] - annotated_frames[0][1]).total_seconds()) if len(annotated_frames) >= 2 else 1.0
+        ann_fps = max(1.0, len(annotated_frames) / span_sec)
+        annotated_clip_uri, _ann_fut = self.clip_encoder.submit_frames(
+            annotated_frames, ann_fps, self.object_store, annotated_key, f"{clip_id}_annotated", self.tmp_dir, copy_frames=False
+        )
+        if ring_buffer is not None and len(getattr(ring_buffer, "_frames", ())) > 0:
+            base_clip_uri, _kf_uris, _ring_offset_ms, _encode_fut = self.clip_encoder.submit_flush(
+                ring_buffer, self.object_store, site.site_id, feed.feed_id, clip_id, self.tmp_dir
+            )
 
         return {
             "run_id": run_id,

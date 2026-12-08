@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
-import NetworkGraphClone, { GraphEdge, GraphNode } from "./components/NetworkGraphClone";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+import type { GraphEdge, GraphNode } from "./components/NetworkGraphClone";
+
+const NetworkGraphClone = lazy(() => import("./components/NetworkGraphClone"));
 
 type MainTab = "analyze" | "graph" | "query";
 type FlowStep = 1 | 2 | 3;
@@ -813,15 +815,17 @@ export default function App() {
 
                       {/* Right Column: Interactive D3 Network Graph for THIS run_id only */}
                       <div>
-                        <NetworkGraphClone
-                          nodes={nodes}
-                          edges={edges}
-                          communities={communities}
-                          feeds={[{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }]}
-                          compact
-                          activeTimeSec={syncGraphWithTime ? videoTimeSec : null}
-                          onJumpToVideoTime={jumpVideoToMs}
-                        />
+                        <Suspense fallback={<div className="empty-state">Loading graph renderer...</div>}>
+                          <NetworkGraphClone
+                            nodes={nodes}
+                            edges={edges}
+                            communities={communities}
+                            feeds={[{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }]}
+                            compact
+                            activeTimeSec={syncGraphWithTime ? videoTimeSec : null}
+                            onJumpToVideoTime={jumpVideoToMs}
+                          />
+                        </Suspense>
                       </div>
                     </div>
 
@@ -922,13 +926,15 @@ export default function App() {
                 </div>
               )}
             </div>
-            <NetworkGraphClone
-              nodes={nodes}
-              edges={edges}
-              communities={communities}
-              feeds={runResults ? [{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }] : []}
-              activeTimeSec={null}
-            />
+            <Suspense fallback={<div className="empty-state">Loading graph renderer...</div>}>
+              <NetworkGraphClone
+                nodes={nodes}
+                edges={edges}
+                communities={communities}
+                feeds={runResults ? [{ feed_id: runResults.run.feed_id, name: runResults.run.source_name }] : []}
+                activeTimeSec={null}
+              />
+            </Suspense>
           </div>
         )}
 

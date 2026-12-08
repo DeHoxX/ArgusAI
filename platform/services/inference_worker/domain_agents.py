@@ -11,8 +11,8 @@ from typing import Any
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 import yaml
+from argus_common.onnx_utils import create_cpu_session
 from argus_common.schemas import GraphEdge, GraphNode
 
 from services.inference_worker.detectors import COCO_CLASSES
@@ -236,7 +236,7 @@ def _run_pose_posture_check(
     if not person_tracks:
         return {}, 0
 
-    sess = ort.InferenceSession(str(pose_model_path), providers=["CPUExecutionProvider"])
+    sess = create_cpu_session(pose_model_path)
     in_name = sess.get_inputs()[0].name
     node_updates: dict[str, dict[str, Any]] = {}
     horiz_count = 0

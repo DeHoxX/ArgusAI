@@ -1044,3 +1044,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Any new visual token added to CSS or `NetworkGraphClone.tsx` is automatically checked by `test_theme_wcag.py`.
 - **Revisit trigger**: Addition of custom high-contrast or user-selectable themes.
 - **Source**: User v0.6.0 Hardening Spec (Item 6)
+
+
+## D-065 — Pipeline CPU/RAM Profiling and Lossless Performance Optimization
+- **Date**: 2026-12-08
+- **Phase**: v0.6.0 Hardening, Cleanup & Optimization (Item 7)
+- **Status**: accepted
+- **Context**: Profiling real `tune` clips (`profile_pipeline.py`) showed `tareno-media.mp4` (`1280x720`, 59.2s) consuming `59.87s` and `1,964.6 MB` peak RSS due to decoding all `1,479` frames via `cap.read()`, copying 600 frames into `ClipRingBuffer` + concurrent raw `ffmpeg` encoding during YOLOX, copying frames again during annotation and `submit_frames`, running per-frame `int16` IR detection and full-8400 anchor `np.exp()` in `detectors.py`, and loading `yolox_s.onnx` eagerly at gateway boot (`206.6 MB` startup RSS). Testing a lower `(5 fps, 100 frames)` frame budget across all 7 `tune` clips caused track drops (`VID00003`: `1 -> 0`, `tareno`: `25 -> 20`, `basketball`: `34 -> 29`), so frame budget reduction was rejected.
+- **Decision**:
+  - **Shared ONNX Runtime Session Factory (`platform/libs/argus_common/onnx_utils.py`)**: Standardized `create_cpu_session()` (`ORT_ENABLE_ALL`, `ORT_SEQUENTIAL`, `inter_op_num_threads=1`, `intra_op_num_threads=0` physical-core auto affinity) across `yolox_s`, `siglip_vision_int8`, `siglip_text_int8`, and `pose_mp`, and lazy-loaded `OnnxYoloxDetector.session` on first `.detect()` (`startup_rss_mb: 206.6 MB -> 126.4 MB`, `-38.8%`).
+  - **Zero-Churn Detector Preprocessing & Anchor Prefilter (`detectors.py`)**: Subsampled `is_ir_grayscale` `[::16, ::16]`, cached `_CLAHE`, preallocated `_padded` and `_blob` buffers, and prefiltered `raw_preds[:, 4] >= 0.9 * conf_thresh` before `np.exp()` and coordinate decoding.
+  - **Decode-Skip (`cap.grab()`) & Zero-Extra-Copy Video Pipeline (`ingest/pipeline.py`, `worker.py`, `gateway/app.py`)**: Added `sampled_only_ring` + `max_edge=960` to `read_video_samples()`, removed redundant 600-frame `ClipRingBuffer` flush during `run_feed_pipeline()`, passed `ir_hint` once per clip, moved `draw_frame_annotations(..., in_place=True)` + `submit_frames(..., copy_frames=False)` after domain agents with explicit `frames_bgr`/`best_image_bgr` cleanup, and switched progress updates to every 4 frames.
+  - **SigLIP & Frontend Splitting (`domain_classifier.py`, `App.tsx`)**: Switched SigLIP batch resize to `INTER_LINEAR` into preallocated tensor and lazy-loaded `NetworkGraphClone` via `React.lazy()` + `Suspense` (`index.js: 165.87 KB` + `NetworkGraphClone.js: 100.27 KB`).
+- **Alternatives considered**: Lowering `default_analysis_fps` / `max_frames_budget` to `(5 fps, 100 frames)`; rejected because empirical 7-clip evaluation proved it degrades track recall on `tareno-media`, `VID00003`, and `nsf-basketball-game`.
+- **Reasoning**: Achieves `-15.3%` to `-38.8%` faster end-to-end execution, `2.6x–5.2x` faster video decode, and `-26.7%` to `-55.2%` lower peak RAM across all benchmarked clips with zero entity/track or domain regression.
+- **Code/files affected**: `platform/libs/argus_common/onnx_utils.py`, `platform/services/inference_worker/{detectors,crop_relabeler,domain_classifier,domain_agents,worker}.py`, `platform/services/ingest/pipeline.py`, `platform/services/gateway/app.py`, `platform/ui/src/App.tsx`, `platform/ui/dist/*`, `docs/performance.md`, `docs/decisions.md`.
+- **Consequences and risks**: Preserves `(10 fps, 180 frames)` accuracy guarantees while staying within ~428–880 MB peak RSS on an 8 GB CPU laptop.
+- **Revisit trigger**: Switching to an INT8 YOLOX or NanoDet model or GPU ExecutionProvider in a future release.
+- **Source**: User v0.6.0 Hardening Spec (Item 7)

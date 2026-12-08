@@ -44,7 +44,6 @@ from pydantic import BaseModel, Field
 from services.inference_worker.worker import InferencePipelineWorker
 from services.ingest.pipeline import (
     AsyncClipEncoderPool,
-    ClipRingBuffer,
     LiveStreamIngestor,
     read_video_samples,
 )
@@ -215,14 +214,15 @@ def run_feed_pipeline(
         cap_probe.release()
 
     _update_job(rt, job_id, "reading_frames", 20, f"Decoding video frames @ {effective_fps:.1f} fps...")
-    ring = ClipRingBuffer(max_frames=600, fps=effective_fps)
     samples = read_video_samples(
         video_path=video_path,
         site_id=site.site_id,
         feed_id=plain_feed.feed_id,
         target_fps=effective_fps,
-        ring_buffer=ring,
+        ring_buffer=None,
         use_motion_gate=False,
+        sampled_only_ring=True,
+        max_edge=960,
     )
     _update_job(
         rt,
@@ -236,7 +236,7 @@ def run_feed_pipeline(
         site,
         plain_feed,
         samples,
-        ring,
+        None,
         progress_cb=lambda pct, msg: _update_job(rt, job_id, "detecting", pct, msg),
         domain_override=domain_override,
         existing_classifier_output=existing_classifier_output,

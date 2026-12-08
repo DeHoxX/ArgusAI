@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 import cv2
 import numpy as np
 import onnxruntime as ort
+from argus_common.onnx_utils import create_cpu_session
 
 COCO_CLASSES: tuple[str, ...] = (
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
@@ -25,22 +26,25 @@ COCO_CLASSES: tuple[str, ...] = (
 
 def is_ir_grayscale(image: np.ndarray) -> bool:
     """Detect monochrome / night-IR streams stored as 1-channel or equal-channel 3-channel frames."""
-    if image.ndim == 2:
+    if image.ndim == 2 or image.shape[2] == 1:
         return True
-    if image.shape[2] == 1:
-        return True
-    b, g, r = image[:, :, 0], image[:, :, 1], image[:, :, 2]
+    # Subsample strided pixels in uint8 via cv2.absdiff to avoid allocating full-frame int16 arrays
+    sub = image[::16, ::16]
     diff = max(
-        int(np.mean(np.abs(b.astype(np.int16) - g.astype(np.int16)))),
-        int(np.mean(np.abs(g.astype(np.int16) - r.astype(np.int16)))),
+        float(cv2.absdiff(sub[:, :, 0], sub[:, :, 1]).mean()),
+        float(cv2.absdiff(sub[:, :, 1], sub[:, :, 2]).mean()),
     )
-    return diff <= 2
+    return diff <= 2.5
+
+
+_CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
 
 def prepare_ir_or_lowres_bgr(
     image: np.ndarray,
     ir_enhance: bool = True,
     upscale_min_dim: int = 280,
+    ir_hint: bool | None = None,
 ) -> tuple[np.ndarray, bool]:
     """Ensure 3-channel BGR, normalize crushed-range IR contrast gently, and upscale sub-280p frames."""
     if image.ndim == 2 or image.shape[2] == 1:
@@ -48,20 +52,19 @@ def prepare_ir_or_lowres_bgr(
         ir_flag = True
     else:
         bgr = image
-        ir_flag = is_ir_grayscale(image)
+        ir_flag = is_ir_grayscale(image) if ir_hint is None else ir_hint
 
     if ir_enhance and ir_flag:
         gray = bgr[:, :, 0]
-        p5, p95 = np.percentile(gray, [5, 95])
+        p5, p95 = np.percentile(gray[::4, ::4], [5, 95])
         if (p95 - p5) < 55.0:
-            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-            eq = clahe.apply(gray)
+            eq = _CLAHE.apply(gray)
             bgr = cv2.cvtColor(eq, cv2.COLOR_GRAY2BGR)
 
     h, w = bgr.shape[:2]
     if ir_enhance and upscale_min_dim > 0 and min(h, w) < upscale_min_dim:
         scale = float(upscale_min_dim) / max(1, min(h, w))
-        bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
+        bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_LINEAR)
     return bgr, ir_flag
 
 
@@ -142,9 +145,25 @@ class OnnxYoloxDetector:
         self.scene_object_floor = scene_object_floor
         self.foliage_floor = foliage_floor
         self.input_size = 640
-        self.session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
-        self.input_name = self.session.get_inputs()[0].name
+        self._session: ort.InferenceSession | None = None
+        self._input_name: str = "images"
         self._grids, self._expanded_strides = self._build_yolox_grids(self.input_size)
+        self._padded = np.full((self.input_size, self.input_size, 3), 114, dtype=np.uint8)
+        self._blob = np.empty((1, 3, self.input_size, self.input_size), dtype=np.float32)
+        self._last_hw: tuple[int, int] | None = None
+
+    @property
+    def session(self) -> ort.InferenceSession:
+        """Lazily initialize tuned CPU ONNX Runtime session on first inference."""
+        if self._session is None:
+            self._session = create_cpu_session(self.model_path)
+            self._input_name = self._session.get_inputs()[0].name
+        return self._session
+
+    @property
+    def input_name(self) -> str:
+        _ = self.session
+        return self._input_name
 
     @staticmethod
     def _build_yolox_grids(img_size: int) -> tuple[np.ndarray, np.ndarray]:
@@ -159,40 +178,50 @@ class OnnxYoloxDetector:
             expanded.append(np.full((*grid.shape[:2], 1), stride, dtype=np.float32))
         return np.concatenate(grids, 1).astype(np.float32), np.concatenate(expanded, 1).astype(np.float32)
 
-    def detect(self, image_bgr: np.ndarray) -> list[RawDetection]:
-        proc_bgr, is_ir = prepare_ir_or_lowres_bgr(image_bgr, ir_enhance=self.ir_enhance)
+    def detect(self, image_bgr: np.ndarray, *, ir_hint: bool | None = None) -> list[RawDetection]:
+        proc_bgr, is_ir = prepare_ir_or_lowres_bgr(image_bgr, ir_enhance=self.ir_enhance, ir_hint=ir_hint)
         orig_h, orig_w = proc_bgr.shape[:2]
         ratio = min(self.input_size / orig_h, self.input_size / orig_w)
         new_w, new_h = int(orig_w * ratio), int(orig_h * ratio)
-        resized = cv2.resize(proc_bgr, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
-        padded = np.full((self.input_size, self.input_size, 3), 114, dtype=np.uint8)
-        padded[:new_h, :new_w] = resized
+        if self._last_hw != (new_w, new_h):
+            self._padded.fill(114)
+            self._last_hw = (new_w, new_h)
+        cv2.resize(proc_bgr, (new_w, new_h), dst=self._padded[:new_h, :new_w], interpolation=cv2.INTER_LINEAR)
 
-        blob = padded.transpose(2, 0, 1)[None].astype(np.float32)
-        output = self.session.run(None, {self.input_name: blob})[0]  # [1, 8400, 85]
+        np.copyto(self._blob[0], self._padded.transpose(2, 0, 1))
+        sess = self.session
+        output = sess.run(None, {self._input_name: self._blob})[0]  # [1, 8400, 85]
 
-        preds = output[0].copy()
-        preds[:, :2] = (preds[:, :2] + self._grids[0]) * self._expanded_strides[0]
-        preds[:, 2:4] = np.exp(preds[:, 2:4]) * self._expanded_strides[0]
+        raw_preds = output[0]
+        # Prefilter anchors by objectness >= 0.9 * conf_thresh to skip exp() and class multiply on ~99% background rows
+        cand_mask = raw_preds[:, 4] >= (self.conf_thresh * 0.9)
+        if not np.any(cand_mask):
+            return []
 
-        obj_conf = preds[:, 4:5]
-        cls_scores = preds[:, 5:] * obj_conf
+        cand = raw_preds[cand_mask]
+        cand_grids = self._grids[0, cand_mask]
+        cand_strides = self._expanded_strides[0, cand_mask]
+
+        cls_scores = cand[:, 5:] * cand[:, 4:5]
         cls_ids = np.argmax(cls_scores, axis=1)
-        scores = cls_scores[np.arange(len(preds)), cls_ids]
+        scores = cls_scores[np.arange(len(cand)), cls_ids]
 
         mask = scores >= self.conf_thresh
         if not np.any(mask):
             return []
 
-        boxes_xywh = preds[mask, :4]
+        xy = (cand[mask, :2] + cand_grids[mask]) * cand_strides[mask]
+        wh = np.exp(cand[mask, 2:4]) * cand_strides[mask]
         scores_f = scores[mask]
         cls_f = cls_ids[mask]
 
-        xyxy = np.zeros_like(boxes_xywh)
-        xyxy[:, 0] = (boxes_xywh[:, 0] - boxes_xywh[:, 2] / 2) / ratio
-        xyxy[:, 1] = (boxes_xywh[:, 1] - boxes_xywh[:, 3] / 2) / ratio
-        xyxy[:, 2] = (boxes_xywh[:, 0] + boxes_xywh[:, 2] / 2) / ratio
-        xyxy[:, 3] = (boxes_xywh[:, 1] + boxes_xywh[:, 3] / 2) / ratio
+        xyxy = np.empty((len(xy), 4), dtype=np.float32)
+        half_w = wh[:, 0] * 0.5
+        half_h = wh[:, 1] * 0.5
+        xyxy[:, 0] = (xy[:, 0] - half_w) / ratio
+        xyxy[:, 1] = (xy[:, 1] - half_h) / ratio
+        xyxy[:, 2] = (xy[:, 0] + half_w) / ratio
+        xyxy[:, 3] = (xy[:, 1] + half_h) / ratio
 
         nms_boxes = [[float(b[0]), float(b[1]), float(b[2] - b[0]), float(b[3] - b[1])] for b in xyxy]
         keep = cv2.dnn.NMSBoxes(nms_boxes, scores_f.tolist(), self.conf_thresh, self.nms_thresh)
@@ -329,9 +358,9 @@ class HybridCpuDetector:
             return "yolox-s-coco"
         return "cpu-hog-motion" if self.allow_heuristic_fallback else "none"
 
-    def detect(self, image_bgr: np.ndarray) -> list[RawDetection]:
+    def detect(self, image_bgr: np.ndarray, *, ir_hint: bool | None = None) -> list[RawDetection]:
         if self.onnx_yolox is not None:
-            return self.onnx_yolox.detect(image_bgr)
+            return self.onnx_yolox.detect(image_bgr, ir_hint=ir_hint)
         if self.allow_heuristic_fallback:
             return self.fallback.detect(image_bgr)
         return []

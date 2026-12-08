@@ -195,9 +195,11 @@ def draw_frame_annotations(
     entities: list[dict[str, object]],
     zones: list[list[list[float]]] | None = None,
     caption: str = "",
+    *,
+    in_place: bool = False,
 ) -> np.ndarray:
     """Draw normalized detection boxes, track IDs, labels, confidence, and zones onto a BGR frame."""
-    canvas = image_bgr.copy()
+    canvas = image_bgr if in_place else image_bgr.copy()
     h, w = canvas.shape[:2]
 
     if zones:
@@ -316,12 +318,14 @@ class AsyncClipEncoderPool:
         clip_key: str,
         clip_id: str,
         tmp_dir: Path,
+        *,
+        copy_frames: bool = True,
     ) -> tuple[str, Future[str | None] | None]:
         """Encode an explicit list of frames (e.g. annotated full video) to H.264 MP4 asynchronously."""
         clip_uri = object_store.build_uri(clip_key)
         if not frames:
             return clip_uri, None
-        snap = [(idx, ts, img.copy()) for idx, ts, img in frames]
+        snap = [(idx, ts, img.copy()) for idx, ts, img in frames] if copy_frames else list(frames)
         if not self._slots.acquire(blocking=False):
             self.dropped_count += 1
             CLIP_ENCODE_DROPPED.inc()
@@ -339,11 +343,12 @@ class AsyncClipEncoderPool:
                 self.failed_count += 1
                 CLIP_ENCODE_FAILED.inc()
                 logger.warning(
-                    "Background annotated clip encode failed",
+                    "Background clip encode failed (events unaffected)",
                     extra={"extra_fields": {"clip_id": clip_id, "error": str(exc)}},
                 )
                 return None
             finally:
+                snap.clear()
                 self._slots.release()
                 with self._lock:
                     self._in_flight.pop(clip_uri, None)
@@ -431,6 +436,9 @@ def read_video_samples(
     motion_gate: Tier0MotionGate | None = None,
     ring_buffer: ClipRingBuffer | None = None,
     use_motion_gate: bool = True,
+    *,
+    sampled_only_ring: bool = False,
+    max_edge: int = 0,
 ) -> list[SampledFrame]:
     """Read video file, maintain ring buffer, apply optional Tier 0 gate, and return sampled frames."""
     if not video_path.exists():
@@ -445,18 +453,31 @@ def read_video_samples(
     base_ts = start_time or datetime.now(UTC)
     gate = motion_gate or Tier0MotionGate()
     sampled: list[SampledFrame] = []
+    skip_non_sampled_decode = ring_buffer is None or sampled_only_ring
 
     frame_idx = 0
     try:
         while True:
+            is_sample_step = frame_idx % step == 0
+            if skip_non_sampled_decode and not is_sample_step:
+                if not cap.grab():
+                    break
+                frame_idx += 1
+                continue
             ok, frame = cap.read()
             if not ok:
                 break
+            if max_edge > 0:
+                fh, fw = frame.shape[:2]
+                long_side = max(fh, fw)
+                if long_side > max_edge:
+                    scale = float(max_edge) / float(long_side)
+                    frame = cv2.resize(frame, (max(2, int(fw * scale)), max(2, int(fh * scale))), interpolation=cv2.INTER_AREA)
             ts = base_ts + timedelta(seconds=frame_idx / src_fps)
             if ring_buffer is not None:
                 ring_buffer.push(frame_idx, ts, frame)
 
-            if frame_idx % step == 0:
+            if is_sample_step:
                 FRAMES_PROCESSED.labels(feed_id=feed_id, tier="0").inc()
                 if use_motion_gate:
                     passed, score, hb = gate.evaluate(feed_id, frame)

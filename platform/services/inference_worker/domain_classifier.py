@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 import yaml
+from argus_common.onnx_utils import create_cpu_session
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DOMAINS_YAML = REPO_ROOT / "platform" / "registry" / "domains.yaml"
@@ -222,7 +223,7 @@ class SiglipVisionSession:
 
     def __enter__(self) -> Self:
         if self.vision_path.exists():
-            self.session = ort.InferenceSession(str(self.vision_path), providers=["CPUExecutionProvider"])
+            self.session = create_cpu_session(self.vision_path)
         return self
 
     def __exit__(
@@ -240,13 +241,12 @@ class SiglipVisionSession:
         """Encode BGR images as L2-normalized SigLIP visual embeddings."""
         if not images_bgr or self.session is None:
             return np.zeros((0, 768), dtype=np.float32)
-        batch_imgs: list[np.ndarray] = []
-        for frame in images_bgr:
+        batch = np.empty((len(images_bgr), 3, 224, 224), dtype=np.float32)
+        for idx, frame in enumerate(images_bgr):
             bgr = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR) if frame.ndim == 2 else frame
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-            rsz = cv2.resize(rgb, (224, 224), interpolation=cv2.INTER_CUBIC).astype(np.float32)
-            batch_imgs.append(((rsz / 127.5) - 1.0).transpose(2, 0, 1))
-        batch = np.stack(batch_imgs, axis=0)
+            rsz = cv2.resize(rgb, (224, 224), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+            batch[idx] = ((rsz * (1.0 / 127.5)) - 1.0).transpose(2, 0, 1)
         vis = self.session.run(["pooler_output"], {"pixel_values": batch})[0]
         return (vis / (np.linalg.norm(vis, axis=1, keepdims=True) + 1e-9)).astype(np.float32)
 
@@ -301,7 +301,7 @@ class SiglipZeroShotClassifier:
         tok.enable_padding(pad_id=1, pad_token="</s>", length=64)
         input_ids = np.array([tok.encode(p).ids for p in prompts], dtype=np.int64)
 
-        t_sess = ort.InferenceSession(str(self.text_path), providers=["CPUExecutionProvider"])
+        t_sess = create_cpu_session(self.text_path)
         try:
             txt_emb = t_sess.run(["pooler_output"], {"input_ids": input_ids})[0]
         finally:
