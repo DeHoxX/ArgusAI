@@ -1130,3 +1130,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: When visual embeddings are unavailable on legacy runs or tiny crops, active similarity renormalizes over remaining non-visual components (`visual_renormalized: true` shown transparently in evidence).
 - **Revisit trigger**: Scaling Context Maps beyond ~1,000 entities on CPU (approximate NN index or worker batching).
 - **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 3)
+
+
+## D-070 — Context Map UI Tab, Reused D3 Graph Renderer, Side-by-Side Dual Video Evidence & WCAG Contrast Compliance
+- **Date**: 2026-12-08
+- **Phase**: v0.7.0 Cross-Video Context Map (Item 4)
+- **Status**: accepted
+- **Context**: Needed a dedicated top-bar Context Map tab integrated into the existing React/D3 UI without breaking existing single-run Network Graph controls/selectors, showing distinct `Video` (square), `Concept` (diamond), and `Entity` (circle) node shapes, run multi-select + build, confidence threshold slider, concept-type/run filters, sensitive `"possible, unverified"` opt-in toggle (off by default), and side-by-side H.264 dual video evidence + 6-component table on cross-run edges.
+- **Decision**:
+  - **Reused `NetworkGraphClone.tsx`**: Extended `NetworkGraphClone` via `mode="run" | "context_map"` so physics, zoom, drag, search, N-hop ego focus, `Find Path`, pair aggregation, annotations, PNG export, and Dark/Light WCAG themes are shared cleanly. Rendered nodes inside `<g class="ng-node">` with `<rect>` (`Video`), `<polygon>` (`Concept`), and `<circle>` (`Entity`/`Zone`/`Scene`, preserving backward compatibility with existing selectors).
+  - **Concept & Dual-Clip Evidence Inspectors (`NetworkGraphClone.tsx`, `styles.css`)**: Added Concept node member inspector (confidence + `"Why"` basis + `"possible, unverified"` badge when sensitive), cross-run Edge Evidence popover showing Fused Confidence, anti-identity clarification, transparent 6-component table (`weight`, `score`, `contribution`), and side-by-side `evidence-video-a` / `evidence-video-b` `<video>` players synced to each entity's `offset_ms`.
+  - **Context Map Top-Bar Tab (`platform/ui/src/App.tsx`)**: Added `Context Map` tab with multi-select run cards, `"Build Context Map"` action (disabled cleanly if `< 2` runs selected), saved maps switcher with non-destructive `"Delete Map (Keep Videos)"`, and `"outdated"` invalidation banner naming any deleted source run.
+- **Alternatives considered**: Building a separate D3 component exclusively for Context Map; rejected so interaction fixes, Dark/Light contrast tokens, and Playwright-tested zoom/filter mechanics remain single-sourced.
+- **Reasoning**: Maximizes code reuse, guarantees WCAG AA contrast parity across Dark and Light themes (`test_theme_wcag.py`), and keeps the UI strictly analysis-only with zero alert/threat/incident language.
+- **Code/files affected**: `platform/ui/src/App.tsx`, `platform/ui/src/components/NetworkGraphClone.tsx`, `platform/ui/src/styles.css`, `docs/decisions.md`.
+- **Consequences and risks**: Dense multi-run maps with >150 edges start cleanly filtered by the `58%` default `Min strength` slider; users can lower the slider down to `42%` interactively without re-running backend computation.
+- **Revisit trigger**: Adding timeline playback synchronization across two evidence clips simultaneously.
+- **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 4)

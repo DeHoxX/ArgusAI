@@ -3,8 +3,33 @@ import type { GraphEdge, GraphNode } from "./components/NetworkGraphClone";
 
 const NetworkGraphClone = lazy(() => import("./components/NetworkGraphClone"));
 
-type MainTab = "analyze" | "graph" | "query";
+type MainTab = "analyze" | "graph" | "context_map" | "query";
 type FlowStep = 1 | 2 | 3;
+
+interface ContextMapSummary {
+  context_map_id: string;
+  name: string;
+  run_ids: string[];
+  status: "ready" | "outdated";
+  invalidated_reason?: string;
+  weights_version?: string;
+  created_at: string;
+  stats?: Record<string, number | boolean>;
+}
+
+interface ContextMapGraphPayload {
+  context_map_id: string;
+  name: string;
+  run_ids: string[];
+  status: "ready" | "outdated";
+  invalidated_reason?: string;
+  weights_version?: string;
+  created_at: string;
+  stats?: Record<string, number | boolean>;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  communities: { community_id: number; size: number }[];
+}
 
 interface DomainSubType {
   id: string;
@@ -157,6 +182,15 @@ export default function App() {
   const [rerunBusy, setRerunBusy] = useState(false);
   const [showNotApplicableAgents, setShowNotApplicableAgents] = useState(false);
 
+  // Context Map state (v0.7.0)
+  const [contextMaps, setContextMaps] = useState<ContextMapSummary[]>([]);
+  const [selectedMapRunIds, setSelectedMapRunIds] = useState<string[]>([]);
+  const [activeContextMap, setActiveContextMap] = useState<ContextMapGraphPayload | null>(null);
+  const [cmNameDraft, setCmNameDraft] = useState("");
+  const [cmBusy, setCmBusy] = useState(false);
+  const [cmError, setCmError] = useState("");
+  const [cmShowSensitive, setCmShowSensitive] = useState(false);
+
   // Step 1: Upload / Choose Video
   const [selectedVideoPath, setSelectedVideoPath] = useState("");
   const [cameraName, setCameraName] = useState("Driveway Cam");
@@ -242,6 +276,74 @@ export default function App() {
     }
   }
 
+  async function loadContextMapGraph(contextMapId: string, includeSensitive = cmShowSensitive) {
+    if (!contextMapId) return;
+    const resp = await fetch(
+      `/api/v1/context-maps/${encodeURIComponent(contextMapId)}/graph?min_confidence=0&include_sensitive=${includeSensitive ? "true" : "false"}`
+    );
+    if (resp.ok) {
+      const payload: ContextMapGraphPayload = await resp.json();
+      setActiveContextMap(payload);
+    }
+  }
+
+  async function refreshContextMapsList(preferredMapId?: string) {
+    const resp = await fetch("/api/v1/context-maps");
+    if (!resp.ok) return;
+    const list: ContextMapSummary[] = await resp.json();
+    setContextMaps(list);
+    const targetId =
+      preferredMapId ||
+      (activeContextMap && list.some((m) => m.context_map_id === activeContextMap.context_map_id)
+        ? activeContextMap.context_map_id
+        : list[0]?.context_map_id || "");
+    if (targetId) {
+      await loadContextMapGraph(targetId);
+    } else {
+      setActiveContextMap(null);
+    }
+  }
+
+  async function buildNewContextMap() {
+    if (selectedMapRunIds.length < 2) {
+      setCmError("Select at least 2 analyzed videos to compare across runs.");
+      return;
+    }
+    setCmBusy(true);
+    setCmError("");
+    try {
+      const resp = await fetch("/api/v1/context-maps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          run_ids: selectedMapRunIds,
+          name: cmNameDraft.trim() || undefined,
+          include_sensitive: true,
+        }),
+      });
+      const body = await resp.json();
+      if (!resp.ok) {
+        setCmError(body.detail || "Could not build Context Map.");
+        return;
+      }
+      setCmNameDraft("");
+      await refreshContextMapsList(body.context_map_id);
+      await loadContextMapGraph(body.context_map_id, cmShowSensitive);
+    } finally {
+      setCmBusy(false);
+    }
+  }
+
+  async function deleteSelectedContextMap(contextMapId: string) {
+    if (!contextMapId) return;
+    const resp = await fetch(`/api/v1/context-maps/${encodeURIComponent(contextMapId)}`, {
+      method: "DELETE",
+    });
+    if (!resp.ok) return;
+    setActiveContextMap(null);
+    await refreshContextMapsList();
+  }
+
   async function deleteSelectedRun(runId: string) {
     if (!runId) return;
     const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}`, {
@@ -250,6 +352,8 @@ export default function App() {
     if (!resp.ok) return;
     const nextRuns = runs.filter((r) => r.run_id !== runId);
     setRuns(nextRuns);
+    setSelectedMapRunIds((prev) => prev.filter((id) => id !== runId));
+    await refreshContextMapsList();
     if (nextRuns.length > 0) {
       await loadRunResults(nextRuns[0].run_id);
     } else {
@@ -262,10 +366,11 @@ export default function App() {
   }
 
   async function loadAll(preferredRunId?: string) {
-    const [avResp, runsResp, domResp] = await Promise.all([
+    const [avResp, runsResp, domResp, cmResp] = await Promise.all([
       fetch("/api/v1/videos/available"),
       fetch("/api/v1/runs"),
       fetch("/api/v1/domains"),
+      fetch("/api/v1/context-maps"),
     ]);
     if (domResp.ok) {
       const domBody = await domResp.json();
@@ -281,6 +386,11 @@ export default function App() {
     if (runsResp.ok) {
       const runList: AnalysisRun[] = await runsResp.json();
       setRuns(runList);
+      setSelectedMapRunIds((prev) => {
+        const valid = prev.filter((id) => runList.some((r) => r.run_id === id));
+        if (valid.length >= 2) return valid;
+        return runList.slice(0, Math.min(4, runList.length)).map((r) => r.run_id);
+      });
       const targetRunId = preferredRunId || (runList.some((r) => r.run_id === activeRunId) ? activeRunId : "") || runList[0]?.run_id || "";
       if (targetRunId) {
         await loadRunResults(targetRunId);
@@ -291,6 +401,12 @@ export default function App() {
         setEdges([]);
         setCommunities([]);
       }
+    }
+    if (cmResp.ok) {
+      const cmList: ContextMapSummary[] = await cmResp.json();
+      setContextMaps(cmList);
+      const firstId = cmList[0]?.context_map_id;
+      if (firstId) await loadContextMapGraph(firstId, cmShowSensitive);
     }
   }
 
@@ -429,6 +545,16 @@ export default function App() {
             onClick={() => setTab("graph")}
           >
             Network Graph ({nodes.length})
+          </button>
+          <button
+            data-testid="tab-context-map"
+            className={`tab ${tab === "context_map" ? "active" : ""}`}
+            onClick={() => {
+              setTab("context_map");
+              void refreshContextMapsList();
+            }}
+          >
+            Context Map ({contextMaps.length})
           </button>
           <button
             className={`tab ${tab === "query" ? "active" : ""}`}
@@ -938,7 +1064,168 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== TAB 3: ASK QUESTIONS ==================== */}
+        {/* ==================== TAB 3: CROSS-VIDEO CONTEXT MAP (v0.7.0) ==================== */}
+        {tab === "context_map" && (
+          <div style={{ display: "grid", gap: 14 }}>
+            <div className="card" data-testid="context-map-builder">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <h2 style={{ margin: "0 0 4px 0" }}>Cross-Video Context Map</h2>
+                  <p className="help-hint" style={{ margin: 0 }}>
+                    Select 2 or more analyzed videos to find shared concepts and similar object motion, appearance, or scenes across runs. Confidence values reflect visual/motion similarity only — never entity identity.
+                  </p>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input
+                    data-testid="cm-name-input"
+                    value={cmNameDraft}
+                    onChange={(e) => setCmNameDraft(e.target.value)}
+                    placeholder="Optional map label..."
+                    style={{ width: 200 }}
+                  />
+                  <button
+                    type="button"
+                    data-testid="build-context-map-btn"
+                    className="primary"
+                    disabled={cmBusy || selectedMapRunIds.length < 2}
+                    onClick={() => void buildNewContextMap()}
+                  >
+                    {cmBusy ? "Building..." : `Build Context Map (${selectedMapRunIds.length} runs)`}
+                  </button>
+                </div>
+              </div>
+
+              {runs.length < 2 ? (
+                <div className="empty-state" style={{ marginTop: 12 }} data-testid="cm-need-two-runs">
+                  Analyze at least 2 videos first in Step 1 to build a Cross-Video Context Map.
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="ghost"
+                      style={{ fontSize: 12 }}
+                      onClick={() => setSelectedMapRunIds(runs.map((r) => r.run_id))}
+                    >
+                      Select All ({runs.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      style={{ fontSize: 12 }}
+                      onClick={() => setSelectedMapRunIds([])}
+                    >
+                      Clear Selection
+                    </button>
+                    {selectedMapRunIds.length < 2 && (
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        Select at least 2 videos to build a Context Map.
+                      </span>
+                    )}
+                  </div>
+                  <div className="cm-runs-grid">
+                    {runs.map((r) => {
+                      const checked = selectedMapRunIds.includes(r.run_id);
+                      return (
+                        <label
+                          key={r.run_id}
+                          className={`cm-run-check ${checked ? "selected" : ""}`}
+                          data-testid={`cm-run-checkbox-${r.run_id}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedMapRunIds((prev) =>
+                                e.target.checked ? [...prev, r.run_id] : prev.filter((id) => id !== r.run_id)
+                              );
+                            }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 600 }}>{r.source_name}</div>
+                            <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                              {r.domain_name || "General"} · {r.entity_count} entities · {r.duration_sec.toFixed(1)}s
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {cmError && (
+                <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 6 }}>{cmError}</div>
+              )}
+            </div>
+
+            {contextMaps.length > 0 && (
+              <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 12, color: "var(--muted)" }}>Saved Context Maps:</span>
+                  <select
+                    data-testid="cm-saved-select"
+                    value={activeContextMap?.context_map_id || ""}
+                    onChange={(e) => void loadContextMapGraph(e.target.value, cmShowSensitive)}
+                  >
+                    {contextMaps.map((m) => (
+                      <option key={m.context_map_id} value={m.context_map_id}>
+                        {m.name} [{m.status === "outdated" ? "outdated" : `${m.run_ids.length} runs`}]
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {activeContextMap && (
+                  <button
+                    type="button"
+                    data-testid="delete-context-map-btn"
+                    className="ghost"
+                    style={{ fontSize: 12, color: "var(--danger)" }}
+                    onClick={() => void deleteSelectedContextMap(activeContextMap.context_map_id)}
+                  >
+                    Delete Map (Keep Videos)
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeContextMap?.status === "outdated" && (
+              <div
+                className="card"
+                data-testid="cm-outdated-banner"
+                style={{ borderColor: "var(--warn)", background: "var(--unverified-bg)" }}
+              >
+                <strong style={{ color: "var(--unverified-fg)" }}>Context Map Outdated:</strong>{" "}
+                <span>{activeContextMap.invalidated_reason || "One or more source videos were deleted."}</span>
+              </div>
+            )}
+
+            {activeContextMap ? (
+              <Suspense fallback={<div className="empty-state">Loading Context Map...</div>}>
+                <NetworkGraphClone
+                  mode="context_map"
+                  contextMapId={activeContextMap.context_map_id}
+                  nodes={activeContextMap.nodes}
+                  edges={activeContextMap.edges}
+                  communities={activeContextMap.communities}
+                  defaultMinStrength={Number(activeContextMap.stats?.default_min_confidence ?? 0.58)}
+                  showSensitiveConcepts={cmShowSensitive}
+                  onToggleSensitiveConcepts={(next) => {
+                    setCmShowSensitive(next);
+                    if (activeContextMap) void loadContextMapGraph(activeContextMap.context_map_id, next);
+                  }}
+                />
+              </Suspense>
+            ) : (
+              <div className="empty-state" data-testid="cm-empty-state">
+                No Context Map built yet. Select 2 or more analyzed videos above and click <strong>Build Context Map</strong>.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 4: ASK QUESTIONS ==================== */}
         {tab === "query" && (
           <div className="card">
             <h2 style={{ margin: "0 0 6px 0" }}>Ask Questions About This Video</h2>

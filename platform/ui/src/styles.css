@@ -436,12 +436,47 @@ button.ghost:hover { border-color: var(--border-strong); }
   top: 16px;
   width: 340px;
   max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--gold);
   border-radius: 10px;
   padding: 12px;
   z-index: 25;
   box-shadow: var(--shadow);
+}
+.ng-edge-popover.wide {
+  width: 580px;
+}
+.cm-dual-videos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+@media (max-width: 700px) {
+  .cm-dual-videos { grid-template-columns: 1fr; }
+}
+.cm-runs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.cm-run-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-elev);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.cm-run-check.selected {
+  border-color: var(--gold);
+  background: var(--gold-soft);
 }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }

@@ -4,7 +4,7 @@ import * as d3 from "d3";
 export interface GraphNode {
   node_id: string;
   run_id?: string | null;
-  node_kind: "Entity" | "Zone" | "Scene" | "Event";
+  node_kind: "Entity" | "Zone" | "Scene" | "Event" | "Video" | "Concept";
   entity_type?: string;
   label: string;
   feed_id: string;
@@ -14,6 +14,44 @@ export interface GraphNode {
   degree?: number;
   clip_count?: number;
   properties?: Record<string, unknown>;
+}
+
+export interface CrossRunEvidence {
+  run_id_a?: string;
+  run_id_b?: string;
+  source_name_a?: string;
+  source_name_b?: string;
+  clip_uri_a?: string;
+  clip_uri_b?: string;
+  offset_ms_a?: number;
+  offset_ms_b?: number;
+  window_a?: number[];
+  window_b?: number[];
+  thumbnail_uri_a?: string;
+  thumbnail_uri_b?: string;
+  entity_label_a?: string;
+  entity_label_b?: string;
+  entity_class_a?: string;
+  entity_class_b?: string;
+  components?: Record<string, number>;
+  component_breakdown?: {
+    component: string;
+    weight: number;
+    score: number;
+    weighted_contribution: number;
+    active: boolean;
+  }[];
+  shared_concepts?: {
+    concept_id: string;
+    concept_name: string;
+    confidence_a: number;
+    confidence_b: number;
+    sensitivity: string;
+    badge_text: string;
+  }[];
+  fused_confidence?: number;
+  basis?: string;
+  visual_renormalized?: boolean;
 }
 
 export interface GraphEdge {
@@ -36,6 +74,10 @@ export interface GraphEdge {
   source_system: string;
   clip_uri: string;
   frame_offset_ms: number;
+  is_cross_run?: boolean;
+  sensitivity?: string;
+  badge_text?: string;
+  evidence?: CrossRunEvidence;
 }
 
 export interface AggregatedGraphEdge extends GraphEdge {
@@ -50,9 +92,14 @@ interface NetworkGraphCloneProps {
   compact?: boolean;
   activeTimeSec?: number | null;
   onJumpToVideoTime?: (offsetMs: number) => void;
+  mode?: "run" | "context_map";
+  contextMapId?: string;
+  defaultMinStrength?: number;
+  showSensitiveConcepts?: boolean;
+  onToggleSensitiveConcepts?: (show: boolean) => void;
 }
 
-type CategoryKey = "person" | "vehicle" | "object" | "zone" | "scene";
+type CategoryKey = "person" | "vehicle" | "object" | "zone" | "scene" | "video" | "concept";
 type ColorByMode = "category" | "community" | "relationship" | "confidence";
 type SimNode = GraphNode & d3.SimulationNodeDatum;
 type SimLink = d3.SimulationLinkDatum<SimNode> & { raw: AggregatedGraphEdge; pairCurveOffset: number };
@@ -63,6 +110,8 @@ const CATEGORY_META_DARK: Record<CategoryKey, { label: string; color: string }> 
   object: { label: "Object", color: "#22c55e" },
   zone: { label: "Zone", color: "#d946ef" },
   scene: { label: "Scene / Frame", color: "#a855f7" },
+  video: { label: "Video Run", color: "#14b8a6" },
+  concept: { label: "Concept", color: "#fb7185" },
 };
 
 const CATEGORY_META_LIGHT: Record<CategoryKey, { label: string; color: string }> = {
@@ -71,6 +120,8 @@ const CATEGORY_META_LIGHT: Record<CategoryKey, { label: string; color: string }>
   object: { label: "Object", color: "#15803d" },
   zone: { label: "Zone", color: "#a21caf" },
   scene: { label: "Scene / Frame", color: "#6d28d9" },
+  video: { label: "Video Run", color: "#0f766e" },
+  concept: { label: "Concept", color: "#be123c" },
 };
 
 const CLUSTER_COLORS_DARK = ["#ef4444", "#3b82f6", "#eab308", "#22c55e", "#d946ef", "#14b8a6", "#f97316", "#8b5cf6"];
@@ -103,6 +154,12 @@ const REL_COLORS_DARK: Record<string, string> = {
   WALKS_NEAR_VEHICLE: "#f59e0b",
   ATTENDS_BEDSIDE: "#c084fc",
   CARRIES_LUGGAGE: "#4ade80",
+  SHARES_CONCEPT: "#fb7185",
+  SIMILAR_MOTION: "#38bdf8",
+  SIMILAR_APPEARANCE_ATTRIBUTES: "#a78bfa",
+  SAME_CLASS: "#eab308",
+  SIMILAR_SCENE: "#2dd4bf",
+  APPEARED_IN: "#94a3b8",
 };
 
 const REL_COLORS_LIGHT: Record<string, string> = {
@@ -132,6 +189,12 @@ const REL_COLORS_LIGHT: Record<string, string> = {
   WALKS_NEAR_VEHICLE: "#b45309",
   ATTENDS_BEDSIDE: "#7e22ce",
   CARRIES_LUGGAGE: "#15803d",
+  SHARES_CONCEPT: "#be123c",
+  SIMILAR_MOTION: "#0369a1",
+  SIMILAR_APPEARANCE_ATTRIBUTES: "#6d28d9",
+  SAME_CLASS: "#8a5205",
+  SIMILAR_SCENE: "#0f766e",
+  APPEARED_IN: "#475569",
 };
 
 const FALLBACK_REL_PALETTE_DARK = ["#38bdf8", "#a78bfa", "#fb7185", "#34d399", "#fbbf24", "#f472b6"];
@@ -167,6 +230,8 @@ function fmtMmSs(sec: number): string {
 }
 
 function classifyNode(n: GraphNode): CategoryKey {
+  if (n.node_kind === "Video") return "video";
+  if (n.node_kind === "Concept") return "concept";
   if (n.node_kind === "Zone") return "zone";
   if (n.node_kind === "Scene") return "scene";
   const t = (n.entity_type || n.label || "").toLowerCase();
@@ -212,6 +277,10 @@ export default function NetworkGraphClone({
   compact = false,
   activeTimeSec = null,
   onJumpToVideoTime,
+  mode = "run",
+  defaultMinStrength,
+  showSensitiveConcepts = false,
+  onToggleSensitiveConcepts,
 }: NetworkGraphCloneProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
@@ -225,10 +294,15 @@ export default function NetworkGraphClone({
     object: true,
     zone: true,
     scene: true,
+    video: true,
+    concept: true,
   });
+  const [hiddenConceptTypes, setHiddenConceptTypes] = useState<Record<string, boolean>>({});
+  const [hiddenRunIds, setHiddenRunIds] = useState<Record<string, boolean>>({});
   const [hiddenRelTypes, setHiddenRelTypes] = useState<Record<string, boolean>>({});
-  const [colorBy, setColorBy] = useState<ColorByMode>("relationship");
-  const [minStrength, setMinStrength] = useState(() => (edges.length > 100 ? 0.55 : 0.0));
+  const [colorBy, setColorBy] = useState<ColorByMode>(mode === "context_map" ? "category" : "relationship");
+  const initialStrength = defaultMinStrength ?? (mode === "context_map" ? 0.58 : edges.length > 100 ? 0.55 : 0.0);
+  const [minStrength, setMinStrength] = useState(initialStrength);
   const [aggregateByPair, setAggregateByPair] = useState(true);
   const [minConnections, setMinConnections] = useState(0);
   const [egoMode, setEgoMode] = useState(false);
@@ -275,12 +349,34 @@ export default function NetworkGraphClone({
 
   useEffect(() => {
     setHiddenRelTypes({});
+    setHiddenConceptTypes({});
+    setHiddenRunIds({});
     setSelectedNodeId(null);
     setSelectedEdge(null);
     setEgoMode(false);
     setPathResult(null);
-    setMinStrength(edges.length > 100 ? 0.55 : 0.0);
-  }, [edges]);
+    setMinStrength(defaultMinStrength ?? (mode === "context_map" ? 0.58 : edges.length > 100 ? 0.55 : 0.0));
+  }, [edges, defaultMinStrength, mode]);
+
+  const presentConceptTypes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of nodes) {
+      if (n.node_kind !== "Concept") continue;
+      const props = (n.properties || {}) as Record<string, unknown>;
+      const ct = String(props.concept_type || n.entity_type || "activity");
+      counts.set(ct, (counts.get(ct) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([concept_type, count]) => ({ concept_type, count }));
+  }, [nodes]);
+
+  const presentRuns = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const n of nodes) {
+      if (n.node_kind !== "Video" || !n.run_id) continue;
+      map.set(n.run_id, n.label || n.run_id);
+    }
+    return Array.from(map.entries()).map(([run_id, label]) => ({ run_id, label }));
+  }, [nodes]);
 
   // '/' keyboard shortcut focuses search input cleanly
   useEffect(() => {
@@ -301,13 +397,28 @@ export default function NetworkGraphClone({
     for (const n of nodes) {
       const cat = classifyNode(n);
       if (!activeCategories[cat]) continue;
+      const props = (n.properties || {}) as Record<string, unknown>;
+      if (n.node_kind === "Concept") {
+        if (!showSensitiveConcepts && props.sensitivity === "sensitive") continue;
+        const ct = String(props.concept_type || n.entity_type || "activity");
+        if (hiddenConceptTypes[ct]) continue;
+      }
+      if ((n.node_kind === "Video" || n.node_kind === "Entity") && n.run_id && hiddenRunIds[n.run_id]) {
+        continue;
+      }
       visibleNodesById.set(n.node_id, n);
     }
 
     const baseEdges = edges.filter((e) => {
       if (!visibleNodesById.has(e.src_id) || !visibleNodesById.has(e.dst_id)) return false;
+      if (!showSensitiveConcepts && e.sensitivity === "sensitive") return false;
       if (hiddenRelTypes[e.rel_type]) return false;
-      if (e.confidence < minStrength) return false;
+      // In Context Map mode, structural APPEARED_IN / SHARES_CONCEPT stay visible unless toggled, while cross-run edges honor minStrength slider
+      if (mode === "context_map") {
+        if (e.is_cross_run && e.confidence < minStrength) return false;
+      } else if (e.confidence < minStrength) {
+        return false;
+      }
       return true;
     });
 
@@ -384,7 +495,7 @@ export default function NetworkGraphClone({
       maxDegree: maxDeg,
       adjacency: adj,
     };
-  }, [nodes, edges, activeCategories, hiddenRelTypes, minStrength, aggregateByPair, minConnections, egoMode, selectedNodeId, hopDepth]);
+  }, [nodes, edges, activeCategories, hiddenRelTypes, hiddenConceptTypes, hiddenRunIds, showSensitiveConcepts, mode, minStrength, aggregateByPair, minConnections, egoMode, selectedNodeId, hopDepth]);
 
   const selectedNode = useMemo(
     () => filteredNodes.find((n) => n.node_id === selectedNodeId) || nodes.find((n) => n.node_id === selectedNodeId) || null,
@@ -609,21 +720,87 @@ export default function NetworkGraphClone({
       });
 
     const nodeSel = nodeGroup
-      .selectAll<SVGCircleElement, SimNode>("circle")
+      .selectAll<SVGGElement, SimNode>("g.ng-node")
       .data(simNodes)
-      .join("circle")
+      .join("g")
+      .attr("class", "ng-node")
       .attr("data-testid", "graph-node")
       .attr("data-node-id", (d) => d.node_id)
-      .attr("r", (d) => nodeRadius(d))
-      .attr("fill", (d) => nodeFill(d))
-      .attr("stroke", (d) =>
-        selectedNodeId === d.node_id || pathResult?.nodes.has(d.node_id) ? tcInit.gold : tcInit.nodeStroke
-      )
-      .attr("stroke-width", (d) => (selectedNodeId === d.node_id ? 3.2 : 1.6))
+      .attr("data-node-kind", (d) => d.node_kind)
       .attr("opacity", (d) => (isNodeHighlighted(d) ? 0.95 : 0.2))
-      .style("cursor", "pointer")
+      .style("cursor", "pointer");
+
+    nodeSel.each(function (d) {
+      const g = d3.select(this);
+      const r = nodeRadius(d);
+      const fill = nodeFill(d);
+      const isSel = selectedNodeId === d.node_id || Boolean(pathResult?.nodes.has(d.node_id));
+      const stroke = isSel ? tcInit.gold : tcInit.nodeStroke;
+      const sw = selectedNodeId === d.node_id ? 3.2 : 1.6;
+      const props = (d.properties || {}) as Record<string, unknown>;
+
+      if (d.node_kind === "Video") {
+        const s = r * 1.15;
+        g.append("rect")
+          .attr("class", "ng-node-shape")
+          .attr("x", -s)
+          .attr("y", -s)
+          .attr("width", s * 2)
+          .attr("height", s * 2)
+          .attr("rx", 4)
+          .attr("fill", fill)
+          .attr("stroke", stroke)
+          .attr("stroke-width", sw);
+      } else if (d.node_kind === "Concept") {
+        const s = r * 1.35;
+        g.append("polygon")
+          .attr("class", "ng-node-shape")
+          .attr("points", `0,${-s} ${s},0 0,${s} ${-s},0`)
+          .attr("fill", fill)
+          .attr("stroke", props.sensitivity === "sensitive" ? tcInit.warn : stroke)
+          .attr("stroke-dasharray", props.sensitivity === "sensitive" ? "3,2" : null)
+          .attr("stroke-width", props.sensitivity === "sensitive" ? 2.4 : sw);
+      } else {
+        g.append("circle")
+          .attr("class", "ng-node-shape")
+          .attr("r", r)
+          .attr("fill", fill)
+          .attr("stroke", stroke)
+          .attr("stroke-width", sw);
+      }
+    });
+
+    nodeSel
       .on("mouseenter", (event, d) => {
         const props = (d.properties || {}) as Record<string, unknown>;
+        if (d.node_kind === "Video") {
+          setHoverInfo({
+            x: event.clientX + 12,
+            y: event.clientY + 12,
+            title: shortNodeLabel(d),
+            lines: [
+              `Video · Domain: ${String(props.domain_name || props.domain_id || "general")}`,
+              `Sub-type: ${String(props.sub_type_name || props.sub_type || "general")}`,
+              `Entities: ${String(props.entity_count ?? 0)} · Duration: ${typeof props.duration_sec === "number" ? `${props.duration_sec.toFixed(1)}s` : "?"}`,
+              "Click to inspect clip summary",
+            ],
+          });
+          return;
+        }
+        if (d.node_kind === "Concept") {
+          const badge = String(props.badge_text || "");
+          setHoverInfo({
+            x: event.clientX + 12,
+            y: event.clientY + 12,
+            title: shortNodeLabel(d) + (badge ? ` [${badge}]` : ""),
+            lines: [
+              `Concept · Type: ${String(props.concept_type || d.entity_type || "activity")}`,
+              `Linked across ${String(props.run_count ?? 1)} video(s), ${String(props.member_count ?? 0)} entity/entities`,
+              "Click to list matching entities & why",
+            ],
+          });
+          return;
+        }
         const fs = typeof props.first_seen_sec === "number" ? fmtMmSs(props.first_seen_sec) : "";
         const ls = typeof props.last_seen_sec === "number" ? fmtMmSs(props.last_seen_sec) : "";
         const dur = typeof props.duration_sec === "number" ? `${props.duration_sec.toFixed(1)}s` : "";
@@ -663,7 +840,7 @@ export default function NetworkGraphClone({
       });
 
     const drag = d3
-      .drag<SVGCircleElement, SimNode>()
+      .drag<SVGGElement, SimNode>()
       .on("start", (event, d) => {
         if (!event.active) simulation.alphaTarget(0.25).restart();
         d.fx = d.x;
@@ -731,7 +908,7 @@ export default function NetworkGraphClone({
       };
       linkSel.attr("d", linkPath);
       linkHitSel.attr("d", linkPath);
-      nodeSel.attr("cx", (d) => d.x ?? 0).attr("cy", (d) => d.y ?? 0);
+      nodeSel.attr("transform", (d) => `translate(${d.x ?? 0},${d.y ?? 0})`);
       labelSel.attr("x", (d) => d.x ?? 0).attr("y", (d) => d.y ?? 0);
 
       // Louvain community convex hulls when Community color mode or Annotations are enabled
@@ -820,23 +997,23 @@ export default function NetworkGraphClone({
         return edgeStrokeColor(d.raw.confidence, isLightTheme);
       });
 
-    svg.selectAll<SVGCircleElement, SimNode>(".ng-nodes circle")
-      .attr("fill", (d) => {
-        if (!d) return tc.mutedEdge;
-        if (colorBy === "community") return tc.clusters[(d.community_id ?? 0) % tc.clusters.length];
-        if (colorBy === "confidence") {
-          const tier = strengthTier(d.confidence);
-          return tier === "strong" ? tc.gold : tier === "moderate" ? tc.blue : tc.weakEdge;
-        }
-        if (colorBy === "relationship") {
-          const firstLink = adjacency.get(d.node_id)?.[0]?.edge.rel_type;
-          return firstLink ? relTypeColor(firstLink, isLightTheme) : tc.mutedEdge;
-        }
-        return tc.categories[classifyNode(d)].color;
-      })
-      .attr("stroke", (d) =>
-        d && (selectedNodeId === d.node_id || pathResult?.nodes.has(d.node_id)) ? tc.gold : tc.nodeStroke
-      );
+    svg.selectAll<SVGGElement, SimNode>(".ng-nodes g.ng-node").each(function (d) {
+      if (!d) return;
+      const g = d3.select(this);
+      let fill = tc.categories[classifyNode(d)].color;
+      if (colorBy === "community") fill = tc.clusters[(d.community_id ?? 0) % tc.clusters.length];
+      else if (colorBy === "confidence") {
+        const tier = strengthTier(d.confidence);
+        fill = tier === "strong" ? tc.gold : tier === "moderate" ? tc.blue : tc.weakEdge;
+      } else if (colorBy === "relationship") {
+        const firstLink = adjacency.get(d.node_id)?.[0]?.edge.rel_type;
+        fill = firstLink ? relTypeColor(firstLink, isLightTheme) : tc.mutedEdge;
+      }
+      const isSel = selectedNodeId === d.node_id || Boolean(pathResult?.nodes.has(d.node_id));
+      g.select(".ng-node-shape")
+        .attr("fill", fill)
+        .attr("stroke", isSel ? tc.gold : tc.nodeStroke);
+    });
 
     svg.selectAll<SVGTextElement, SimNode>(".ng-labels text")
       .attr("fill", tc.labelFill)
@@ -878,7 +1055,7 @@ export default function NetworkGraphClone({
         if (activeTimeSec != null) return activeEdge(d.raw) ? 0.95 : 0.18;
         return strengthTier(d.raw.confidence) === "weak" ? 0.35 : 0.68;
       });
-    svg.selectAll<SVGCircleElement, GraphNode>(".ng-nodes circle")
+    svg.selectAll<SVGGElement, GraphNode>(".ng-nodes g.ng-node")
       .attr("opacity", (d) =>
         selectedNodeId
           ? (directNeighbors.has(d.node_id) ? 0.96 : 0.22)
@@ -949,9 +1126,11 @@ export default function NetworkGraphClone({
       {/* Top Graph Header */}
       <div className="ng-header">
         <div>
-          <h2 className="ng-title">Network Graph</h2>
+          <h2 className="ng-title">{mode === "context_map" ? "Cross-Video Context Map" : "Network Graph"}</h2>
           <div className="ng-sub">
-            Click a node or connection line for details. Double-click a node to focus its network. Scroll to zoom.
+            {mode === "context_map"
+              ? "Cross-run links compare appearance, motion, and shared concepts (never identity). Click any link for side-by-side clip evidence."
+              : "Click a node or connection line for details. Double-click a node to focus its network. Scroll to zoom."}
           </div>
         </div>
 
@@ -1013,7 +1192,28 @@ export default function NetworkGraphClone({
             <span className="ng-leg-item"><span className="ng-leg-line strong" /> Strong</span>
             <span className="ng-leg-item"><span className="ng-leg-line moderate" /> Moderate</span>
             <span className="ng-leg-item"><span className="ng-leg-line weak" /> Weak</span>
+            {mode === "context_map" && (
+              <>
+                <span className="ng-leg-item" data-testid="legend-shape-video" title="Analyzed Video Run">■ Video</span>
+                <span className="ng-leg-item" data-testid="legend-shape-concept" title="Shared Concept">◆ Concept</span>
+                <span className="ng-leg-item" data-testid="legend-shape-entity" title="Tracked Entity">● Entity</span>
+              </>
+            )}
           </div>
+
+          {mode === "context_map" && onToggleSensitiveConcepts && (
+            <label
+              data-testid="toggle-sensitive-concepts"
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)", cursor: "pointer" }}
+            >
+              <input
+                type="checkbox"
+                checked={showSensitiveConcepts}
+                onChange={(e) => onToggleSensitiveConcepts(e.target.checked)}
+              />
+              <span>Show possible/unverified concepts</span>
+            </label>
+          )}
 
           {pathFindingFrom && (
             <span className="badge unverified">Path Finding: Click target node</span>
@@ -1100,6 +1300,44 @@ export default function NetworkGraphClone({
               );
             })}
           </div>
+
+          {presentConceptTypes.length > 0 && (
+            <div data-testid="concept-type-filter-pills" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>Concept types:</span>
+              {presentConceptTypes.map((ct) => {
+                const on = !hiddenConceptTypes[ct.concept_type];
+                return (
+                  <button
+                    key={ct.concept_type}
+                    type="button"
+                    className={`ng-cat-pill ${on ? "active" : ""}`}
+                    onClick={() => setHiddenConceptTypes((p) => ({ ...p, [ct.concept_type]: !p[ct.concept_type] }))}
+                  >
+                    ◆ {ct.concept_type.replace(/_/g, " ")} ({ct.count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {presentRuns.length > 0 && (
+            <div data-testid="run-filter-pills" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>Videos in map:</span>
+              {presentRuns.map((rp) => {
+                const on = !hiddenRunIds[rp.run_id];
+                return (
+                  <button
+                    key={rp.run_id}
+                    type="button"
+                    className={`ng-cat-pill ${on ? "active" : ""}`}
+                    onClick={() => setHiddenRunIds((p) => ({ ...p, [rp.run_id]: !p[rp.run_id] }))}
+                  >
+                    ■ {rp.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {presentRelTypes.length > 0 && (
             <div data-testid="edge-type-filter-pills" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
@@ -1252,7 +1490,47 @@ export default function NetworkGraphClone({
             </div>
 
             {(() => {
-              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score", "trajectory"]);
+              if (selectedNode.node_kind === "Concept") {
+                const members = Array.isArray(props.members)
+                  ? (props.members as {
+                      node_id: string;
+                      label: string;
+                      source_name: string;
+                      confidence: number;
+                      basis: string;
+                      badge_text?: string;
+                      thumbnail_uri?: string;
+                      clip_uri?: string;
+                      offset_ms?: number;
+                    }[])
+                  : [];
+                return (
+                  <div className="card" data-testid="concept-members-inspector" style={{ padding: 8, background: "var(--panel-elev)", fontSize: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <strong style={{ fontSize: 11, letterSpacing: "0.06em", color: "var(--muted)" }}>
+                        CONCEPT MATCHES ({members.length})
+                      </strong>
+                      {typeof props.badge_text === "string" && props.badge_text && (
+                        <span className="badge unverified">{props.badge_text}</span>
+                      )}
+                    </div>
+                    <div style={{ display: "grid", gap: 6, maxHeight: 240, overflowY: "auto" }}>
+                      {members.map((m, idx) => (
+                        <div key={`${m.node_id}-${idx}`} style={{ padding: "6px 8px", borderRadius: 6, background: "var(--panel)", border: "1px solid var(--border)" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 6, fontWeight: 600 }}>
+                            <span>{m.label}</span>
+                            <span style={{ color: "var(--gold)" }}>{Math.round(m.confidence * 100)}%</span>
+                          </div>
+                          <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+                            Why: <code>{m.basis}</code>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score", "trajectory", "members", "motion", "appearance", "relations", "concept_scores", "run_concepts", "class_counts", "clip_uri"]);
               const domAttrs = Object.entries(props).filter(([k, v]) => !skipKeys.has(k) && v !== null && v !== undefined && v !== "");
               if (domAttrs.length === 0) return null;
               return (
@@ -1367,13 +1645,23 @@ export default function NetworkGraphClone({
             <svg ref={svgRef} className="ng-canvas-svg" />
           )}
 
-          {/* Edge Evidence Popover with Playable H.264 Clip */}
+          {/* Edge Evidence Popover with Playable H.264 Clip (or Side-by-Side Dual Clips for Cross-Run Links) */}
           {selectedEdge && (
-            <div className="ng-edge-popover" data-testid="edge-detail-panel">
+            <div
+              className={`ng-edge-popover ${selectedEdge.evidence?.clip_uri_b ? "wide" : ""}`}
+              data-testid="edge-detail-panel"
+            >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                <strong style={{ color: "var(--gold)", fontSize: 13 }}>Connection Evidence</strong>
+                <strong style={{ color: "var(--gold)", fontSize: 13 }}>
+                  {selectedEdge.evidence?.clip_uri_b ? "Cross-Video Similarity Evidence" : "Connection Evidence"}
+                </strong>
                 <button className="ghost" style={{ padding: "2px 7px" }} onClick={() => setSelectedEdge(null)}>×</button>
               </div>
+              {selectedEdge.badge_text && (
+                <div style={{ marginBottom: 6 }}>
+                  <span className="badge unverified">{selectedEdge.badge_text}</span>
+                </div>
+              )}
               {selectedEdge.combinedRelations && selectedEdge.combinedRelations.length > 1 ? (
                 <div style={{ display: "grid", gap: 6, marginBottom: 8, maxHeight: 160, overflowY: "auto" }}>
                   <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
@@ -1382,7 +1670,7 @@ export default function NetworkGraphClone({
                   {selectedEdge.combinedRelations.map((cr) => (
                     <div key={cr.edge_id} style={{ padding: "5px 7px", borderRadius: 5, background: "var(--panel-elev)", fontSize: 11.5 }}>
                       <div>
-                        <strong>{cr.rel_type}</strong> ({strengthTier(cr.confidence)} · {(cr.confidence * 100).toFixed(0)}%) · {(cr.frame_offset_ms / 1000).toFixed(1)}s
+                        <strong>{cr.rel_type}</strong> ({strengthTier(cr.confidence)} · {(cr.confidence * 100).toFixed(0)}%) · {((cr.frame_offset_ms || 0) / 1000).toFixed(1)}s
                       </div>
                       <div style={{ color: "var(--muted)", marginTop: 2 }}>
                         Why: <code>{cr.basis}</code>
@@ -1394,30 +1682,93 @@ export default function NetworkGraphClone({
                 <>
                   <div style={{ fontSize: 12, marginBottom: 4 }}>
                     <strong>{selectedEdge.rel_type}</strong> ({strengthTier(selectedEdge.confidence)} · {(selectedEdge.confidence * 100).toFixed(0)}%)
+                    {selectedEdge.is_cross_run && (
+                      <span style={{ marginLeft: 8, fontSize: 11, color: "var(--muted)" }}>
+                        Similarity score only (never asserts same entity)
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
                     Why: <code>{selectedEdge.basis}</code>
                   </div>
                 </>
               )}
-              <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
-                Time: <strong>{(selectedEdge.frame_offset_ms / 1000).toFixed(1)}s</strong>
-                {selectedEdge.duration_sec ? ` · Duration: ${selectedEdge.duration_sec.toFixed(1)}s` : ""}
-                {selectedEdge.observation_count ? ` · Count: ${selectedEdge.observation_count}` : ""}
-                {selectedEdge.time_ranges && selectedEdge.time_ranges.length > 0 && (
-                  <div>Windows: {selectedEdge.time_ranges.map((r) => `${fmtMmSs(r[0])}–${fmtMmSs(r[1])}`).join(", ")}</div>
-                )}
-                {selectedEdge.clip_uri && (
-                  <div style={{ wordBreak: "break-all" }}>Clip: <code>{selectedEdge.clip_uri}</code></div>
-                )}
-              </div>
-              {selectedEdge.clip_uri && (
-                <video
-                  data-testid="evidence-video"
-                  controls
-                  autoPlay
-                  src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}`}
-                />
+
+              {selectedEdge.evidence?.component_breakdown && selectedEdge.evidence.component_breakdown.length > 0 && (
+                <div style={{ marginBottom: 8 }} data-testid="cross-edge-component-table">
+                  <table style={{ fontSize: 11 }}>
+                    <thead>
+                      <tr><th>Component</th><th>Weight</th><th>Score</th><th>Contrib</th></tr>
+                    </thead>
+                    <tbody>
+                      {selectedEdge.evidence.component_breakdown.map((row) => (
+                        <tr key={row.component}>
+                          <td><code>{row.component}</code></td>
+                          <td>{row.weight.toFixed(2)}</td>
+                          <td>{row.active ? `${Math.round(row.score * 100)}%` : "n/a"}</td>
+                          <td>{row.active ? `${Math.round(row.weighted_contribution * 100)}%` : "renorm"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {selectedEdge.evidence?.clip_uri_a && selectedEdge.evidence?.clip_uri_b ? (
+                <div className="cm-dual-videos" data-testid="dual-evidence-videos">
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
+                      A: {selectedEdge.evidence.entity_label_a} ({selectedEdge.evidence.source_name_a}) · {((selectedEdge.evidence.offset_ms_a || 0) / 1000).toFixed(1)}s
+                    </div>
+                    <video
+                      data-testid="evidence-video-a"
+                      controls
+                      muted
+                      src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.evidence.clip_uri_a)}`}
+                      onLoadedMetadata={(ev) => {
+                        const offset = (selectedEdge.evidence?.offset_ms_a || 0) / 1000;
+                        if (offset > 0) ev.currentTarget.currentTime = offset;
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
+                      B: {selectedEdge.evidence.entity_label_b} ({selectedEdge.evidence.source_name_b}) · {((selectedEdge.evidence.offset_ms_b || 0) / 1000).toFixed(1)}s
+                    </div>
+                    <video
+                      data-testid="evidence-video-b"
+                      controls
+                      muted
+                      src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.evidence.clip_uri_b)}`}
+                      onLoadedMetadata={(ev) => {
+                        const offset = (selectedEdge.evidence?.offset_ms_b || 0) / 1000;
+                        if (offset > 0) ev.currentTarget.currentTime = offset;
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
+                    Time: <strong>{((selectedEdge.frame_offset_ms || 0) / 1000).toFixed(1)}s</strong>
+                    {selectedEdge.duration_sec ? ` · Duration: ${selectedEdge.duration_sec.toFixed(1)}s` : ""}
+                    {selectedEdge.observation_count ? ` · Count: ${selectedEdge.observation_count}` : ""}
+                    {selectedEdge.time_ranges && selectedEdge.time_ranges.length > 0 && (
+                      <div>Windows: {selectedEdge.time_ranges.map((r) => `${fmtMmSs(r[0])}–${fmtMmSs(r[1])}`).join(", ")}</div>
+                    )}
+                    {selectedEdge.clip_uri && (
+                      <div style={{ wordBreak: "break-all" }}>Clip: <code>{selectedEdge.clip_uri}</code></div>
+                    )}
+                  </div>
+                  {selectedEdge.clip_uri && (
+                    <video
+                      data-testid="evidence-video"
+                      controls
+                      autoPlay
+                      src={`/api/v1/evidence/clips?uri=${encodeURIComponent(selectedEdge.clip_uri)}`}
+                    />
+                  )}
+                </>
               )}
             </div>
           )}
