@@ -2,6 +2,15 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.7.0] - 2026-12-08 (Cross-Video Context Map & Concept Probes)
+
+### Added & Changed
+- **Compact Entity & Run Fingerprints (`D-067`)**: Added `EntityFingerprint` & `RunFingerprint` (`schema_version="1.0"`, motion trajectories, face-excluded torso/lower HSV appearance histograms, posture geometry, float16 base64 SigLIP embeddings ~`4.2 KB`/entity) persisted in SQLite WAL with lazy backfill (`ensure_run_fingerprints`) and automatic `outdated` Context Map invalidation when source runs are deleted.
+- **Declarative Concept Registry & Sensitive Probe Guardrails (`D-068`)**: Added [`platform/registry/concepts.yaml`](platform/registry/concepts.yaml) (`23` concepts across objects, handheld items, activities, relation patterns, and scenes) validated by [`catalog/schemas/concepts.schema.json`](catalog/schemas/concepts.schema.json) and `argus_common.contrib_cli`; gated `sensitivity: sensitive` probes (`person_holding_weapon_like_object`) on BOTH SigLIP margin and geometric partner agreement, badged `"possible, unverified"` cleanly without false weapon-detector claims.
+- **Cross-Run Similarity Engine, YAML Weights & Context Map API (`D-069`)**: Added [`platform/registry/context_map_weights.yaml`](platform/registry/context_map_weights.yaml) + `platform/services/inference_worker/context_map.py` (vectorized float16 cosine + 6-component fusion strictly across `run_i != run_j`, anti-identity enforcement banning `SAME_PERSON`/`SAME_VEHICLE`, top-k pruning, `SIMILAR_SCENE`, and `240` entities built in `9.97 s`) plus Gateway `/api/v1/concepts` and `/api/v1/context-maps*` endpoints.
+- **Context Map UI Tab & Side-by-Side Evidence Player (`D-070`)**: Reused [`NetworkGraphClone.tsx`](platform/ui/src/components/NetworkGraphClone.tsx) in the new top-bar `Context Map` tab with `Video` (square), `Concept` (diamond), and `Entity` (circle) nodes, run multi-select & build, confidence slider, concept/run filters, `"Show possible/unverified concepts"` toggle (off by default), and dual H.264 `<video>` comparison + component breakdown popover across Dark and Light WCAG AA themes.
+- **Pair-Set Evaluation & ±20% Sensitivity Sweep (`D-071`)**: Added [`evals/context_map_pairs.yaml`](evals/context_map_pairs.yaml) and [`scripts/eval_context_map.py`](scripts/eval_context_map.py) (`tune` `1.00/1.00`, frozen `held_out` indicative `0.667/0.667`, `0/98` sensitive probe FPs on `14` benign clips) plus [`docs/context-map-spec.md`](docs/context-map-spec.md) and [`docs/performance.md`](docs/performance.md) updates (`+0.10%–0.17%` fingerprint+concept step overhead).
+
 ## [0.6.0] - 2026-12-08 (Hardening, Cleanup, Optimization, VLM Removal & WCAG Themes)
 
 ### Added, Removed & Changed

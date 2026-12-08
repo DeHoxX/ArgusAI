@@ -1,4 +1,4 @@
-# Architecture & Honest Component Status (`v0.6.0`)
+# Architecture & Honest Component Status (`v0.7.0`)
 
 ## Embedded Local Data Stack (No Docker)
 - **Registry, Runs & Users**: SQLite WAL (`argus_common.storage.StateStore`).

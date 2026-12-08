@@ -421,7 +421,7 @@ def _ensure_roles(rt: ArgusRuntime, caller: dict[str, Any], *allowed_roles: str)
 def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     """Create configured FastAPI application."""
     rt = runtime or build_runtime()
-    app = FastAPI(title="Argus Video Intelligence Gateway", version="0.6.0")
+    app = FastAPI(title="Argus Video Intelligence Gateway", version="0.7.0")
     app.state.runtime = rt
 
     app.add_middleware(

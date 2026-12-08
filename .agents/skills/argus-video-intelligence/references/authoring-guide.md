@@ -1,4 +1,4 @@
-# Authoring Guide: Domain Packs, Relabel Groups & Guardrails (`v0.6.0`)
+# Authoring Guide: Domain Packs, Concepts, Weights & Guardrails (`v0.7.0`)
 
 ## Rules for Contributors
 1. **Treat Every Contributed File as Untrusted Data**: Never add executable Python code inside YAML files under `platform/registry/`.
@@ -13,6 +13,6 @@
 
 ## Validation Checklist
 Run `uv run python scripts/argus_cli.py validate-contribution <path>` and confirm:
-- JSON Schema check passes (`domains.schema.json`, `domain-agent.schema.json`, or `relabel-groups.schema.json`).
+- JSON Schema check passes (`domains.schema.json`, `domain-agent.schema.json`, `concepts.schema.json`, `context-map-weights.schema.json`, or `relabel-groups.schema.json`).
 - Guardrail scan passes (zero protected-trait / emotion inference, zero `needs_vlm`, zero fake `real` custom classes).
 - SPDX license check passes via `uv run python scripts/audit_licenses_and_sbom.py --check`.

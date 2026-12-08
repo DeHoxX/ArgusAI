@@ -68,3 +68,37 @@ Baseline per-stage profiling (`profile_pipeline.py`) across representative real 
 | | Entities / Domain | `6` / `traffic_road` | `6` / `traffic_road` | Identical |
 
 > **Note on Frame Sampling Budget Fidelity**: Empirical testing across all 7 `tune` clips showed that lowering `default_analysis_fps` / `max_frames_budget` from `(10 fps, 180 frames)` to `(5 fps, 100 frames)` reduced recall on `VID00003-20100701-2204.avi` (`1 -> 0` tracks), `tareno-media.mp4` (`25 -> 20` tracks), and `nsf-basketball-game.webm` (`34 -> 29` tracks). Consequently, the `(10 fps, 180 frames)` sampling budget was preserved intentionally (`D-065`) so all speedups and memory reductions are 100% lossless.
+
+---
+
+## 4. v0.7.0 Context Map & Fingerprint Overhead (`D-067..D-071`)
+
+Measured on the same Windows 11 CPU-only workstation (`8` logical cores / `8.42 GB` physical RAM) after adding compact fingerprint extraction, concept probe evaluation, and Context Map persistence:
+
+### Upload -> Results Incremental Fingerprint & Concept Overhead
+Reusing the open `SiglipVisionSession` and pre-cached text embeddings (`siglip_concept_text_embs.npz`):
+
+| Clip | Total Pipeline Time | Fingerprint + Concepts Time | Incremental Overhead |
+|---|---:|---:|---:|
+| `8MP-4K-Dahua-SnapYT.App.mp4` (`2` entities) | `17.56 s` | `0.030 s` | **+0.17%** |
+| `store-aisle-detection.mp4` (`9` entities) | `32.07 s` | `0.031 s` | **+0.10%** |
+| `tareno-media.mp4` (`25` entities) | `40.01 s` | `0.039 s` | **+0.10%** |
+
+### SQLite WAL Storage Footprint (`entity_fingerprints` / `run_fingerprints` / `context_maps`)
+
+| Artifact | Sample Count | Avg Size per Record |
+|---|---:|---:|
+| `entity_fingerprints` (`768`-dim float16 b64 + histograms + motion + concepts) | `11` entities | **`4,259.6 bytes` (~`4.2 KB`)** |
+| `run_fingerprints` (`768`-dim float16 b64 scene + domain + run concepts) | `2` runs | **`2,693.0 bytes` (~`2.6 KB`)** |
+| `context_maps` (2-clip persisted Context Map) | `1` map | **`76,524 bytes` (~`74.7 KB`)** |
+
+### Context Map Build Latency & Scale Ceiling (`benchmark_context_map_scale`)
+
+| Scenario | Runs | Entities | Build Time | Traced Peak RAM | Cross-Entity Edges |
+|---|---:|---:|---:|---:|---:|
+| 2 real clips (Dahua + Store Aisle) | `2` | `11` | **`27.87 ms`** | **`0.42 MB`** | Pairwise |
+| Synthetic Scale Tier 1 | `2` | `60` | `385.35 ms` | `1.27 MB` | `90` |
+| Synthetic Scale Tier 2 | `4` | `120` | `2,281.28 ms` | `2.84 MB` | `225` |
+| **Max Under 10 s Target** | **`8`** | **`240`** | **`9,966.28 ms`** | **`5.92 MB`** | **`400` (cap)** |
+| Over 10 s Reference | `12` | `360` | `24,812.31 ms` | `8.84 MB` | `400` (cap) |
+

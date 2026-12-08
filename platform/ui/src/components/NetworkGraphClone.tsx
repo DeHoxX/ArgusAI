@@ -1592,10 +1592,11 @@ export default function NetworkGraphClone({
                   <div
                     key={edge.edge_id}
                     className="ng-conn-row"
+                    data-cross-run={edge.is_cross_run ? "true" : "false"}
                     style={{ alignItems: "flex-start", flexDirection: "column", gap: 4 }}
                     onClick={() => {
                       setSelectedEdge(edge);
-                      if (onJumpToVideoTime) onJumpToVideoTime(edge.frame_offset_ms);
+                      if (onJumpToVideoTime && edge.frame_offset_ms >= 0) onJumpToVideoTime(edge.frame_offset_ms);
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
@@ -1606,7 +1607,16 @@ export default function NetworkGraphClone({
                     </div>
                     <div style={{ fontSize: 11, color: "var(--muted)", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                       <span className="badge" style={{ padding: "1px 6px", fontSize: 10 }}>{edge.rel_type}</span>
-                      <span>{(edge.frame_offset_ms / 1000).toFixed(1)}s</span>
+                      {edge.is_cross_run && (
+                        <span className="badge" style={{ padding: "1px 6px", fontSize: 10, borderColor: "var(--gold)", color: "var(--gold)" }}>
+                          Cross-Video
+                        </span>
+                      )}
+                      <span>
+                        {edge.is_cross_run
+                          ? `${Math.round(edge.confidence * 100)}% sim`
+                          : `${((edge.frame_offset_ms || 0) / 1000).toFixed(1)}s`}
+                      </span>
                       {edge.observation_count && edge.observation_count > 1 && <span>({edge.observation_count}×)</span>}
                       {edge.time_ranges && edge.time_ranges.length > 0 && (
                         <span>
@@ -1620,10 +1630,10 @@ export default function NetworkGraphClone({
                         onClick={(ev) => {
                           ev.stopPropagation();
                           setSelectedEdge(edge);
-                          if (onJumpToVideoTime) onJumpToVideoTime(edge.frame_offset_ms);
+                          if (onJumpToVideoTime && edge.frame_offset_ms >= 0) onJumpToVideoTime(edge.frame_offset_ms);
                         }}
                       >
-                        Play Clip
+                        {edge.is_cross_run ? "Compare Clips" : "Play Clip"}
                       </button>
                     </div>
                     <div style={{ fontSize: 10.5, color: "var(--muted)", lineHeight: 1.3 }}>{edge.basis}</div>

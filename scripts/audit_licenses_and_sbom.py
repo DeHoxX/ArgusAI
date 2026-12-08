@@ -127,10 +127,10 @@ def run_audit(write_outputs: bool = True, check_only: bool = False) -> dict[str,
                 ]
             ),
         }
-        (REPO_ROOT / "docs" / "sbom-0.6.0.cdx.json").write_text(json.dumps(sbom, indent=2), encoding="utf-8")
+        (REPO_ROOT / "docs" / "sbom-0.7.0.cdx.json").write_text(json.dumps(sbom, indent=2), encoding="utf-8")
 
         md_lines = [
-            "# Dependency & Model License Audit Report (v0.6.0)",
+            "# Dependency & Model License Audit Report (v0.7.0)",
             "",
             "Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.",
             "",

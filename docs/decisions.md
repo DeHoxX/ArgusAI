@@ -1167,3 +1167,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Pair evaluation metrics remain indicative only (`10` total clip pairs); vectorizing per-pair attribute/motion lookups before future scale targets (>500 entities) will raise the 10-second entity cap significantly.
 - **Revisit trigger**: Expanding the pair evaluation set with dedicated multi-camera public benchmarks or vectorizing Python pair loops for >500 entities under 10s.
 - **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 5)
+
+
+## D-072 — Release v0.7.0 Playwright E2E Verification, Performance Benchmarks, SBOM & Ed25519 Manifest
+- **Date**: 2026-12-08
+- **Phase**: v0.7.0 Cross-Video Context Map (Item 6)
+- **Status**: accepted
+- **Context**: Finalized Item 6 validation for Release `0.7.0`: real-UI 4-clip Playwright Context Map E2E, incremental Upload->Results & DB footprint measurements, full-suite unit/integration/security/WCAG verification, skill/contribution validation, CycloneDX SBOM generation, and Ed25519 manifest signing.
+- **Decision**:
+  - **Playwright 4-Clip Context Map E2E (`tests/e2e/test_context_map_e2e.py`)**: Verified fresh-DB sequential UI upload of 2 roadway/vehicle clips (`car-detection.mp4`, `highway-traffic.webm`) and 2 person/other clips (`8MP-4K-Dahua-SnapYT.App.mp4`, `store-aisle-detection.mp4`), Context Map build, `Video`/`Concept`/`Entity` rendering, concept member inspector, `Min strength` slider updates, cross-run edge popover with transparent 6-component table and side-by-side `evidence-video-a`/`evidence-video-b` `<video>` streams, Dark & Light theme switching, gateway restart persistence, non-destructive map deletion preserving all 4 runs, and run deletion invalidating referencing maps (`status="outdated"`, banner rendered), with zero JS console errors (`182.04s`).
+  - **Performance & DB Footprint (`docs/performance.md`)**: Measured `build_run_and_entity_fingerprints()` + `score_entity_and_run_concepts()` overhead at **`+0.030s`–`0.039s`** (`+0.10%` to `+0.17%`), average SQLite WAL record size **`4,259.6 B`** per `entity_fingerprint` and **`2,693.0 B`** per `run_fingerprint`, and 2-clip Context Map build in **`27.87 ms`** (`0.42 MB` traced RAM).
+  - **Release `v0.7.0` Bump & Signing**: Bumped version to `0.7.0` across `pyproject.toml`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/test_release_and_hygiene.py`, `README.md`, `CHANGELOG.md`, `docs/context-map-spec.md`, and `.agents/skills/argus-video-intelligence/{SKILL.md,references/*}`; regenerated `docs/sbom-0.7.0.cdx.json` and `docs/license-audit.md` (removing superseded `docs/sbom-0.6.0.cdx.json`); and signed `releases/v0.7.0-manifest.json`.
+- **Alternatives considered**: Keeping `0.6.x` patch version; rejected because Cross-Video Context Maps, Concept Registry, and new REST/UI workflows introduce substantial backwards-compatible functionality (`0.7.0`).
+- **Reasoning**: Provides full empirical, reproducible, cryptographically verifiable release evidence across unit, static hygiene, security/ethics, WCAG contrast, and live browser E2E checks.
+- **Code/files affected**: `tests/e2e/test_context_map_e2e.py`, `pyproject.toml`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/test_release_and_hygiene.py`, `README.md`, `CHANGELOG.md`, `docs/{context-map-spec.md,performance.md,sbom-0.7.0.cdx.json,license-audit.md,decisions.md}`, `.agents/skills/argus-video-intelligence/{SKILL.md,references/*}`, `releases/v0.7.0-manifest.json`.
+- **Consequences and risks**: Release v0.7.0 is ready on `main`; sensitive weapon-like probes remain benign-clip FP audited only (`0/98`) pending future public test clips.
+- **Revisit trigger**: Next minor feature release (`v0.8.0`).
+- **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 6)

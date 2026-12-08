@@ -1,8 +1,8 @@
 # Project Argus — Local Video Analysis & Relationship Graph Tool
 
-Argus is an open-source, **100% local CPU video analysis and entity-relationship graph tool** (no Docker, no VLM, no cloud requirement, no mock/synthetic output). Upload or pick a video clip and Argus detects and tracks people, vehicles, and everyday COCO-80 objects using Apache-2.0 ONNX inference (`yolox-s-coco`) and `ByteKalmanTracker`, verifies ambiguous non-person crops via lazy `SigLIP INT8`, classifies video domains across 16 declarative categories, executes requirement-gated domain & general agents, computes deterministic spatial/kinematic relationships with exact `basis` explanations, builds a chronological timeline summary from the data, and renders a pair-aggregated interactive D3 network graph synchronized with annotated H.264 video playback in both Dark and Light WCAG AA themes.
+Argus is an open-source, **100% local CPU video analysis, entity-relationship graph, and Cross-Video Context Map tool** (no Docker, no VLM, no cloud requirement, no mock/synthetic output). Upload or pick videos and Argus detects and tracks people, vehicles, and everyday COCO-80 objects using Apache-2.0 ONNX inference (`yolox-s-coco`) and `ByteKalmanTracker`, verifies eligible crops via lazy `SigLIP INT8`, classifies video domains across 16 declarative categories, executes requirement-gated domain & general agents, extracts compact float16 fingerprints and concept scores, and connects multiple analyzed videos inside a **Cross-Video Context Map** (`D-067..D-072`) with side-by-side dual H.264 clip evidence in both Dark and Light WCAG AA themes.
 
-> **Architecture & Decisions**: See [`docs/plan/`](docs/plan/00-summary.md), [`docs/performance.md`](docs/performance.md), [`docs/overfitting-audit.md`](docs/overfitting-audit.md), and [`docs/decisions.md`](docs/decisions.md).
+> **Architecture & Decisions**: See [`docs/plan/`](docs/plan/00-summary.md), [`docs/context-map-spec.md`](docs/context-map-spec.md), [`docs/performance.md`](docs/performance.md), [`docs/overfitting-audit.md`](docs/overfitting-audit.md), and [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
@@ -49,11 +49,12 @@ No Docker, Redis, Postgres, MinIO, Memgraph, DuckDB, or VLM installation require
 
 ---
 
-## Honest Status & Known Limits (`v0.6.0`)
+## Honest Status & Known Limits (`v0.7.0`)
 
 | Area | Current Status | Details & Evidence |
 | :--- | :--- | :--- |
-| **Default Pipeline** | **Analysis-Only + Hierarchical Domains (`run_id` isolated)** | `video -> cap.grab()/max_edge=960 -> yolox-s-coco ONNX -> ByteKalman + Non-Overlapping Tracklet Merger -> SigLIP INT8 Crop Relabeler -> Level 1/2 Domain Classifier -> Requirement-Gated Domain + General Agents -> Pair-Aggregated D3 Graph + Annotated H.264 MP4`. Zero VLM, zero alerts, zero mock/legacy code paths. |
+| **Default Pipeline** | **Analysis-Only + Hierarchical Domains (`run_id` isolated)** | `video -> cap.grab()/max_edge=960 -> yolox-s-coco ONNX -> ByteKalman + Non-Overlapping Tracklet Merger -> SigLIP INT8 Crop Relabeler -> Level 1/2 Domain Classifier -> Requirement-Gated Domain + General Agents -> Compact Fingerprints + Concepts -> Pair-Aggregated D3 Graph + Annotated H.264 MP4`. Zero VLM, zero alerts, zero mock/legacy code paths. |
+| **Cross-Video Context Map (`v0.7.0`)** | **Real Multi-Run Concept & Similarity Graph** | Connects `2+` runs via `Video`, `Concept`, and `Entity` nodes using `platform/registry/concepts.yaml` (`23` concepts) and `platform/registry/context_map_weights.yaml`. Strictly non-identity (`SAME_CLASS`, `SIMILAR_MOTION`, `SIMILAR_APPEARANCE_ATTRIBUTES`, `SHARES_CONCEPT`, `SIMILAR_SCENE`); side-by-side H.264 clip evidence & 6-component score breakdown; non-destructive map deletion + auto-invalidated `outdated` status on run delete. Sensitive probes (`person_holding_weapon_like_object`) use zero-shot SigLIP+geometry only (no trained weapon detector exists) and always render hidden by default as `"possible, unverified"`. See [`docs/context-map-spec.md`](docs/context-map-spec.md). |
 | **Crop Relabeling & Tracklet Merge** | **Real (`SigLIP INT8` + High-IoU Merge)** | Merges same-class non-overlapping static/re-detected fragments (`max_gap <= 10.0s, iou >= 0.55`) and verifies eligible non-person tracks (`max 24` crops/run, pre-cached text embeddings, face-blurred crops) conservatively, flagging low-margin mismatches as `unidentified object` while retaining `detector_class` provenance (`D-060`). |
 | **Hierarchical Domain Classifier** | **Real (`Apache-2.0` SigLIP INT8 + Cues)** | Lazy-loaded `SigLIP Base INT8` ONNX + COCO-80 detector/motion stats + optical flow across 15 domains + `"general"` fallback (`D-055`). Supports 1-click UI manual override & audit re-run. |
 | **Domain Agents & Gating** | **85 Declared (`71 real`, `13` custom-model gated, `1` planned)** | 16 domain/general packs (`platform/registry/domain_agents/`) run deterministic geometry & `pose_mp.onnx` checks (`16 needs_vlm` specs archived in [`docs/planned-agents.md`](docs/planned-agents.md)). Rejects protected-trait & emotion inference. |
@@ -72,8 +73,8 @@ No Docker, Redis, Postgres, MinIO, Memgraph, DuckDB, or VLM installation require
 - **Contribution CLI & Guardrails**: Validate registries/contributions via `uv run python scripts/argus_cli.py validate-contribution <path>`, and read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/clip-privacy-rules.md`](docs/clip-privacy-rules.md).
 - **Governance, Security & Release Verification**:
   - [`GOVERNANCE.md`](GOVERNANCE.md) | [`SECURITY.md`](SECURITY.md) | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | [`NOTICE`](NOTICE) | [`CHANGELOG.md`](CHANGELOG.md)
-  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.6.0.cdx.json`](docs/sbom-0.6.0.cdx.json)
-  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.6.0-manifest.json`
+  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.7.0.cdx.json`](docs/sbom-0.7.0.cdx.json)
+  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.7.0-manifest.json`
 
 > **Trademark & Naming Note**: Before launching commercial offerings, hosted services, or public brand domains under the name **"Argus"** / **"Project Argus"**, maintainers or adopters should independently verify trademark registrations and domain availability in their target jurisdictions.
 
