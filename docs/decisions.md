@@ -1222,3 +1222,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: When `vlm_enabled=true` and server is down, pipeline adds zero HTTP latency beyond a 2s `/health` check and records `"server_unreachable"` cleanly.
 - **Revisit trigger**: Expanding prompt variants (e.g. scene anomaly confirmation) or per-run VLM re-query actions.
 - **Source**: User v0.8.0 Optional Local VLM Spec (Item 2)
+
+
+## D-075 — Optional Local VLM UI Status Pill, Manual Start Helper & Side-by-Side Badges
+- **Date**: 2026-12-09
+- **Phase**: v0.8.0 Optional Local VLM (Item 3)
+- **Status**: accepted
+- **Context**: Users must see truthful VLM state (`off`, `ready (SmolVLM2-500M)`, `server unreachable`), toggle VLM persistence without restarting, see the exact manual launch command when unreachable, and view VLM text separately side-by-side with detector/SigLIP labels with per-item latency and full dark/light WCAG AA contrast.
+- **Decision**:
+  - **CSS Tokens & WCAG AA (`platform/ui/src/styles.css`, `tests/unit/test_theme_wcag.py`)**: Added `--vlm-fg`, `--vlm-bg`, `--vlm-border` in both `:root` (dark `#c4b5fd`) and `[data-theme="light"]` (`#5b21b6`) and extended `test_styles_css_tokens_meet_wcag_aa` so `--vlm-fg` is enforced at `>= 4.5:1` across all dark and light surface tokens.
+  - **Top Bar & Unreachable Helper (`platform/ui/src/App.tsx`)**: Added `data-testid="vlm-status-pill"`, `data-testid="vlm-toggle-btn"` (`POST /api/v1/vlm/config`), and `data-testid="vlm-start-helper"` displaying exact `uv run python scripts/start_vlm_server.py --port 8081` + `Check VLM Server` when unreachable.
+  - **Side-by-Side Results & Graph Inspector (`App.tsx`, `NetworkGraphClone.tsx`)**: Added `data-testid="results-vlm-panel"` and `data-testid="flashcard-vlm-box"` showing `VLM-described (SmolVLM2-500M)` badges next to system labels and latency ms on hover/display while leaving `detector_class`, `label`, `label_provenance`, `summary_text`, and edge `basis` unchanged.
+- **Alternatives considered**: Inline editing of detector labels with VLM descriptions or auto-spawning `llama-server` from UI click; rejected per strict non-overwrite and manual-server-start rules.
+- **Reasoning**: Clear visual separation prevents users from confusing small-VLM captions with deterministic tracker/SigLIP labels, and persisted server-side toggle ensures consistency across page reloads.
+- **Code/files affected**: `platform/ui/src/styles.css`, `platform/ui/src/App.tsx`, `platform/ui/src/components/NetworkGraphClone.tsx`, `tests/unit/test_theme_wcag.py`, `docs/decisions.md`.
+- **Consequences and risks**: Adds negligible CSS/TSX overhead (~3 KB bundle delta); light-mode purple token verified by WCAG test suite.
+- **Revisit trigger**: Adding additional VLM server presets or multi-crop carousel preview.
+- **Source**: User v0.8.0 Optional Local VLM Spec (Item 3)

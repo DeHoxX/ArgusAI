@@ -90,6 +90,54 @@ interface TimelineItem {
   text: string;
 }
 
+interface VlmStatusPayload {
+  enabled: boolean;
+  url: string;
+  reachable: boolean;
+  status_code: "off" | "ready" | "server_unreachable" | string;
+  status_label: string;
+  model_name: string;
+  error?: string;
+  start_command: string;
+}
+
+interface VlmKeyframeItem {
+  frame_index: number;
+  t_sec: number;
+  prompt_id: string;
+  model_name: string;
+  badge_label: string;
+  status: string;
+  raw_text: string;
+  sanitized_text: string;
+  reject_reason: string;
+  latency_ms: number;
+}
+
+interface VlmEntityItem {
+  track_id: string;
+  detector_label: string;
+  prompt_id: string;
+  model_name: string;
+  badge_label: string;
+  status: string;
+  raw_text: string;
+  sanitized_text: string;
+  reject_reason: string;
+  latency_ms: number;
+}
+
+interface VlmReportPayload {
+  enabled: boolean;
+  status: string;
+  status_label: string;
+  model_name: string;
+  error?: string;
+  keyframes?: VlmKeyframeItem[];
+  entities?: Record<string, VlmEntityItem>;
+  total_latency_ms?: number;
+}
+
 interface AnalysisRun {
   run_id: string;
   feed_id: string;
@@ -125,6 +173,7 @@ interface AnalysisRun {
   };
   domain_override?: { domain_id: string; sub_type: string; overridden_by?: string; overridden_at?: string } | null;
   agent_report?: AgentReport;
+  vlm_report?: VlmReportPayload | null;
 }
 
 interface RunResultsPayload {
@@ -181,6 +230,8 @@ export default function App() {
   const [overrideSubType, setOverrideSubType] = useState("general_scene");
   const [rerunBusy, setRerunBusy] = useState(false);
   const [showNotApplicableAgents, setShowNotApplicableAgents] = useState(false);
+  const [vlmStatus, setVlmStatus] = useState<VlmStatusPayload | null>(null);
+  const [vlmToggleBusy, setVlmToggleBusy] = useState(false);
 
   // Context Map state (v0.7.0)
   const [contextMaps, setContextMaps] = useState<ContextMapSummary[]>([]);
@@ -227,6 +278,31 @@ export default function App() {
       // Ignore storage access failures in restricted frames.
     }
   }, [theme]);
+
+  async function loadVlmStatus() {
+    const resp = await fetch("/api/v1/vlm/status");
+    if (resp.ok) {
+      setVlmStatus(await resp.json());
+    }
+  }
+
+  async function toggleVlmEnabled() {
+    if (vlmToggleBusy) return;
+    setVlmToggleBusy(true);
+    try {
+      const nextEnabled = !(vlmStatus?.enabled ?? false);
+      const resp = await fetch("/api/v1/vlm/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (resp.ok) {
+        setVlmStatus(await resp.json());
+      }
+    } finally {
+      setVlmToggleBusy(false);
+    }
+  }
 
   async function loadRunResults(runId: string) {
     if (!runId) return;
@@ -412,6 +488,7 @@ export default function App() {
 
   useEffect(() => {
     void loadAll();
+    void loadVlmStatus();
   }, []);
 
   // Poll Step 2 job progress
@@ -564,7 +641,30 @@ export default function App() {
           </button>
         </nav>
 
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span
+            data-testid="vlm-status-pill"
+            className={`vlm-pill ${
+              vlmStatus?.status_code === "ready"
+                ? "ready"
+                : vlmStatus?.status_code === "server_unreachable"
+                ? "unreachable"
+                : ""
+            }`}
+            title={vlmStatus?.error ? `${vlmStatus.url} — ${vlmStatus.error}` : vlmStatus?.url || "Optional local VLM"}
+          >
+            {vlmStatus?.status_label || "VLM: off"}
+          </span>
+          <button
+            data-testid="vlm-toggle-btn"
+            type="button"
+            className="ghost"
+            style={{ fontSize: 12 }}
+            disabled={vlmToggleBusy}
+            onClick={() => void toggleVlmEnabled()}
+          >
+            {vlmStatus?.enabled ? "Disable VLM" : "Enable VLM"}
+          </button>
           {runs.length > 0 && tab === "analyze" && flowStep !== 3 && (
             <button className="ghost" style={{ fontSize: 12 }} onClick={() => setFlowStep(3)}>
               View Latest Results ({runs.length} run{runs.length === 1 ? "" : "s"})
@@ -582,6 +682,27 @@ export default function App() {
       </header>
 
       <main className="container">
+        {vlmStatus?.status_code === "server_unreachable" && (
+          <div data-testid="vlm-start-helper" className="vlm-section" style={{ marginBottom: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <div>
+                <strong>Local VLM server unreachable</strong>{" "}
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                  ({vlmStatus.url}{vlmStatus.error ? ` · ${vlmStatus.error}` : ""})
+                </span>
+              </div>
+              <button type="button" className="ghost" style={{ fontSize: 12 }} onClick={() => void loadVlmStatus()}>
+                Check VLM Server
+              </button>
+            </div>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Start the optional local llama.cpp server manually in another terminal, then click Check VLM Server:
+            </div>
+            <code style={{ fontSize: 12, wordBreak: "break-all" }}>
+              {vlmStatus.start_command || "uv run python scripts/start_vlm_server.py --port 8081"}
+            </code>
+          </div>
+        )}
         {/* ==================== TAB 1: 3-STEP VIDEO ANALYSIS ==================== */}
         {tab === "analyze" && (
           <div>
@@ -937,6 +1058,82 @@ export default function App() {
                             </div>
                           )}
                         </div>
+
+                        {runResults.run.vlm_report?.enabled && (
+                          <div className="card" data-testid="results-vlm-panel">
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                <strong>Optional Scene Captions &amp; Entity Descriptions</strong>
+                                <span className="vlm-badge">VLM-described ({runResults.run.vlm_report.model_name || "SmolVLM2-500M"})</span>
+                              </div>
+                              <span
+                                className="badge"
+                                title={runResults.run.vlm_report.total_latency_ms != null ? `Total VLM time: ${Math.round(runResults.run.vlm_report.total_latency_ms)} ms` : undefined}
+                              >
+                                {runResults.run.vlm_report.status_label}
+                                {runResults.run.vlm_report.total_latency_ms != null
+                                  ? ` · ${Math.round(runResults.run.vlm_report.total_latency_ms)} ms`
+                                  : ""}
+                              </span>
+                            </div>
+                            <p className="help-hint" style={{ marginTop: 0 }}>
+                              Local VLM text is strictly separate from detector labels, tracker IDs, summary facts, and graph edge basis.
+                            </p>
+
+                            {runResults.run.vlm_report.error && (
+                              <div style={{ fontSize: 12, color: "var(--unverified-fg)", marginBottom: 8 }}>
+                                {runResults.run.vlm_report.status_label}: {runResults.run.vlm_report.error}
+                              </div>
+                            )}
+
+                            {(runResults.run.vlm_report.keyframes?.length || 0) > 0 && (
+                              <div style={{ display: "grid", gap: 6, marginBottom: 10 }}>
+                                {runResults.run.vlm_report.keyframes!.map((kf) => (
+                                  <div
+                                    key={`kf-${kf.frame_index}`}
+                                    className="vlm-section"
+                                    title={`Latency: ${Math.round(kf.latency_ms)} ms`}
+                                  >
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                                        <span className="badge">{fmtSec(kf.t_sec)}</span>
+                                        <span className="vlm-badge">{kf.badge_label}</span>
+                                      </div>
+                                      <span style={{ fontSize: 11, color: "var(--muted)" }}>{Math.round(kf.latency_ms)} ms</span>
+                                    </div>
+                                    <div style={{ fontSize: 12.5 }}>
+                                      {kf.sanitized_text ? kf.sanitized_text : `VLM failed for this item (${kf.reject_reason || kf.status})`}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {Object.keys(runResults.run.vlm_report.entities || {}).length > 0 && (
+                              <div style={{ display: "grid", gap: 6 }}>
+                                {Object.values(runResults.run.vlm_report.entities || {}).map((ent) => (
+                                  <div
+                                    key={`vlm-ent-${ent.track_id}`}
+                                    data-testid="results-vlm-entity-row"
+                                    className="vlm-section"
+                                    title={`Latency: ${Math.round(ent.latency_ms)} ms`}
+                                  >
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                                        <span className="badge">System: {ent.detector_label || ent.track_id}</span>
+                                        <span className="vlm-badge">{ent.badge_label}</span>
+                                      </div>
+                                      <span style={{ fontSize: 11, color: "var(--muted)" }}>{Math.round(ent.latency_ms)} ms</span>
+                                    </div>
+                                    <div style={{ fontSize: 12.5 }}>
+                                      {ent.sanitized_text ? ent.sanitized_text : `VLM failed for this item (${ent.reject_reason || ent.status})`}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Right Column: Interactive D3 Network Graph for THIS run_id only */}

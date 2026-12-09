@@ -1404,6 +1404,10 @@ export default function NetworkGraphClone({
           const durSec = typeof props.duration_sec === "number" ? props.duration_sec : null;
           const motionState = typeof props.motion_state === "string" ? props.motion_state : "";
           const frameCount = typeof props.frame_count === "number" ? props.frame_count : null;
+          const vlmDesc = typeof props.vlm_description === "string" ? props.vlm_description : "";
+          const vlmBadge = typeof props.vlm_badge_label === "string" ? props.vlm_badge_label : "VLM-described (SmolVLM2-500M)";
+          const vlmLatencyMs = typeof props.vlm_latency_ms === "number" ? props.vlm_latency_ms : null;
+          const vlmStatus = typeof props.vlm_status === "string" ? props.vlm_status : "";
           return (
           <aside className="ng-drawer" data-testid="entity-flash-card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
@@ -1449,6 +1453,27 @@ export default function NetworkGraphClone({
                 Detector class: <code>{String(props.detector_class || props.class || selectedNode.entity_type || "unknown")}</code>
                 {" · "}
                 Provenance: <code>{String(props.label_provenance || `detector: ${selectedNode.source_agent}`)}</code>
+              </div>
+            )}
+
+            {(vlmDesc || (vlmStatus && vlmStatus !== "skipped")) && (
+              <div
+                data-testid="flashcard-vlm-box"
+                className="vlm-section"
+                title={vlmLatencyMs != null ? `VLM inference latency: ${vlmLatencyMs} ms` : "Optional local VLM"}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <span className="vlm-badge">{vlmBadge}</span>
+                  {vlmLatencyMs != null && (
+                    <span style={{ fontSize: 11, color: "var(--muted)" }}>{Math.round(vlmLatencyMs)} ms</span>
+                  )}
+                </div>
+                <div style={{ fontSize: 12.5 }}>
+                  {vlmDesc ? vlmDesc : `VLM failed for this item (${vlmStatus || "unavailable"})`}
+                </div>
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                  Detector/SigLIP label: <code>{shortNodeLabel(selectedNode)}</code> (system facts unchanged)
+                </div>
               </div>
             )}
 

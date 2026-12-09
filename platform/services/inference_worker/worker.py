@@ -32,7 +32,11 @@ from services.inference_worker.domain_classifier import (
 from services.inference_worker.fingerprints import build_run_and_entity_fingerprints
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
-from services.inference_worker.vlm_client import DEFAULT_VLM_MODEL_LABEL, LocalVlmError, run_constrained_vlm_stage
+from services.inference_worker.vlm_client import (
+    DEFAULT_VLM_MODEL_LABEL,
+    LocalVlmError,
+    run_constrained_vlm_stage,
+)
 from services.ingest.pipeline import (
     AsyncClipEncoderPool,
     ClipRingBuffer,

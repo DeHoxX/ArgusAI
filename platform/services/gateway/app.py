@@ -11,7 +11,12 @@ from typing import Annotated, Any
 from urllib.parse import quote, unquote
 
 import jwt
-from argus_common.config import ArgusSettings, get_settings, validate_bind_host_and_auth, validate_loopback_vlm_url
+from argus_common.config import (
+    ArgusSettings,
+    get_settings,
+    validate_bind_host_and_auth,
+    validate_loopback_vlm_url,
+)
 from argus_common.observability import render_prometheus_metrics
 from argus_common.schemas import (
     AnalysisRunRecord,
@@ -645,7 +650,10 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
 
     @app.get("/api/v1/vlm/status")
     def get_vlm_status(_caller: AuthCaller) -> dict[str, Any]:
-        from services.inference_worker.vlm_client import DEFAULT_VLM_MODEL_LABEL, LocalLlamaVlmClient
+        from services.inference_worker.vlm_client import (
+            DEFAULT_VLM_MODEL_LABEL,
+            LocalLlamaVlmClient,
+        )
 
         enabled, url = _get_vlm_settings(rt)
         health = LocalLlamaVlmClient(url).probe_health(enabled=enabled)
@@ -663,7 +671,10 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
     @app.post("/api/v1/vlm/config")
     def configure_vlm(req: VlmConfigRequest, caller: AuthCaller) -> dict[str, Any]:
         _ensure_roles(rt, caller, "operator", "admin")
-        from services.inference_worker.vlm_client import DEFAULT_VLM_MODEL_LABEL, LocalLlamaVlmClient
+        from services.inference_worker.vlm_client import (
+            DEFAULT_VLM_MODEL_LABEL,
+            LocalLlamaVlmClient,
+        )
 
         cur_enabled, cur_url = _get_vlm_settings(rt)
         del cur_enabled

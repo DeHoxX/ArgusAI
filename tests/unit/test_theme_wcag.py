@@ -73,6 +73,9 @@ def test_styles_css_tokens_meet_wcag_aa():
             ("--sev-high-fg", panel_elev),
             ("--sev-medium-fg", panel_elev),
             ("--unverified-fg", panel_elev),
+            ("--vlm-fg", bg),
+            ("--vlm-fg", panel),
+            ("--vlm-fg", panel_elev),
             ("--graph-label", bg),
         ]
         for fg_key, surf in text_checks:

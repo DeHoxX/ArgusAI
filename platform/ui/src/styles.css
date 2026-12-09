@@ -31,6 +31,9 @@
   --graph-label: #ede8df;
   --graph-halo: #0a0908;
   --graph-node-stroke: #0a0908;
+  --vlm-fg: #c4b5fd;
+  --vlm-bg: rgba(139, 92, 246, 0.14);
+  --vlm-border: rgba(139, 92, 246, 0.55);
   --empty-bg: rgba(255, 255, 255, 0.02);
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   --blue: #3b82f6;
@@ -71,6 +74,9 @@
   --graph-label: #1c1917;
   --graph-halo: #f6f4ef;
   --graph-node-stroke: #ffffff;
+  --vlm-fg: #5b21b6;
+  --vlm-bg: rgba(109, 40, 217, 0.10);
+  --vlm-border: rgba(109, 40, 217, 0.45);
   --empty-bg: rgba(28, 25, 23, 0.02);
   --shadow: 0 8px 24px rgba(28, 25, 23, 0.14);
 }
@@ -483,3 +489,48 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
 th { color: var(--muted); font-weight: 600; font-size: 12px; }
 video { width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #000; }
+
+/* Optional Local VLM (separate from system-computed facts) */
+.vlm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vlm-fg);
+  background: var(--vlm-bg);
+  border: 1px solid var(--vlm-border);
+}
+.vlm-section {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--vlm-border);
+  background: var(--vlm-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vlm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--panel-elev);
+  color: var(--text);
+}
+.vlm-pill.ready {
+  border-color: var(--vlm-border);
+  background: var(--vlm-bg);
+  color: var(--vlm-fg);
+}
+.vlm-pill.unreachable {
+  border-color: var(--unverified-border);
+  background: var(--unverified-bg);
+  color: var(--unverified-fg);
+}
