@@ -2,7 +2,7 @@
   "manifest": {
     "schema_version": "1.0",
     "release_version": "0.8.0",
-    "generated_at": "2026-12-09T10:10:17.433844+00:00",
+    "generated_at": "2026-12-09T11:47:39.246040+00:00",
     "algorithm": "SHA-256 + Ed25519",
     "file_count": 165,
     "files": {
@@ -173,6 +173,6 @@
       "scripts/test.ps1": "a7aed60ffc1092f33d1236d364d2eacc7130f0c7ee75453b046a066dd9c84902"
     }
   },
-  "signature_b64": "cL/HdI4fo9bT6eD9DGjoV4pUzdFa+IsEWmfcFjn2s3V28ty3YHXqJVqMoC+kcAnWNka53x4QNhifDyzaLHMQCQ==",
-  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA4qqbBn3y10GfrAKnGw7GsrBFJeftwWb68SenivOEp+U=\n-----END PUBLIC KEY-----\n"
+  "signature_b64": "XXWsqvAPXYPkeEQzB1auhL3uS0FzCx2Gwr4sKcKfbaxie5QcbiSLaBAvUECeFzmOcGybI84gzfotCf8d95pgBA==",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAi+be4Wgg88Xtorwx9qMS5wp6erhSym/K3UcB4d1Y9u8=\n-----END PUBLIC KEY-----\n"
 }

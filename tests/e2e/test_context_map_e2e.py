@@ -121,8 +121,9 @@ def test_context_map_real_ui_four_clips_restart_and_delete(tmp_path: Path) -> No
             assert any("Vehicle" in lbl or "Roadway" in lbl or "Person" in lbl for lbl in concept_labels)
 
             # Click Vehicle Passing (or first Concept) node -> inspect member list
+            page.wait_for_timeout(500)
             first_concept = page.locator("[data-testid='graph-node'][data-node-kind='Concept']").first
-            first_concept.click(force=True)
+            first_concept.dispatch_event("click")
             page.wait_for_selector("[data-testid='concept-members-inspector']", timeout=8_000)
             members_text = page.locator("[data-testid='concept-members-inspector']").inner_text()
             assert "%" in members_text and "Why:" in members_text
