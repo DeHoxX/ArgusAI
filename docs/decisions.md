@@ -1239,3 +1239,23 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Adds negligible CSS/TSX overhead (~3 KB bundle delta); light-mode purple token verified by WCAG test suite.
 - **Revisit trigger**: Adding additional VLM server presets or multi-crop carousel preview.
 - **Source**: User v0.8.0 Optional Local VLM Spec (Item 3)
+
+
+## D-076 — Honest VLM Control & 14-Clip Indicative Evaluation Findings
+- **Date**: 2026-12-09
+- **Phase**: v0.8.0 Optional Local VLM (Item 4)
+- **Status**: accepted
+- **Context**: Small 500M VLMs carry hallucination risk on ambiguous or blank images; we required empirical latency, memory, control behavior, and indicative agreement across `tune` (`7` clips) and frozen `held_out` (`7` clips) before release.
+- **Decision**:
+  - **Control Results (`scripts/eval_vlm.py`)**: On uniform gray `320x240` (`Control (a)`), the scene prompt honestly answered `"The scene is devoid of any discernible objects, vehicles, people, or surroundings."`, whereas the constrained crop prompt **hallucinated `"The object is a black and white cat."`**, and on the `sigma=25` blurred real Dahua crop (`Control (b)`), **hallucinated `"The object is a black and white dog."`**. This confirms small VLM crop descriptions must remain clearly badged as optional guesses and never drive labels, geometry, or alerts.
+  - **Indicative Crop Agreement (`58` crops across `14` real clips, Vulkan1 GTX 1650)**:
+    - `tune` (`7` clips, `28` crops): `17/28` (`60.7%` indicative agreement; `person` `13/17`, `car` `4/4`; including `tareno-media.mp4` `3/5` & CCTVDOC 1080P `3/5`). Disagreements exposed both VLM context misses (`Chair-3 -> sitting`, `Pallet-1 -> cardboard box`) and genuine VLM insight on COCO false alarms (`car-detection.mp4` `Cell_phone-1 -> white sedan`, `VID00003` `Umbrella-1 -> fireworks`).
+    - Frozen `held_out` (`7` clips, `30` crops, untouched by any tuning): `27/30` (`90.0%` indicative agreement; `person` `13/16`, `car` `6/6`, `bottle` `5/5`, `chair` `1/1`, `bicycle` `1/1`, `truck` `1/1`).
+  - **Latency & Peak Memory**: Cold first request `777.3 ms`; warm keyframe mean `966.5 ms`; warm crop mean `720.7 ms`; mean added VLM stage time `+5.902 s/clip`. Peak RSS: `llama-server` `654.5 MB`, Argus worker `2,184.0 MB`.
+  - **Pipe Deadlock & Sanitizer Fix**: Redirected `llama-server` subprocess stdio away from an unbuffered `PIPE` in `scripts/eval_vlm.py` (preventing 64 KB pipe stall after ~9 clips), and scoped `black|white` inside `_SENSITIVE_TERM_RE` to contextual person phrases so object colors like `"white sedan"` and `"black tires"` are preserved cleanly.
+- **Alternatives considered**: Raising VLM prompt complexity or dropping entity crops on low resolution; rejected because `<=8`-word factual bounds + separate `VLM-described` UI presentation preserves safety without hiding limits.
+- **Reasoning**: Transparent documentation of real hallucinations (`cat`/`dog` on blank/blurred controls, vehicle-interior guess on `tree.avi`) and pipe/sanitizer fixes builds real trust.
+- **Code/files affected**: `scripts/eval_vlm.py`, `platform/services/inference_worker/vlm_client.py`, `tests/unit/test_vlm_client_and_pipeline.py`, `.gitignore`, `docs/decisions.md`.
+- **Consequences and risks**: Agreement percentages are strictly indicative lexical matches over a 14-clip convenience set without ground truth.
+- **Revisit trigger**: Expanding `evals/` with ground-truth attribute labels or swapping in a stronger local VLM model.
+- **Source**: `evals/vlm_eval_report.json` (`14` real clips + `3` control checks) & User v0.8.0 Spec (Item 4)

@@ -22,6 +22,8 @@ evals/fixtures/*.mp4
 evals/real_clips/*
 !evals/real_clips/.gitkeep
 evals/agent_scorecard.json
+evals/*.html
+evals/*.json
 models_cache/
 
 # OS

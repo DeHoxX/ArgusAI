@@ -32,7 +32,8 @@ _SENSITIVE_TERM_RE = re.compile(
     r"\b("
     r"male|female|man|woman|boy|girl|gentleman|lady|"
     r"elderly|teenager|child|toddler|infant|aged\s+\d+|"
-    r"caucasian|african|asian|hispanic|latino|indian|arab|black|white|"
+    r"caucasian|african|asian|hispanic|latino|indian|arab|"
+    r"(?:black|white)\s+(?:person|people|man|woman|boy|girl|individual|male|female|adult|suspect|subject)|"
     r"christian|muslim|jewish|hindu|buddhist|sikh|"
     r"happy|sad|angry|furious|fearful|scared|anxious|depressed|smiling|frowning|crying|pain|injured|sick|disabled"
     r")\b",
@@ -76,9 +77,9 @@ class VlmHealthStatus:
 def _has_repeated_token_loop(text: str) -> bool:
     """Detect degenerate n-gram repetition loops in VLM outputs."""
     words = [w.lower().strip(".,;:!?\"'") for w in text.split() if w.strip()]
-    if len(words) < 6:
+    if len(words) < 3:
         return False
-    # 3+ identical consecutive words
+    # 3+ identical consecutive words (catch even short "car car car car" loops)
     consec = 1
     for i in range(1, len(words)):
         if words[i] == words[i - 1]:
@@ -87,6 +88,8 @@ def _has_repeated_token_loop(text: str) -> bool:
                 return True
         else:
             consec = 1
+    if len(words) < 6:
+        return False
     # High repetition ratio of single bigram / trigram across the sentence
     bigrams = [f"{words[i]} {words[i + 1]}" for i in range(len(words) - 1)]
     if bigrams:
@@ -138,6 +141,14 @@ def sanitize_and_guard_vlm_output(
     found_sensitive = sorted({m.group(0).lower() for m in _SENSITIVE_TERM_RE.finditer(raw_clean)})
     cleaned = _SENSITIVE_TERM_RE.sub("subject", raw_clean)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,;:-")
+    if re.fullmatch(r"(?:subject[\s.,;:!?]*)+", cleaned, flags=re.IGNORECASE):
+        return {
+            "accepted": False,
+            "raw_text": raw_clean,
+            "sanitized_text": "",
+            "reject_reason": "empty_after_sanitize",
+            "sanitized_terms": found_sensitive,
+        }
     if len(cleaned) > max_chars * 2:
         return {
             "accepted": False,
