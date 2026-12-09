@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,6 +26,9 @@ class ArgusSettings(BaseSettings):
     tracker_low_conf: float = Field(default=0.18, alias="ARGUS_TRACKER_LOW_CONF")
     default_analysis_fps: float = Field(default=10.0, alias="ARGUS_DEFAULT_ANALYSIS_FPS")
 
+    vlm_enabled: bool = Field(default=False, alias="ARGUS_VLM_ENABLED")
+    vlm_url: str = Field(default="http://127.0.0.1:8081", alias="ARGUS_VLM_URL")
+
     gateway_host: str = Field(default="127.0.0.1", alias="ARGUS_GATEWAY_HOST")
     gateway_port: int = Field(default=8000, alias="ARGUS_GATEWAY_PORT")
     auth_enabled: bool = Field(default=False, alias="ARGUS_AUTH_ENABLED")
@@ -33,6 +37,26 @@ class ArgusSettings(BaseSettings):
 
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def validate_loopback_vlm_url(url: str) -> str:
+    """Validate that an optional local VLM URL targets HTTP(S) on loopback only (no cloud/LAN)."""
+    raw = (url or "").strip().rstrip("/")
+    if not raw:
+        raise ValueError("VLM URL cannot be empty")
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"VLM URL must use http:// or https:// (got '{parsed.scheme}')")
+    if parsed.username or parsed.password:
+        raise ValueError("VLM URL must not include embedded credentials or userinfo")
+    host = (parsed.hostname or "").strip().lower().strip("[]")
+    if host not in LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Refusing non-loopback VLM URL '{url}'. Argus local VLM permits loopback only (127.0.0.1, localhost, ::1)."
+        )
+    if parsed.query or parsed.fragment:
+        raise ValueError("VLM URL must be a clean base origin (no query or fragment)")
+    return f"{parsed.scheme.lower()}://{parsed.netloc}{parsed.path}".rstrip("/")
 
 
 def validate_bind_host_and_auth(host: str, settings: ArgusSettings) -> None:

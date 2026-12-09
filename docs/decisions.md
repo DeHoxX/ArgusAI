@@ -1184,3 +1184,24 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Release v0.7.0 is ready on `main`; sensitive weapon-like probes remain benign-clip FP audited only (`0/98`) pending future public test clips.
 - **Revisit trigger**: Next minor feature release (`v0.8.0`).
 - **Source**: User v0.7.0 Cross-Video Context Map Spec (Item 6)
+
+
+## D-073 — Reintroduce Optional Local VLM via Separate `llama-server` Process (Partially Supersedes D-062)
+- **Date**: 2026-12-09
+- **Phase**: v0.8.0 Optional Local VLM (Item 1)
+- **Status**: accepted
+- **Context**: `D-062` (v0.6.0) removed all built-in VLM providers, prompts, cloud clients, and UI controls by user order. For v0.8.0, the user explicitly requested bringing back an **optional, default-OFF local-only VLM** powered by `ggml-org/SmolVLM2-500M-Video-Instruct-GGUF` (`Apache-2.0`, `Q8_0` + `mmproj`) running as a separate manual `llama-server.exe` process — with zero `torch`/`transformers` dependencies, zero mock/cloud providers, zero Ollama paths, and verified Vulkan GPU evidence on Windows (`NVIDIA GeForce GTX 1650`, `4149 MiB`). This decision partially supersedes `D-062` solely regarding the absence of optional local VLM integration (keeping legacy cloud/mock/Ollama/alert/agent theater permanently deleted).
+- **Decision**:
+  - **Manual Server Launch Helper (`scripts/start_vlm_server.py`)**: Locates `llama-server` cleanly (`ARGUS_LLAMA_SERVER_EXE` -> `PATH` -> WinGet `ggml.llamacpp*` packages scan), prints the exact launch command (`-hf ggml-org/SmolVLM2-500M-Video-Instruct-GGUF --host 127.0.0.1 --port 8081 -ngl 99 --ctx-size 2048`), and runs only when invoked manually by the user (never auto-spawned by Argus).
+  - **Loopback Configuration & Minimal HTTP Client (`argus_common/config.py`, `platform/services/inference_worker/vlm_client.py`)**: Added `ARGUS_VLM_ENABLED` (default `false`) and `ARGUS_VLM_URL` (default `http://127.0.0.1:8081`) guarded by `validate_loopback_vlm_url()` (`127.0.0.1`, `localhost`, `::1` only; rejects non-loopback hosts, userinfo, and non-HTTP schemes). Implemented sequential `LocalLlamaVlmClient` over `httpx` with strict timeouts, `temperature=0.0`, no retries, explicit error classes (`VlmUnreachableError`, `VlmTimeoutError`, `VlmResponseError`), `probe_health()`, and strict output guards/sanitizer.
+  - **Empirical Vulkan GPU Offload Verification (`llama-server` `b13059`)**: `--list-devices` reported `Vulkan0: Intel(R) UHD Graphics` (`4014 MiB`) and `Vulkan1: NVIDIA GeForce GTX 1650` (`4149 MiB`, `3556 MiB` free). Verbose startup logs loaded `ggml-vulkan.dll`; testing cached `SmolVLM2-500M-Video-Instruct-Q8_0.gguf` (`436.8 MB`) + `mmproj` (`108.8 MB`) measured:
+    - Default (no GPU flags): `prompt eval = 560.69 ms / 218 tokens` (`388.81 tok/s`), `eval = 219.60 ms / 32 tokens` (`141.17 tok/s`), warm `0.444s–0.458s`, RAM `550.8 MB`.
+    - Explicit `--device Vulkan1 -ngl 99` (GTX 1650): `prompt eval = 550.06 ms` (`396.32 tok/s`), `eval = 217.19 ms` (`142.73 tok/s`), warm `0.459s–0.466s`, RAM `550.8 MB`.
+    - Forced CPU-only (`--device none -ngl 0 --no-mmproj-offload`): `prompt eval = 6,493.30 ms` (`33.57 tok/s`, **11.8× slower**), `eval = 493.69 ms / 19 tokens` (`36.46 tok/s`, **3.9× slower**), RAM `634.7 MB` (`+84 MB`).
+    - Forced Intel iGPU (`--device Vulkan0 -ngl 99`): emitted `ggml_vulkan: Vulkan0: host memory import failed, using staging`. Default offload already targets GPU on this host; `--device Vulkan1 -ngl 99` explicitly pins the GTX 1650 cleanly on dual-GPU laptops.
+- **Alternatives considered**: Reintroducing the legacy multi-provider `vlm_client.py` (cloud + Ollama + mock) or `transformers` Python inference; rejected to keep zero heavy ML dependencies, zero mock/cloud complexity, and strict user control.
+- **Reasoning**: Out-of-process `llama-server` uses GTX 1650 Vulkan acceleration seamlessly at ~551 MB system RAM without slowing default CPU ONNX runs (`ARGUS_VLM_ENABLED=false`).
+- **Code/files affected**: `platform/libs/argus_common/config.py`, `scripts/start_vlm_server.py`, `platform/services/inference_worker/vlm_client.py`, `docs/decisions.md`.
+- **Consequences and risks**: When `ARGUS_VLM_ENABLED=true` and `llama-server` is stopped, health status honestly reports `VLM: server unreachable`.
+- **Revisit trigger**: Adding another local OpenAI-compatible runtime or upgrading default HuggingFace quant.
+- **Source**: User v0.8.0 Optional Local VLM Spec (Item 1) & empirical `llama-server` `b13059` benchmarks
