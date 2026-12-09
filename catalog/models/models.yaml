@@ -142,3 +142,15 @@ models:
     local_filename: siglip_vision_int8.onnx
     download_url: https://huggingface.co/Xenova/siglip-base-patch16-224/resolve/main/onnx/vision_model_quantized.onnx
     notes: "Apache-2.0 INT8 zero-shot vision/text domain classifier (Xenova/siglip-base-patch16-224, lazy load/unload <150 MB delta RAM)."
+
+  - model_id: smolvlm2-500m-instruct
+    model_type: vlm
+    runtime: external_llama_server
+    vram_mb: 550
+    ram_mb: 560
+    license_spdx: Apache-2.0
+    commercial_use_allowed: true
+    enabled_by_default: false
+    version: "Q8_0"
+    download_url: https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF
+    notes: "Optional user-launched local VLM (Apache-2.0 weights, unbundled; served externally via user-installed llama.cpp llama-server [MIT], off by default)."

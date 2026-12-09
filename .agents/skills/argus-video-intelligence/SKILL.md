@@ -1,21 +1,21 @@
 ---
 name: argus-video-intelligence
 description: >-
-  Install, operate, evaluate, and extend Project Argus, a local-only CPU video analysis and entity-relationship graph platform (zero Docker, zero VLM, Windows/Linux CPU-only). Use when the user asks to run Argus feeds, inspect relationship graphs, add a domain or declarative domain agent, run pipeline sanity checks, or validate a contribution.
+  Install, operate, evaluate, and extend Project Argus, a local-only CPU video analysis, entity-relationship graph, and Cross-Video Context Map platform (zero Docker, optional local SmolVLM2-500M off by default, Windows/Linux CPU-only). Use when the user asks to run Argus feeds, inspect relationship graphs, add a domain or declarative domain agent, run pipeline sanity checks, or validate a contribution.
 license: Apache-2.0
 compatibility: Local Python 3.11+ (uv), Node.js 20+, CPU-only
 metadata:
   author: Project Argus Maintainers
-  version: "0.7.0"
+  version: "0.8.0"
 ---
 
 # Project Argus Control-Plane Skill
 
-Project Argus analyzes local video feeds on CPU (no Docker, no VLM, no mock output) and produces an annotated H.264 playback video, continuous entity tracks with face-blurred thumbnails, a data-built chronological summary, a provenance-backed entity-relationship network graph, and Cross-Video Context Maps across multiple runs.
+Project Argus analyzes local video feeds on CPU (no Docker, optional local VLM off by default, no mock output) and produces an annotated H.264 playback video, continuous entity tracks with face-blurred thumbnails, a data-built chronological summary, a provenance-backed entity-relationship network graph, and Cross-Video Context Maps across multiple runs.
 
-## Architecture (v0.7.0 — `D-059..D-072`)
+## Architecture (v0.8.0 — `D-059..D-077`)
 
-- **Default Pipeline**: `video -> decode/sampling (max_edge=960) -> ONNX YOLOX-S (COCO-80) -> ByteKalman + Non-Overlapping Tracklet Merger -> SigLIP INT8 Crop Relabeler -> Level 1/2 Domain Classifier -> Requirement-Gated Domain + General Agents -> Compact Entity & Run Fingerprints + Concept Probes -> Pair-Aggregated D3 Graph + Annotated H.264 MP4`.
+- **Default Pipeline**: `video -> decode/sampling (max_edge=960) -> ONNX YOLOX-S (COCO-80) -> ByteKalman + Non-Overlapping Tracklet Merger -> SigLIP INT8 Crop Relabeler -> Level 1/2 Domain Classifier -> Requirement-Gated Domain + General Agents -> Compact Entity & Run Fingerprints + Concept Probes -> [Optional Local VLM (SmolVLM2-500M via external llama-server, default OFF)] -> Pair-Aggregated D3 Graph + Annotated H.264 MP4`.
 - **Cross-Video Context Map**: Vectorized float16 SigLIP + motion + face-excluded HSV + relation + concept similarity connecting `Video`, `Concept`, and `Entity` nodes across runs without identity assertions (`SAME_CLASS`, `SIMILAR_MOTION`, `SIMILAR_APPEARANCE_ATTRIBUTES`, `SHARES_CONCEPT`, `SIMILAR_SCENE`) with side-by-side dual H.264 clip evidence.
 - **This Skill** (`.agents/skills/argus-video-intelligence/`): Portable agent instructions, schemas, templates, examples, and validator/scaffolding scripts loaded progressively on demand.
 - **Argus Platform** (`platform/`, `catalog/`, `evals/`, `scripts/`): FastAPI/React service, SQLite WAL + NetworkX stores (`EmbeddedGraphStore`), `AsyncClipEncoderPool`, `ByteKalmanTracker`, and CPU ONNX pipelines (`onnxruntime`).
@@ -31,6 +31,7 @@ Project Argus analyzes local video feeds on CPU (no Docker, no VLM, no mock outp
 | Relationships & Summary | **Deterministic Geometry** | `NEAR`, `STAYS_NEAR`, `MOVES_TOWARD`, `MOVES_AWAY`, `OVERLAPS`, `CROSSES_PATH`, `ENTERS_FRAME`, `LEAVES_FRAME`, pair-aggregated by default (`One edge/pair`), plus timeline summary built strictly from track data. |
 | Domain Specialization | **Real (16 Domains, 85 Agents)** | Level 1/2 `SigLIP Base INT8` + detector + optical-flow classifier selecting domain + general agents (`71 real`, `13 needs_custom_model`, `1 planned`) with requirement gating & override audit (`16 needs_vlm` specs archived in `docs/planned-agents.md`). |
 | Context Map & Concepts | **Real (Cross-Run Similarity + 23 Concepts)** | Compact float16 fingerprints (`~2 KB/entity`), declarative concept probes (`platform/registry/concepts.yaml`), and multi-run similarity engine (`platform/registry/context_map_weights.yaml`). Strict anti-identity invariant; sensitive probes (`person_holding_weapon_like_object`) are zero-shot SigLIP+geometry only (always `"possible, unverified"`, no trained weapon detector). |
+| Optional Local VLM (`SmolVLM2-500M`) | **Optional Local Only (`off` by default)** | `ggml-org/SmolVLM2-500M-Video-Instruct-GGUF` (Apache-2.0) served externally via user-started loopback `llama-server` (`ARGUS_VLM_ENABLED=false`, `ARGUS_VLM_URL=http://127.0.0.1:8081`). Bounded to `<=3` head-blurred keyframes (`<=60` tok) and `<=5` face-blurred crops (`<=8` words), never alters detector labels, `summary_text`, edge `basis`, or Context Maps (`D-073..D-075`). |
 | Local Access & Auth | **No-Login Loopback Default** | Binds `127.0.0.1:8000` with zero login barrier (`ARGUS_AUTH_ENABLED=false`); non-loopback bind refuses startup unless `ARGUS_AUTH_ENABLED=true` (`D-061`). |
 
 ## Core Workflows

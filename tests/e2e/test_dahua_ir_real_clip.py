@@ -115,10 +115,10 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
             page.wait_for_selector("header.topbar")
-            assert page.locator("[data-testid='vlm-status-pill']").count() == 0
+            assert page.locator("[data-testid='vlm-status-pill']").inner_text().strip() == "VLM: off"
             assert "mock" not in page.inner_text("body").lower()
             nav_txt = page.inner_text("header.topbar").lower()
-            for tab_bad in ("alerts", "catalog", "sankey", "agents", "vlm", "demo", "advanced"):
+            for tab_bad in ("alerts", "catalog", "sankey", "agents", "demo", "advanced"):
                 assert tab_bad not in nav_txt
 
             page.get_by_role("button", name="View Latest Results").first.click()

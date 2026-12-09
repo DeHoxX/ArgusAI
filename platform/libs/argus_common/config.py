@@ -13,7 +13,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class ArgusSettings(BaseSettings):
     """Configuration loaded from environment variables or defaults (zero Docker/external infra)."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
 
     local_data_dir: Path = Field(default=Path(".argus_data"), alias="ARGUS_LOCAL_DATA_DIR")
     s3_bucket: str = Field(default="argus-evidence", alias="ARGUS_S3_BUCKET")

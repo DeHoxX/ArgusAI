@@ -36,7 +36,10 @@ def build_file_inventory(root: Path) -> dict[str, str]:
         for p in sorted(base.rglob("*")):
             if not p.is_file() or any(part in EXCLUDE_PARTS for part in p.parts):
                 continue
-            if p.suffix.lower() in {".mp4", ".db", ".db-wal", ".db-shm"}:
+            if p.suffix.lower() in {".mp4", ".db", ".db-wal", ".db-shm", ".html"} or p.name in {
+                "agent_scorecard.json",
+                "vlm_eval_report.json",
+            }:
                 continue
             rel = p.relative_to(root).as_posix()
             inv[rel] = _sha256_canonical(p)
@@ -112,8 +115,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Create or verify Argus Ed25519 release manifests")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_sign = sub.add_parser("sign")
-    p_sign.add_argument("--version", default="0.7.0")
-    p_sign.add_argument("--out", type=Path, default=REPO_ROOT / "releases" / "v0.7.0-manifest.json")
+    p_sign.add_argument("--version", default="0.8.0")
+    p_sign.add_argument("--out", type=Path, default=REPO_ROOT / "releases" / "v0.8.0-manifest.json")
 
     p_ver = sub.add_parser("verify")
     p_ver.add_argument("manifest", type=Path)

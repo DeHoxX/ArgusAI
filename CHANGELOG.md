@@ -2,6 +2,15 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.8.0] - 2026-12-09 (Optional Local VLM — SmolVLM2-500M via `llama-server`)
+
+### Added & Changed
+- **Server Helper, Loopback Validation & Vulkan Probe (`D-073`)**: Added [`scripts/start_vlm_server.py`](scripts/start_vlm_server.py) locating user-installed `llama-server.exe` (`ARGUS_LLAMA_SERVER_EXE` -> `PATH` -> WinGet Packages) without ever auto-starting it; added `ARGUS_VLM_ENABLED` (default `false`) and loopback-enforced `ARGUS_VLM_URL` (`127.0.0.1` / `localhost` / `::1`) in [`config.py`](platform/libs/argus_common/config.py); benchmarked Vulkan1 GPU offload (`GTX 1650`, `396.3 tok/s` prompt eval, `11.8x` faster than CPU-only).
+- **Constrained Local VLM Stage & Declarative Prompts (`D-074`)**: Added sequential `LocalLlamaVlmClient`, repetition/charset/length guards, protected-trait & emotion sanitizer, head/face Gaussian blur pre-send, and `<=3` keyframes (`max_tokens=60`) + `<=5` entity crops (`max_tokens=16`, `<=8` words) in [`vlm_client.py`](platform/services/inference_worker/vlm_client.py); externalized prompts in [`platform/registry/vlm_prompts.yaml`](platform/registry/vlm_prompts.yaml) + [`catalog/schemas/vlm-prompts.schema.json`](catalog/schemas/vlm-prompts.schema.json) (`contrib_cli`-validated); stored separate `vlm_report` on `AnalysisRunRecord` without altering detector labels, `summary_text`, edge `basis`, or Context Maps; exposed `/api/v1/vlm/status` and `/api/v1/vlm/config`.
+- **UI VLM Status Pill, Helper & Side-by-Side Badges (`D-075`)**: Added top-bar status pill (`VLM: off` | `VLM: ready (SmolVLM2-500M)` | `VLM: server unreachable`), persisted Enable/Disable toggle, manual start-command banner when unreachable, and separate `VLM-described (SmolVLM2-500M)` badges + latency tooltips in Results and Graph Flash Card with Dark/Light `--vlm-*` WCAG AA tokens verified in [`test_theme_wcag.py`](tests/unit/test_theme_wcag.py).
+- **Honest Control & 14-Clip Evaluation (`D-076`)**: Added [`scripts/eval_vlm.py`](scripts/eval_vlm.py) reporting control hallucinations (`black and white cat` on uniform gray, `dog` on `sigma=25` blurred crop), indicative agreement across `tune` (`17/28`, `60.7%`) and frozen `held_out` (`27/30`, `90.0%`), latency (`+5.902 s/clip`), RAM (`llama-server` `654.5 MB` peak), and color-preserving sanitizer fix ([`docs/vlm-spec.md`](docs/vlm-spec.md)).
+- **Tests, Docs, SBOM & Signed v0.8.0 Release (`D-077`)**: Added unit tests + fake loopback server tests (`test_fake_vlm_server_*`) + live optional integration smoke (`tests/unit/test_vlm_client_and_pipeline.py`), Playwright VLM E2E (`tests/e2e/test_vlm_optional_e2e.py`), updated SBOM (`docs/sbom-0.8.0.cdx.json`) listing optional unbundled `smolvlm2-500m-instruct` (`Apache-2.0`) & external `llama.cpp` (`MIT`), updated `README.md` / `SKILL.md` / `docs/performance.md`, and verified `releases/v0.8.0-manifest.json`.
+
 ## [0.7.0] - 2026-12-08 (Cross-Video Context Map & Concept Probes)
 
 ### Added & Changed

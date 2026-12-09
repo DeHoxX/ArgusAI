@@ -102,3 +102,20 @@ Reusing the open `SiglipVisionSession` and pre-cached text embeddings (`siglip_c
 | **Max Under 10 s Target** | **`8`** | **`240`** | **`9,966.28 ms`** | **`5.92 MB`** | **`400` (cap)** |
 | Over 10 s Reference | `12` | `360` | `24,812.31 ms` | `8.84 MB` | `400` (cap) |
 
+
+---
+
+## 5. v0.8.0 Optional Local VLM Overhead & Default-OFF Parity (`D-073..D-076`)
+
+When `ARGUS_VLM_ENABLED=false` (default), `run_constrained_vlm_stage()` returns immediately in **`0.007 ms`** with zero HTTP traffic or model loading. Same-day paired comparison against `v0.7.0` (`285dace`) under identical workstation state confirms zero code regression (`<= 5%` requirement easily satisfied):
+
+| Clip | `v0.7.0` (`285dace` paired) | `v0.8.0` (`VLM OFF` cold) | `v0.8.0` (`VLM OFF` warm) | Paired Delta |
+|---|---:|---:|---:|---:|
+| `8MP-4K-Dahua-SnapYT.App.mp4` (`2` entities) | `24.76 s` | `19.51 s` | `21.52 s` | **-13.1%** |
+| `store-aisle-detection.mp4` (`9` entities) | `43.17 s` | `37.56 s` | `37.31 s` | **-13.6%** |
+| `tareno-media.mp4` (`25` entities) | `46.15 s` | `44.44 s` | `43.25 s` | **-6.3%** |
+
+When optional local VLM is **enabled** (`SmolVLM2-500M-Video-Instruct` Q8_0 via external `llama-server b13059`, `--device Vulkan1 -ngl 99`):
+- **Per-call latency (`14` clips, `58` crops)**: cold first request `777.3 ms`, warm keyframe mean `966.5 ms`, warm entity crop mean `720.7 ms`.
+- **Mean added time per clip**: **`+5.902 s`** (`+3.37 s` to `+8.46 s`).
+- **Peak memory (`14`-clip eval)**: `llama-server` **`654.5 MB`** RSS (`550.8 MB` steady on single-clip Vulkan1), Argus worker **`2,184.0 MB`** peak RSS.

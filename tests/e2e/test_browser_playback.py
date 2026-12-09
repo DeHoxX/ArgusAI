@@ -84,14 +84,14 @@ def test_browser_graph_edge_click_plays_h264_clip(tmp_path: Path) -> None:
             page = ctx.new_page()
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
-            # Wait until Network Graph tab reports loaded nodes and clean nav (never mock/legacy/VLM)
+            # Wait until Network Graph tab reports loaded nodes and clean nav (VLM off by default)
             page.wait_for_function(
                 "() => document.body.innerText.includes('Network Graph (') && !document.body.innerText.includes('Network Graph (0)')"
             )
-            assert page.locator("[data-testid='vlm-status-pill']").count() == 0
+            assert page.locator("[data-testid='vlm-status-pill']").inner_text().strip() == "VLM: off"
             assert "mock" not in page.inner_text("body").lower()
             nav_txt = page.inner_text("header.topbar").lower()
-            for hidden_word in ("alerts", "catalog", "sankey", "agents", "vlm", "demo", "advanced"):
+            for hidden_word in ("alerts", "catalog", "sankey", "agents", "demo", "advanced"):
                 assert hidden_word not in nav_txt
 
             # Check Results Step 3: annotated video + synchronized time slider + data summary

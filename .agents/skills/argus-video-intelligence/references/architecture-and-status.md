@@ -1,4 +1,4 @@
-# Architecture & Honest Component Status (`v0.7.0`)
+# Architecture & Honest Component Status (`v0.8.0`)
 
 ## Embedded Local Data Stack (No Docker)
 - **Registry, Runs & Users**: SQLite WAL (`argus_common.storage.StateStore`).
@@ -7,7 +7,7 @@
 - **ONNX Runtime Factory**: `argus_common.onnx_utils.create_cpu_session()` (`ORT_ENABLE_ALL`, `ORT_SEQUENTIAL`, `inter_op_num_threads=1`, `intra_op_num_threads=0` auto physical cores).
 
 ## Privacy, Licensing, and Safety Guardrails
-- Core repository license: **Apache-2.0**. Permissive weights (`yolox-s-coco`, `siglip-base-patch16-224` INT8, `mediapipe-person-det`, `mediapipe-pose`) carry explicit SPDX tags in `catalog/models/models.yaml`.
+- Core repository license: **Apache-2.0**. Permissive weights (`yolox-s-coco`, `siglip-base-patch16-224` INT8, `mediapipe-person-det`, `mediapipe-pose`, and optional unbundled `smolvlm2-500m-instruct` Q8_0 GGUF) carry explicit SPDX tags in `catalog/models/models.yaml`.
 - Copyleft/non-commercial weights (e.g. `yolo11n` AGPL-3.0, `yolo11n-fire-smoke` unbundled) remain **disabled by default** (`enabled_by_default: false`).
 - People are tracked only with anonymous per-camera track IDs (`reid_opt_in = false` default) and upper-head Gaussian blur on all entity/relabel thumbnails.
 - Protected-trait inference (race, ethnicity, nationality, religion, health condition, age, gender), emotion inference, and faked `maturity: real` non-COCO classes are rejected at `validate-contribution` time.

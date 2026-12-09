@@ -1259,3 +1259,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Agreement percentages are strictly indicative lexical matches over a 14-clip convenience set without ground truth.
 - **Revisit trigger**: Expanding `evals/` with ground-truth attribute labels or swapping in a stronger local VLM model.
 - **Source**: `evals/vlm_eval_report.json` (`14` real clips + `3` control checks) & User v0.8.0 Spec (Item 4)
+
+
+## D-077 — v0.8.0 Release Verification, VLM-OFF Regression Parity & SBOM/Manifest Sign-Off
+- **Date**: 2026-12-09
+- **Phase**: v0.8.0 Optional Local VLM (Item 5)
+- **Status**: accepted
+- **Context**: Final release readiness required full unit and E2E test coverage (including all 5 existing VLM-OFF regression tests and optional live VLM UI flow), paired `<= 5%` VLM-OFF runtime verification vs `v0.7.0`, accurate documentation removing stale `"no VLM"` wording, updated SBOM/catalog entries (`smolvlm2-500m-instruct` Apache-2.0 + external `llama.cpp` MIT), and signed `releases/v0.8.0-manifest.json`.
+- **Decision**:
+  - **Test Suite & Live Integration (`tests/unit/test_vlm_client_and_pipeline.py`, `tests/e2e/test_vlm_optional_e2e.py`)**: Added loopback URL validation, output guards, failure isolation (`fake` stdlib `ThreadingHTTPServer`), `test_real_llama_server_vlm_smoke` (executes against real `llama-server` if running on `127.0.0.1:8081`, otherwise explicitly `pytest.skip`s), and Playwright VLM E2E verifying status pill transitions, start helper, side-by-side Results + Flash Card badges, non-overwrite of `summary_text` and system labels, Dark/Light contrast, zero console errors, and server-stop handling.
+  - **VLM-OFF Performance Parity (`docs/performance.md`)**: Measured `run_constrained_vlm_stage(vlm_enabled=False)` overhead at `0.007 ms` and confirmed same-day paired timings on `8MP-4K-Dahua-SnapYT.App.mp4`, `store-aisle-detection.mp4`, and `tareno-media.mp4` show `-6.3%` to `-13.6%` (`<= 5%` regression ceiling cleanly satisfied) vs `v0.7.0` (`285dace`).
+  - **SBOM, Release Manifest & Docs**: Bumped `0.8.0` across `pyproject.toml`, `platform/ui/package.json`, `gateway/app.py`, `audit_licenses_and_sbom.py`, `SKILL.md`, `README.md`, and `CHANGELOG.md`; registered external optional `smolvlm2-500m-instruct` (`Apache-2.0`, `enabled_by_default: false`); excluded gitignored `evals/*.html` and `vlm_eval_report.json` in `release_manifest.py`; generated `docs/sbom-0.8.0.cdx.json` and signed `releases/v0.8.0-manifest.json`.
+- **Alternatives considered**: Leaving `llama-server` auto-managed or bundling `ggml` binaries inside Python wheels; rejected to preserve Apache-2.0 clean packaging and user control.
+- **Reasoning**: All v0.8.0 invariants (default OFF parity, loopback isolation, strict non-overwrite, honest UI/docs, zero console errors) are backed by automated tests and reproducible artifacts.
+- **Code/files affected**: `pyproject.toml`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `catalog/models/models.yaml`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/{test_vlm_client_and_pipeline,test_release_and_hygiene}.py`, `tests/e2e/test_vlm_optional_e2e.py`, `.agents/skills/argus-video-intelligence/**`, `README.md`, `CHANGELOG.md`, `docs/{vlm-spec,performance,license-audit,decisions}.md`, `docs/sbom-0.8.0.cdx.json`, `releases/v0.8.0-manifest.json`.
+- **Consequences and risks**: Live VLM behavior depends on user starting `llama-server` separately; small-VLM crop hallucination documented transparently in `docs/vlm-spec.md`.
+- **Revisit trigger**: Next minor release (`v0.9.0`) or swapping VLM GGUF defaults.
+- **Source**: User v0.8.0 Optional Local VLM Spec (Item 5)
