@@ -13,13 +13,17 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import cv2
 import httpx
 import numpy as np
+import yaml
 from argus_common.config import validate_loopback_vlm_url
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_VLM_PROMPTS_PATH = REPO_ROOT / "platform" / "registry" / "vlm_prompts.yaml"
 DEFAULT_VLM_MODEL_LABEL = "SmolVLM2-500M"
 DEFAULT_MAX_IMAGE_EDGE = 640
 
@@ -311,3 +315,252 @@ class LocalLlamaVlmClient:
             "latency_ms": latency_ms,
             "model_name": model_name,
         }
+
+
+def load_vlm_prompts(prompts_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load declarative constrained VLM prompt definitions by ID from YAML."""
+    path = prompts_path or DEFAULT_VLM_PROMPTS_PATH
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {str(p["id"]): p for p in doc.get("prompts", []) if isinstance(p, dict) and p.get("id")}
+
+
+def blur_person_heads_in_frame(
+    frame_bgr: np.ndarray,
+    person_boxes_norm: list[list[float]],
+) -> np.ndarray:
+    """Return a copy of frame_bgr with upper-35% head region of each person bbox Gaussian-blurred."""
+    out = frame_bgr.copy()
+    fh, fw = out.shape[:2]
+    for box in person_boxes_norm:
+        if len(box) != 4:
+            continue
+        x1 = max(0, min(fw - 1, int(box[0] * fw)))
+        y1 = max(0, min(fh - 1, int(box[1] * fh)))
+        x2 = max(x1 + 1, min(fw, int(box[2] * fw)))
+        y2 = max(y1 + 1, min(fh, int(box[3] * fh)))
+        head_y2 = y1 + max(4, int((y2 - y1) * 0.35))
+        roi = out[y1:head_y2, x1:x2]
+        if roi.size > 0:
+            k = max(15, (min(roi.shape[0], roi.shape[1]) // 2) | 1)
+            out[y1:head_y2, x1:x2] = cv2.GaussianBlur(roi, (k, k), 0)
+    return out
+
+
+def run_constrained_vlm_stage(
+    *,
+    vlm_enabled: bool,
+    vlm_url: str,
+    sampled_frames: list[Any],
+    tracks: list[Any],
+    rec_by_id: dict[str, Any],
+    nodes: list[Any] | None = None,
+    fps_src: float = 10.0,
+    prompts_path: Path | None = None,
+    max_keyframes: int = 3,
+    max_crops: int = 5,
+    progress_cb: Any = None,
+) -> dict[str, Any]:
+    """Run constrained optional local VLM stage (<=3 keyframes, <=5 face-blurred entity crops)."""
+    from services.inference_worker.crop_relabeler import _blur_faces_in_crop
+    from services.inference_worker.domain_classifier import sample_evenly_spaced
+
+    if not vlm_enabled:
+        return {
+            "enabled": False,
+            "status": "off",
+            "status_label": "VLM: off",
+            "model_name": DEFAULT_VLM_MODEL_LABEL,
+            "keyframes": [],
+            "entities": {},
+            "total_latency_ms": 0.0,
+        }
+
+    try:
+        client = LocalLlamaVlmClient(vlm_url)
+    except VlmInvalidUrlError as exc:
+        return {
+            "enabled": True,
+            "status": "invalid_url",
+            "status_label": "VLM: server unreachable",
+            "model_name": DEFAULT_VLM_MODEL_LABEL,
+            "error": str(exc),
+            "keyframes": [],
+            "entities": {},
+            "total_latency_ms": 0.0,
+        }
+
+    health = client.probe_health(enabled=True)
+    if not health.reachable:
+        return {
+            "enabled": True,
+            "status": "server_unreachable",
+            "status_label": "VLM: server unreachable",
+            "model_name": health.model_name,
+            "error": health.error,
+            "keyframes": [],
+            "entities": {},
+            "total_latency_ms": 0.0,
+        }
+
+    prompts = load_vlm_prompts(prompts_path)
+    kf_spec = prompts.get("keyframe_scene_caption", {})
+    crop_spec = prompts.get("entity_crop_brief", {})
+    model_label = health.model_name or DEFAULT_VLM_MODEL_LABEL
+
+    # 1. Sample <=3 evenly spaced keyframes across video, always face-blurred before HTTP send
+    keyframes_out: list[dict[str, Any]] = []
+    person_boxes_by_frame: dict[int, list[list[float]]] = {}
+    for trk in tracks:
+        if str(getattr(trk, "label", "")).lower() == "person":
+            for pt in getattr(trk, "trajectory", []) or []:
+                fidx = int(pt.get("frame_index", -1))
+                box = pt.get("bbox_norm")
+                if fidx >= 0 and isinstance(box, list):
+                    person_boxes_by_frame.setdefault(fidx, []).append(box)
+    fallback_person_boxes = [
+        trk.best_bbox_norm for trk in tracks if str(getattr(trk, "label", "")).lower() == "person" and trk.best_bbox_norm
+    ]
+
+    total_latency_ms = 0.0
+    if sampled_frames and kf_spec:
+        if progress_cb is not None:
+            progress_cb(90, f"Running optional VLM ({model_label}) on keyframes...")
+        kf_samples = sample_evenly_spaced(sampled_frames, max_items=max_keyframes)
+        t0_fidx = int(sampled_frames[0].frame_index)
+        for sf in kf_samples:
+            fidx = int(sf.frame_index)
+            t_sec = round(max(0.0, (fidx - t0_fidx) / max(fps_src, 1e-3)), 2)
+            pboxes = person_boxes_by_frame.get(fidx) or fallback_person_boxes
+            blurred_kf = blur_person_heads_in_frame(sf.image_bgr, pboxes)
+            try:
+                res = client.complete_image(
+                    blurred_kf,
+                    prompt_text=str(kf_spec["text"]),
+                    max_tokens=int(kf_spec["max_tokens"]),
+                    model_name=model_label,
+                )
+                guard = sanitize_and_guard_vlm_output(
+                    res["raw_text"],
+                    mode="keyframe",
+                    max_sentences=int(kf_spec.get("max_sentences", 2)),
+                    max_chars=int(kf_spec.get("max_chars", 240)),
+                )
+                total_latency_ms += float(res["latency_ms"])
+                keyframes_out.append(
+                    {
+                        "frame_index": fidx,
+                        "t_sec": t_sec,
+                        "prompt_id": str(kf_spec["id"]),
+                        "model_name": model_label,
+                        "badge_label": f"VLM-described ({model_label})",
+                        "status": "ok" if guard["accepted"] else "rejected",
+                        "raw_text": guard["raw_text"],
+                        "sanitized_text": guard["sanitized_text"],
+                        "reject_reason": guard["reject_reason"],
+                        "sanitized_terms": guard["sanitized_terms"],
+                        "latency_ms": res["latency_ms"],
+                    }
+                )
+            except LocalVlmError as exc:
+                keyframes_out.append(
+                    {
+                        "frame_index": fidx,
+                        "t_sec": t_sec,
+                        "prompt_id": str(kf_spec["id"]),
+                        "model_name": model_label,
+                        "badge_label": f"VLM-described ({model_label})",
+                        "status": "failed",
+                        "raw_text": "",
+                        "sanitized_text": "",
+                        "reject_reason": f"VLM failed for this item: {exc}",
+                        "sanitized_terms": [],
+                        "latency_ms": 0.0,
+                    }
+                )
+
+    # 2. Sample <=5 entity crops sorted by confidence & frame coverage, always face-blurred
+    entities_out: dict[str, dict[str, Any]] = {}
+    if tracks and crop_spec:
+        if progress_cb is not None:
+            progress_cb(91, f"Running optional VLM ({model_label}) on entity crops...")
+        all_pboxes = [
+            trk.best_bbox_norm for trk in tracks if str(getattr(trk, "label", "")).lower() == "person" and trk.best_bbox_norm
+        ]
+        ranked_tracks = sorted(
+            tracks,
+            key=lambda t: (float(getattr(t, "avg_confidence", 0.0)) * min(30, int(getattr(t, "frame_count", 1)))),
+            reverse=True,
+        )[:max_crops]
+        for trk in ranked_tracks:
+            tid = str(trk.track_id)
+            rec = rec_by_id.get(tid)
+            if rec is None or rec.best_image_bgr is None or not trk.best_bbox_norm:
+                continue
+            crop = _blur_faces_in_crop(rec.best_image_bgr, trk.best_bbox_norm, all_pboxes)
+            if crop is None or crop.size == 0:
+                continue
+            try:
+                res = client.complete_image(
+                    crop,
+                    prompt_text=str(crop_spec["text"]),
+                    max_tokens=int(crop_spec["max_tokens"]),
+                    model_name=model_label,
+                )
+                guard = sanitize_and_guard_vlm_output(
+                    res["raw_text"],
+                    mode="crop",
+                    max_words=int(crop_spec.get("max_words", 8)),
+                    max_chars=int(crop_spec.get("max_chars", 80)),
+                )
+                total_latency_ms += float(res["latency_ms"])
+                entry = {
+                    "track_id": tid,
+                    "detector_label": str(trk.label),
+                    "prompt_id": str(crop_spec["id"]),
+                    "model_name": model_label,
+                    "badge_label": f"VLM-described ({model_label})",
+                    "status": "ok" if guard["accepted"] else "rejected",
+                    "raw_text": guard["raw_text"],
+                    "sanitized_text": guard["sanitized_text"],
+                    "reject_reason": guard["reject_reason"],
+                    "sanitized_terms": guard["sanitized_terms"],
+                    "latency_ms": res["latency_ms"],
+                }
+                entities_out[tid] = entry
+            except LocalVlmError as exc:
+                entities_out[tid] = {
+                    "track_id": tid,
+                    "detector_label": str(trk.label),
+                    "prompt_id": str(crop_spec["id"]),
+                    "model_name": model_label,
+                    "badge_label": f"VLM-described ({model_label})",
+                    "status": "failed",
+                    "raw_text": "",
+                    "sanitized_text": "",
+                    "reject_reason": f"VLM failed for this item: {exc}",
+                    "sanitized_terms": [],
+                    "latency_ms": 0.0,
+                }
+
+    # Attach non-authoritative UI display fields to Entity node properties (NEVER overwrites class/label/basis)
+    if nodes and entities_out:
+        for nd in nodes:
+            if getattr(nd, "node_kind", "") == "Entity" and getattr(nd, "track_id", "") in entities_out:
+                e_vlm = entities_out[nd.track_id]
+                if e_vlm["status"] == "ok" and e_vlm["sanitized_text"]:
+                    nd.properties["vlm_badge_label"] = e_vlm["badge_label"]
+                    nd.properties["vlm_description"] = e_vlm["sanitized_text"]
+                    nd.properties["vlm_latency_ms"] = e_vlm["latency_ms"]
+                elif e_vlm["status"] in {"failed", "rejected"}:
+                    nd.properties["vlm_badge_label"] = e_vlm["badge_label"]
+                    nd.properties["vlm_status"] = e_vlm["status"]
+
+    return {
+        "enabled": True,
+        "status": "ready",
+        "status_label": health.status_label,
+        "model_name": model_label,
+        "keyframes": keyframes_out,
+        "entities": entities_out,
+        "total_latency_ms": round(total_latency_ms, 1),
+    }

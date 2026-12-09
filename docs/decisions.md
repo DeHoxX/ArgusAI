@@ -1205,3 +1205,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: When `ARGUS_VLM_ENABLED=true` and `llama-server` is stopped, health status honestly reports `VLM: server unreachable`.
 - **Revisit trigger**: Adding another local OpenAI-compatible runtime or upgrading default HuggingFace quant.
 - **Source**: User v0.8.0 Optional Local VLM Spec (Item 1) & empirical `llama-server` `b13059` benchmarks
+
+
+## D-074 — Constrained Local VLM Prompt Registry, Output Guards, Face-Blurred Stage & Run Storage
+- **Date**: 2026-12-09
+- **Phase**: v0.8.0 Optional Local VLM (Item 2)
+- **Status**: accepted
+- **Context**: Small 500M VLMs hallucinate or emit generic filler on long prompts, and VLM outputs must remain strictly isolated from detector/tracker/SigLIP labels, geometric relationship basis, `summary_text` facts, and Context Map similarity.
+- **Decision**:
+  - **Declarative Prompt Registry (`platform/registry/vlm_prompts.yaml`, `catalog/schemas/vlm-prompts.schema.json`, `argus_common/contrib_cli.py`)**: Externalized constrained `keyframe_scene_caption` (`max_tokens=60`, `<=2` sentences) and `entity_crop_brief` (`max_tokens=16`, `<=8` words) prompts validated by `argus_cli validate-contribution` (JSON Schema + prompt-injection + protected-trait/emotion bans).
+  - **Guards & Sanitizer (`platform/services/inference_worker/vlm_client.py`)**: Rejects empty outputs, n-gram repetition loops (`>=3` consecutive identical words or `>=45%` bigram repetition), over-length output, and non-ASCII gibberish; scrubs protected-trait/emotion terms via word-boundary regex; truncates safely; and stores `{raw_text, sanitized_text, reject_reason, sanitized_terms, prompt_id, model_name, latency_ms}` cleanly.
+  - **Isolated Face-Blurred Pipeline Stage (`worker.py`, `schemas.py`, `gateway/app.py`)**: Executes sequentially at stage `90–91%` ONLY when `ARGUS_VLM_ENABLED=true` and server `/health` is reachable (at most `3` evenly spaced keyframes with person upper-head Gaussian blur, plus at most `5` top-ranked face-blurred entity crops via `_blur_faces_in_crop`). Stores `vlm_report` on `AnalysisRunRecord` (auto-deleted with the run; default `{}` supports seamless lazy migration), attaches non-authoritative `vlm_description` / `vlm_badge_label` / `vlm_latency_ms` strictly for display on `Entity` nodes, never alters `summary_text`, `label`, `detector_class`, `label_provenance`, `basis`, or `EntityFingerprint`, and never fails the parent run if `llama-server` errors or times out. Added `/api/v1/vlm/status` and `/api/v1/vlm/config` (loopback-validated, persisted in `StateStore` `app_settings`).
+- **Alternatives considered**: Passing unblurred full frames or writing VLM text into `GraphEdge` / `EntityFingerprint`; rejected because privacy and non-contamination invariants forbid sending unblurred faces or mixing VLM guesses with geometry/SigLIP facts.
+- **Reasoning**: Strict prompt & word caps eliminate long-form drift, sequential face-blurred requests cap latency, and separate `vlm_report` storage guarantees identical default-OFF behavior.
+- **Code/files affected**: `catalog/schemas/vlm-prompts.schema.json`, `platform/registry/vlm_prompts.yaml`, `platform/libs/argus_common/{contrib_cli,schemas}.py`, `platform/services/inference_worker/{vlm_client,worker}.py`, `platform/services/gateway/app.py`, `docs/decisions.md`.
+- **Consequences and risks**: When `vlm_enabled=true` and server is down, pipeline adds zero HTTP latency beyond a 2s `/health` check and records `"server_unreachable"` cleanly.
+- **Revisit trigger**: Expanding prompt variants (e.g. scene anomaly confirmation) or per-run VLM re-query actions.
+- **Source**: User v0.8.0 Optional Local VLM Spec (Item 2)

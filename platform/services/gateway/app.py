@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from urllib.parse import quote, unquote
 
 import jwt
-from argus_common.config import ArgusSettings, get_settings, validate_bind_host_and_auth
+from argus_common.config import ArgusSettings, get_settings, validate_bind_host_and_auth, validate_loopback_vlm_url
 from argus_common.observability import render_prometheus_metrics
 from argus_common.schemas import (
     AnalysisRunRecord,
@@ -73,6 +73,11 @@ class BuildContextMapRequest(BaseModel):
     run_ids: list[str] = Field(default_factory=list)
     name: str | None = None
     include_sensitive: bool = True
+
+
+class VlmConfigRequest(BaseModel):
+    enabled: bool
+    url: str | None = None
 
 
 class LoginRequest(BaseModel):
@@ -166,6 +171,18 @@ def build_runtime(
     )
 
 
+def _get_vlm_settings(rt: ArgusRuntime) -> tuple[bool, str]:
+    """Read persisted local VLM enabled state and validated loopback URL (default OFF)."""
+    enabled_raw = rt.store.get_app_setting("vlm_enabled")
+    enabled = (enabled_raw.lower() == "true") if enabled_raw is not None else bool(rt.settings.vlm_enabled)
+    url_raw = rt.store.get_app_setting("vlm_url") or rt.settings.vlm_url
+    try:
+        url = validate_loopback_vlm_url(url_raw)
+    except ValueError:
+        url = "http://127.0.0.1:8081"
+    return enabled, url
+
+
 def _update_job(
     rt: ArgusRuntime,
     job_id: str | None,
@@ -237,6 +254,7 @@ def run_feed_pipeline(
         35,
         f"Running {rt.worker.detector.active_model_id} + ByteKalman tracker on {len(samples)} frames...",
     )
+    vlm_enabled, vlm_url = _get_vlm_settings(rt)
     analysis = rt.worker.run_video_analysis(
         active_run_id,
         site,
@@ -246,6 +264,8 @@ def run_feed_pipeline(
         progress_cb=lambda pct, msg: _update_job(rt, job_id, "detecting", pct, msg),
         domain_override=domain_override,
         existing_classifier_output=existing_classifier_output,
+        vlm_enabled=vlm_enabled,
+        vlm_url=vlm_url,
     )
 
     _update_job(rt, job_id, "building_graph", 90, "Computing spatial/kinematic relationships & summary...")
@@ -283,6 +303,7 @@ def run_feed_pipeline(
         domain_classification=dict(analysis.get("domain_classification", {})),
         domain_override=analysis.get("domain_override"),
         agent_report=dict(analysis.get("agent_report", {})),
+        vlm_report=dict(analysis.get("vlm_report", {})),
         source_uri_enc=rt.cipher.encrypt_uri(str(video_path)),
     )
     rt.store.upsert_analysis_run(run_rec)
@@ -348,6 +369,7 @@ def run_feed_pipeline(
             "skipped_count": run_rec.agent_report.get("skipped_count", 0),
             "not_applicable_count": run_rec.agent_report.get("not_applicable_count", 0),
         },
+        "vlm_report": run_rec.vlm_report,
     }
     _update_job(
         rt,
@@ -613,9 +635,65 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
 
     @app.get("/api/v1/capabilities")
     def get_capabilities(_caller: AuthCaller) -> dict[str, Any]:
+        vlm_enabled, vlm_url = _get_vlm_settings(rt)
         return {
             "detector_model": rt.worker.detector.active_model_id,
             "default_analysis_fps": rt.settings.default_analysis_fps,
+            "vlm_enabled": vlm_enabled,
+            "vlm_url": vlm_url,
+        }
+
+    @app.get("/api/v1/vlm/status")
+    def get_vlm_status(_caller: AuthCaller) -> dict[str, Any]:
+        from services.inference_worker.vlm_client import DEFAULT_VLM_MODEL_LABEL, LocalLlamaVlmClient
+
+        enabled, url = _get_vlm_settings(rt)
+        health = LocalLlamaVlmClient(url).probe_health(enabled=enabled)
+        return {
+            "enabled": health.enabled,
+            "url": health.url,
+            "reachable": health.reachable,
+            "status_code": health.status_code,
+            "status_label": health.status_label,
+            "model_name": health.model_name or DEFAULT_VLM_MODEL_LABEL,
+            "error": health.error,
+            "start_command": "uv run python scripts/start_vlm_server.py --port 8081",
+        }
+
+    @app.post("/api/v1/vlm/config")
+    def configure_vlm(req: VlmConfigRequest, caller: AuthCaller) -> dict[str, Any]:
+        _ensure_roles(rt, caller, "operator", "admin")
+        from services.inference_worker.vlm_client import DEFAULT_VLM_MODEL_LABEL, LocalLlamaVlmClient
+
+        cur_enabled, cur_url = _get_vlm_settings(rt)
+        del cur_enabled
+        target_url = req.url.strip() if (req.url and req.url.strip()) else cur_url
+        try:
+            validated_url = validate_loopback_vlm_url(target_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        rt.store.set_app_setting("vlm_enabled", "true" if req.enabled else "false")
+        rt.store.set_app_setting("vlm_url", validated_url)
+        rt.store.append_audit_log(
+            AuditLogRecord(
+                actor_id=str(caller.get("sub", "local")),
+                action="vlm_config_updated",
+                resource_type="vlm",
+                resource_id="local_llama_server",
+                details={"enabled": req.enabled, "url": validated_url},
+            )
+        )
+        health = LocalLlamaVlmClient(validated_url).probe_health(enabled=req.enabled)
+        return {
+            "enabled": health.enabled,
+            "url": health.url,
+            "reachable": health.reachable,
+            "status_code": health.status_code,
+            "status_label": health.status_label,
+            "model_name": health.model_name or DEFAULT_VLM_MODEL_LABEL,
+            "error": health.error,
+            "start_command": "uv run python scripts/start_vlm_server.py --port 8081",
         }
 
     @app.get("/metrics")

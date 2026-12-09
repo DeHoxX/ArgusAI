@@ -98,6 +98,7 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
     relabel_schema = _load_schema("relabel-groups.schema.json")
     concepts_schema = _load_schema("concepts.schema.json")
     cm_weights_schema = _load_schema("context-map-weights.schema.json")
+    vlm_prompts_schema = _load_schema("vlm-prompts.schema.json")
     domains_yaml_path = root / "platform" / "registry" / "domains.yaml"
     if not domains_yaml_path.exists():
         domains_yaml_path = REPO_ROOT / "platform" / "registry" / "domains.yaml"
@@ -256,8 +257,31 @@ def validate_contribution(target_path: Path, repo_root: Path | None = None) -> d
                     errors.append(f"[{fpath.name}] ContextMapWeights schema error: {exc.message}")
             continue
 
+        if "prompts" in doc and "schema_version" in doc:
+            if vlm_prompts_schema is not None:
+                try:
+                    jsonschema.validate(instance=doc, schema=vlm_prompts_schema)
+                except jsonschema.ValidationError as exc:
+                    errors.append(f"[{fpath.name}] VlmPrompts schema error: {exc.message}")
+            seen_prompts: set[str] = set()
+            for pr in doc.get("prompts", []):
+                if not isinstance(pr, dict):
+                    continue
+                pid = str(pr.get("id", "?"))
+                if pid in seen_prompts:
+                    errors.append(f"[{fpath.name}] Duplicate prompt id '{pid}'")
+                seen_prompts.add(pid)
+                pr_json = json.dumps({k: v for k, v in pr.items() if k != "notes"})
+                if INJECTION_RE.search(pr_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in VLM prompt '{pid}': prompt injection")
+                if PROHIBITED_TRAIT_RE.search(pr_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in VLM prompt '{pid}': prohibited protected-trait language")
+                if EMOTION_RE.search(pr_json):
+                    errors.append(f"[{fpath.name}] Guardrail violation in VLM prompt '{pid}': emotion/expression inference forbidden")
+            continue
+
         else:
-            errors.append(f"[{fpath.name}] Unrecognized specification schema (expected DomainAgent, DomainRegistry, ConceptRegistry, ContextMapWeights, or RelabelGroups)")
+            errors.append(f"[{fpath.name}] Unrecognized specification schema (expected DomainAgent, DomainRegistry, ConceptRegistry, ContextMapWeights, VlmPrompts, or RelabelGroups)")
 
     return {
         "passed": len(errors) == 0,

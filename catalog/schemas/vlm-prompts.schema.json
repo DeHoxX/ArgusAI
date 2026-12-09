@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Argus Constrained Local VLM Prompt Registry",
+  "type": "object",
+  "required": ["schema_version", "prompts"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "prompts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "target",
+          "max_tokens",
+          "max_sentences",
+          "max_words",
+          "max_chars",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,64}$"},
+          "target": {"type": "string", "enum": ["keyframe", "entity_crop"]},
+          "max_tokens": {"type": "integer", "minimum": 4, "maximum": 96},
+          "max_sentences": {"type": "integer", "minimum": 1, "maximum": 3},
+          "max_words": {"type": "integer", "minimum": 2, "maximum": 80},
+          "max_chars": {"type": "integer", "minimum": 16, "maximum": 400},
+          "text": {"type": "string", "minLength": 10, "maxLength": 400},
+          "notes": {"type": "string", "maxLength": 300}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+# Project Argus v0.8.0 Declarative Constrained Local VLM Prompts
+# Executed ONLY when ARGUS_VLM_ENABLED=true and loopback llama-server is reachable.
+# Outputs never alter detector/tracker/SigLIP labels, summary_text facts, edge basis, or Context Map scores.
+schema_version: "1.0"
+
+prompts:
+  - id: keyframe_scene_caption
+    target: keyframe
+    max_tokens: 60
+    max_sentences: 2
+    max_words: 45
+    max_chars: 240
+    text: >-
+      In 1 to 2 short factual sentences, describe only clearly visible physical
+      objects, vehicles, people count, and surroundings in this frame. Do not
+      speculate about unseen causes or personal attributes.
+    notes: "Constrained 1-2 sentence keyframe captioning (max 3 keyframes per run)."
+
+  - id: entity_crop_brief
+    target: entity_crop
+    max_tokens: 16
+    max_sentences: 1
+    max_words: 8
+    max_chars: 80
+    text: >-
+      In at most 8 words, state only the visible object type, color, or
+      physical action in this crop.
+    notes: "Short <= 8-word crop check (max 5 face-blurred entity crops per run)."

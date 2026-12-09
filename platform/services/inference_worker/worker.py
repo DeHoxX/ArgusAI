@@ -32,6 +32,7 @@ from services.inference_worker.domain_classifier import (
 from services.inference_worker.fingerprints import build_run_and_entity_fingerprints
 from services.inference_worker.relationships import build_entity_relationship_graph
 from services.inference_worker.tracker import ByteKalmanTracker, save_privacy_crop
+from services.inference_worker.vlm_client import DEFAULT_VLM_MODEL_LABEL, LocalVlmError, run_constrained_vlm_stage
 from services.ingest.pipeline import (
     AsyncClipEncoderPool,
     ClipRingBuffer,
@@ -82,6 +83,8 @@ class InferencePipelineWorker:
         progress_cb: Callable[[int, str], None] | None = None,
         domain_override: dict[str, str] | None = None,
         existing_classifier_output: dict[str, Any] | None = None,
+        vlm_enabled: bool = False,
+        vlm_url: str = "http://127.0.0.1:8081",
     ) -> dict[str, Any]:
         """Analysis-only default pipeline: detector -> ByteKalmanTracker -> domain classifier & agents -> graph."""
         if not sampled_frames:
@@ -107,6 +110,15 @@ class InferencePipelineWorker:
                 "domain_classification": {},
                 "domain_override": domain_override,
                 "agent_report": {"ran": [], "skipped": [], "not_applicable": [], "ran_count": 0, "skipped_count": 0, "not_applicable_count": 0},
+                "vlm_report": {
+                    "enabled": vlm_enabled,
+                    "status": "off" if not vlm_enabled else "skipped",
+                    "status_label": "VLM: off" if not vlm_enabled else f"VLM: ready ({DEFAULT_VLM_MODEL_LABEL})",
+                    "model_name": DEFAULT_VLM_MODEL_LABEL,
+                    "keyframes": [],
+                    "entities": {},
+                    "total_latency_ms": 0.0,
+                },
             }
 
         self.byte_tracker.reset_feed(feed.feed_id)
@@ -311,6 +323,30 @@ class InferencePipelineWorker:
             models_cache_dir=models_cache,
         )
 
+        # Optional constrained local VLM step (default OFF; failure must never fail analysis run)
+        try:
+            vlm_report = run_constrained_vlm_stage(
+                vlm_enabled=vlm_enabled,
+                vlm_url=vlm_url,
+                sampled_frames=sampled_frames,
+                tracks=tracks,
+                rec_by_id=rec_by_id,
+                nodes=graph_data["nodes"],
+                fps_src=fps_src,
+                progress_cb=progress_cb if vlm_enabled else None,
+            )
+        except (LocalVlmError, OSError, ValueError, RuntimeError) as exc:
+            vlm_report = {
+                "enabled": vlm_enabled,
+                "status": "failed",
+                "status_label": "VLM: server unreachable",
+                "model_name": DEFAULT_VLM_MODEL_LABEL,
+                "error": f"VLM failed for this run: {exc}",
+                "keyframes": [],
+                "entities": {},
+                "total_latency_ms": 0.0,
+            }
+
         # Release retained per-track full-frame image references now that crops, fingerprints and pose checks finished
         frames_bgr.clear()
         for rec in rec_by_id.values():
@@ -374,6 +410,7 @@ class InferencePipelineWorker:
             "domain_override": domain_override,
             "relabel_report": relabel_report,
             "agent_report": agent_bundle.to_agent_report(),
+            "vlm_report": vlm_report,
             "run_fingerprint": run_fp,
             "entity_fingerprints": ent_fps,
         }

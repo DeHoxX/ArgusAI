@@ -93,6 +93,7 @@ class AnalysisRunRecord(BaseModel):
     domain_classification: dict[str, Any] = Field(default_factory=dict)
     domain_override: dict[str, Any] | None = None
     agent_report: dict[str, Any] = Field(default_factory=dict)
+    vlm_report: dict[str, Any] = Field(default_factory=dict)
     source_uri_enc: str = ""
 
 
