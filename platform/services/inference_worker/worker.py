@@ -87,8 +87,11 @@ class InferencePipelineWorker:
         progress_cb: Callable[[int, str], None] | None = None,
         domain_override: dict[str, str] | None = None,
         existing_classifier_output: dict[str, Any] | None = None,
-        vlm_enabled: bool = False,
+        vlm_enabled: bool = True,
         vlm_url: str = "http://127.0.0.1:8081",
+        vlm_entity_cap: int = 12,
+        vlm_keyframe_cap: int = 8,
+        vlm_time_budget_s: float = 180.0,
     ) -> dict[str, Any]:
         """Analysis-only default pipeline: detector -> ByteKalmanTracker -> domain classifier & agents -> graph."""
         if not sampled_frames:
@@ -327,7 +330,7 @@ class InferencePipelineWorker:
             models_cache_dir=models_cache,
         )
 
-        # Optional constrained local VLM step (default OFF; failure must never fail analysis run)
+        # Hybrid semantic VLM step (on by default when reachable; failure/unreachable never fails analysis run)
         try:
             vlm_report = run_constrained_vlm_stage(
                 vlm_enabled=vlm_enabled,
@@ -337,13 +340,16 @@ class InferencePipelineWorker:
                 rec_by_id=rec_by_id,
                 nodes=graph_data["nodes"],
                 fps_src=fps_src,
+                max_keyframes=vlm_keyframe_cap,
+                max_crops=vlm_entity_cap,
+                time_budget_s=vlm_time_budget_s,
                 progress_cb=progress_cb if vlm_enabled else None,
             )
         except (LocalVlmError, OSError, ValueError, RuntimeError) as exc:
             vlm_report = {
                 "enabled": vlm_enabled,
                 "status": "failed",
-                "status_label": "VLM: server unreachable",
+                "status_label": "VLM unreachable, semantic layer skipped",
                 "model_name": DEFAULT_VLM_MODEL_LABEL,
                 "error": f"VLM failed for this run: {exc}",
                 "keyframes": [],

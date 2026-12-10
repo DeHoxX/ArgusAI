@@ -1276,3 +1276,20 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Live VLM behavior depends on user starting `llama-server` separately; small-VLM crop hallucination documented transparently in `docs/vlm-spec.md`.
 - **Revisit trigger**: Next minor release (`v0.9.0`) or swapping VLM GGUF defaults.
 - **Source**: User v0.8.0 Optional Local VLM Spec (Item 5)
+
+
+## D-078 — Hybrid VLM Default ON When Reachable, `--with-vlm` Lifecycle & GTX 1650 `Vulkan1` Proof (Partially Supersedes D-073)
+- **Date**: 2026-12-10
+- **Phase**: v0.9.0 VLM Semantic Engine — Hybrid (Item 1)
+- **Status**: accepted
+- **Context**: In v0.8.0 (`D-073`), local `SmolVLM2-500M` defaulted to `off` and required separate manual startup. The user promoted `SmolVLM2-500M` (via loopback `llama-server` only) into the hybrid semantic layer alongside YOLOX/ByteKalman/SigLIP, requiring one-command lifecycle management (`--with-vlm`), `ARGUS_VLM_ENABLED=true` by default with graceful unreachable skip, and hard GPU log proof.
+- **Decision**:
+  - **Default Config & Budget Knobs (`platform/libs/argus_common/config.py`)**: Set `ARGUS_VLM_ENABLED=true` by default (`vlm_enabled=True`) alongside `ARGUS_VLM_TIME_BUDGET_S=180.0`, `ARGUS_VLM_ENTITY_CAP=12`, and `ARGUS_VLM_KEYFRAME_CAP=8`. When `llama-server` `/health` is unreachable, analysis completes normally with `"VLM unreachable, semantic layer skipped"` (zero fake/mock output).
+  - **One-Command Launcher & Clean Shutdown (`scripts/start_vlm_server.py`, `scripts/serve.py`)**: Added `--with-vlm`, `--vlm-port`, and `--vlm-device` to `serve.py`, spawning `llama-server` on `127.0.0.1` via `start_vlm_subprocess()`, waiting for `/health`, and stopping it cleanly on `atexit`, `SIGINT`/`SIGTERM`, or `uvicorn` exit. Without `--with-vlm`, behavior matches v0.8.0 (user may start `llama-server` manually). Added `select_preferred_vulkan_device()` preferring discrete GPUs over Intel UHD, and `find_cached_smolvlm_files()` to boot instantly from local HF cache when present.
+  - **Verified GPU Evidence (`llama-server b13059 --verbose --list-devices`)**: `--list-devices` reports `Vulkan0: Intel(R) UHD Graphics` and `Vulkan1: NVIDIA GeForce GTX 1650 (4149 MiB, 3558 MiB free)`. With `-ngl 99 --device Vulkan1`, `llama-server` logs `llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce GTX 1650) (0000:01:00.0)`, `load_tensors: offloaded 33/33 layers to GPU` (`366.93 MiB`), `llama_kv_cache: Vulkan1 KV buffer size = 320.00 MiB`, and `mtmd_backends: using Vulkan1 backend`, executing warm inference in `564.6 ms` (`424.90 tok/s` prompt eval, `137.44 tok/s` eval; cold `614.5 ms`) versus CPU-only (`--device none -ngl 0 --no-mmproj-offload`) at `4,524.7 ms` warm (`35.32 tok/s` prompt eval) — **`8.0x` faster wall-clock and `12.0x` faster prompt eval**. Leaving `--device` unset suffered a `4,875.1 ms` cold penalty (`32.19 tok/s`).
+- **Alternatives considered**: Bundling Python torch/transformers or auto-spawning `llama-server` without `--with-vlm`; rejected to preserve clean subprocess boundaries and Apache-2.0 lightness.
+- **Reasoning**: Making hybrid VLM active whenever reachable while failing safely when absent gives instant out-of-the-box utility for `--with-vlm` users without breaking lightweight CPU-only workflows.
+- **Code/files affected**: `platform/libs/argus_common/config.py`, `scripts/start_vlm_server.py`, `scripts/serve.py`, `platform/services/inference_worker/{vlm_client,worker}.py`, `platform/services/gateway/app.py`, `docs/decisions.md`.
+- **Consequences and risks**: Standalone unit tests creating `ArgusSettings()` without explicit `vlm_enabled=False` will default to probing `127.0.0.1:8081` for `/health` (`<= 1.5s` fail-fast).
+- **Revisit trigger**: Switching VLM server runtime or adding multi-GPU scheduling.
+- **Source**: User v0.9.0 Hybrid VLM Spec (Item 1) & local `llama-server b13059` verbose GPU probe

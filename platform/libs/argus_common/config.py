@@ -31,8 +31,11 @@ class ArgusSettings(BaseSettings):
     tracker_low_conf: float = Field(default=0.18, alias="ARGUS_TRACKER_LOW_CONF")
     default_analysis_fps: float = Field(default=10.0, alias="ARGUS_DEFAULT_ANALYSIS_FPS")
 
-    vlm_enabled: bool = Field(default=False, alias="ARGUS_VLM_ENABLED")
+    vlm_enabled: bool = Field(default=True, alias="ARGUS_VLM_ENABLED")
     vlm_url: str = Field(default="http://127.0.0.1:8081", alias="ARGUS_VLM_URL")
+    vlm_time_budget_s: float = Field(default=180.0, alias="ARGUS_VLM_TIME_BUDGET_S")
+    vlm_entity_cap: int = Field(default=12, alias="ARGUS_VLM_ENTITY_CAP")
+    vlm_keyframe_cap: int = Field(default=8, alias="ARGUS_VLM_KEYFRAME_CAP")
 
     gateway_host: str = Field(default="127.0.0.1", alias="ARGUS_GATEWAY_HOST")
     gateway_port: int = Field(default=8000, alias="ARGUS_GATEWAY_PORT")

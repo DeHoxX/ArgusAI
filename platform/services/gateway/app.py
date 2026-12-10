@@ -271,6 +271,9 @@ def run_feed_pipeline(
         existing_classifier_output=existing_classifier_output,
         vlm_enabled=vlm_enabled,
         vlm_url=vlm_url,
+        vlm_entity_cap=rt.settings.vlm_entity_cap,
+        vlm_keyframe_cap=rt.settings.vlm_keyframe_cap,
+        vlm_time_budget_s=rt.settings.vlm_time_budget_s,
     )
 
     _update_job(rt, job_id, "building_graph", 90, "Computing spatial/kinematic relationships & summary...")

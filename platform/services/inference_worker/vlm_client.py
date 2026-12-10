@@ -244,7 +244,7 @@ class LocalLlamaVlmClient:
                         url=self.base_url,
                         reachable=False,
                         status_code="server_unreachable",
-                        status_label="VLM: server unreachable",
+                        status_label="VLM unreachable, semantic layer skipped",
                         error=f"/health returned HTTP {r.status_code}",
                     )
                 model_name = DEFAULT_VLM_MODEL_LABEL
@@ -274,7 +274,7 @@ class LocalLlamaVlmClient:
                 url=self.base_url,
                 reachable=False,
                 status_code="server_unreachable",
-                status_label="VLM: server unreachable",
+                status_label="VLM unreachable, semantic layer skipped",
                 error=str(exc),
             )
 
@@ -367,8 +367,9 @@ def run_constrained_vlm_stage(
     nodes: list[Any] | None = None,
     fps_src: float = 10.0,
     prompts_path: Path | None = None,
-    max_keyframes: int = 3,
-    max_crops: int = 5,
+    max_keyframes: int = 8,
+    max_crops: int = 12,
+    time_budget_s: float = 180.0,
     progress_cb: Any = None,
 ) -> dict[str, Any]:
     """Run constrained optional local VLM stage (<=3 keyframes, <=5 face-blurred entity crops)."""
@@ -392,7 +393,7 @@ def run_constrained_vlm_stage(
         return {
             "enabled": True,
             "status": "invalid_url",
-            "status_label": "VLM: server unreachable",
+            "status_label": "VLM unreachable, semantic layer skipped",
             "model_name": DEFAULT_VLM_MODEL_LABEL,
             "error": str(exc),
             "keyframes": [],
@@ -405,7 +406,7 @@ def run_constrained_vlm_stage(
         return {
             "enabled": True,
             "status": "server_unreachable",
-            "status_label": "VLM: server unreachable",
+            "status_label": "VLM unreachable, semantic layer skipped",
             "model_name": health.model_name,
             "error": health.error,
             "keyframes": [],
