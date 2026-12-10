@@ -1,6 +1,6 @@
 # Project Argus — Local Video Analysis & Relationship Graph Tool
 
-Argus is an open-source, **100% local video analysis, entity-relationship graph, and Cross-Video Context Map tool** (no Docker, no cloud requirement, no mock/synthetic output; optional local SmolVLM2-500M off by default). Upload or pick videos and Argus detects and tracks people, vehicles, and everyday COCO-80 objects using Apache-2.0 ONNX inference (`yolox-s-coco`) and `ByteKalmanTracker`, verifies eligible crops via lazy `SigLIP INT8`, classifies video domains across 16 declarative categories, executes requirement-gated domain & general agents, extracts compact float16 fingerprints and concept scores, optionally adds bounded face-blurred scene/crop descriptions from a user-started local `llama-server`, and connects multiple analyzed videos inside a **Cross-Video Context Map** (`D-067..D-077`) with side-by-side dual H.264 clip evidence in both Dark and Light WCAG AA themes.
+Argus is an open-source, **100% local video analysis, entity-relationship graph, and Cross-Video Context Map tool** (no Docker, no cloud requirement, no mock/synthetic output; hybrid local `SmolVLM2-500M` via loopback `llama-server`). Upload or pick videos and Argus detects and tracks people, vehicles, and everyday COCO-80 objects using Apache-2.0 ONNX inference (`yolox-s-coco`) and `ByteKalmanTracker`, verifies eligible crops via lazy `SigLIP INT8`, classifies video domains across 16 declarative categories, executes requirement-gated domain & general agents, runs a sequential budgeted semantic layer (`SmolVLM2-500M` entity descriptions/actions, scene narrative, and closed-vocabulary relation proposals verified against box geometry), extracts compact float16 fingerprints (`vlm_activity` included) and concept scores, and connects multiple analyzed videos inside a **Cross-Video Context Map** (`D-067..D-083`) with side-by-side dual H.264 clip evidence in both Dark and Light WCAG AA themes.
 
 > **Architecture & Decisions**: See [`docs/plan/`](docs/plan/00-summary.md), [`docs/vlm-spec.md`](docs/vlm-spec.md), [`docs/context-map-spec.md`](docs/context-map-spec.md), [`docs/performance.md`](docs/performance.md), [`docs/overfitting-audit.md`](docs/overfitting-audit.md), and [`docs/decisions.md`](docs/decisions.md).
 
@@ -11,7 +11,7 @@ Argus is an open-source, **100% local video analysis, entity-relationship graph,
 - Python 3.11+ and [`uv`](https://docs.astral.sh/uv/)
 - Node.js 20+ and `npm`
 
-No Docker, Redis, Postgres, MinIO, Memgraph, or DuckDB required. Local VLM (`SmolVLM2-500M` via external `llama-server`) is **optional and OFF by default** (`ARGUS_VLM_ENABLED=false`).
+No Docker, Redis, Postgres, MinIO, Memgraph, or DuckDB required. Hybrid Local VLM (`SmolVLM2-500M` via loopback `llama-server`) is **enabled by default when reachable** (`ARGUS_VLM_ENABLED=true`, `180s` per-run budget) and skips cleanly with `"VLM unreachable, semantic layer skipped"` when absent — no cloud APIs or external network calls ever run.
 
 ---
 
@@ -36,17 +36,20 @@ No Docker, Redis, Postgres, MinIO, Memgraph, or DuckDB required. Local VLM (`Smo
 
 4. **Start the local Video Analysis UI (opens straight to Upload — zero login on `127.0.0.1`):**
    ```powershell
+   # One-command hybrid startup (launches local llama-server on loopback discrete Vulkan GPU + Gateway/UI):
+   uv run python scripts/serve.py --with-vlm
+   # Or start Gateway + UI alone (connects if llama-server is started separately; otherwise skips VLM cleanly):
    uv run python scripts/serve.py
    ```
    Open `http://127.0.0.1:8000` in your browser (opens straight to Step 1 Upload; status summary at `http://127.0.0.1:8000/status`, Prometheus metrics at `http://127.0.0.1:8000/metrics`).
    - **Loopback Guardrail**: By default, Argus binds `127.0.0.1` only (`ARGUS_AUTH_ENABLED=false`, zero login on local loopback). If you bind a non-loopback host (e.g. `--host 0.0.0.0` or `ARGUS_GATEWAY_HOST=0.0.0.0`), startup refuses unless `ARGUS_AUTH_ENABLED=true` is explicitly set (protecting routes with `POST /api/v1/auth/bootstrap-admin` and `POST /api/v1/auth/login` Bearer JWTs).
 
-5. **(Optional) Local VLM Setup (`SmolVLM2-500M` via user-started `llama-server`, off by default):**
+5. **Manual Local VLM Server Command (`SmolVLM2-500M` via `llama-server`, optional if using `--with-vlm`):**
    ```powershell
    winget install ggml.llamacpp
    uv run python scripts/start_vlm_server.py --port 8081 --device Vulkan1
    ```
-   Then click **Enable VLM** in the Argus top bar (binds `127.0.0.1` loopback only; rejects non-loopback hosts). See [`docs/vlm-spec.md`](docs/vlm-spec.md).
+   `ARGUS_VLM_URL` enforces strict loopback addresses (`127.0.0.1` / `localhost` / `::1`) and rejects non-loopback hosts. See [`docs/vlm-spec.md`](docs/vlm-spec.md).
 
 6. **Run the indicative overfitting & sensitivity evaluation across `tune` / `held_out` splits:**
    ```powershell
@@ -56,13 +59,13 @@ No Docker, Redis, Postgres, MinIO, Memgraph, or DuckDB required. Local VLM (`Smo
 
 ---
 
-## Honest Status & Known Limits (`v0.8.0`)
+## Honest Status & Known Limits (`v0.9.0`)
 
 | Area | Current Status | Details & Evidence |
 | :--- | :--- | :--- |
-| **Default Pipeline** | **Analysis-Only + Hierarchical Domains (`run_id` isolated)** | `video -> cap.grab()/max_edge=960 -> yolox-s-coco ONNX -> ByteKalman + Non-Overlapping Tracklet Merger -> SigLIP INT8 Crop Relabeler -> Level 1/2 Domain Classifier -> Requirement-Gated Domain + General Agents -> Compact Fingerprints + Concepts -> [Optional Local VLM] -> Pair-Aggregated D3 Graph + Annotated H.264 MP4`. Default OFF VLM (`<=5%` vs v0.7.0), zero alerts, zero mock/legacy code paths. |
-| **Optional Local VLM (`v0.8.0`)** | **Optional Local Loopback Only (`SmolVLM2-500M`, default OFF)** | External user-started `llama-server` (`ggml-org/SmolVLM2-500M-Video-Instruct-GGUF` Q8_0, Apache-2.0) on loopback (`127.0.0.1:8081` default). Runs sequentially after core pipeline (`<=3` head-blurred keyframes `@ 60 tok`, `<=5` face-blurred crops `@ 8 words`), protected by repetition/trait guards, labeled `VLM-described (SmolVLM2-500M)` side-by-side without ever altering detector labels, `summary_text`, edge `basis`, or Context Maps. See [`docs/vlm-spec.md`](docs/vlm-spec.md). |
-| **Cross-Video Context Map (`v0.7.0`)** | **Real Multi-Run Concept & Similarity Graph** | Connects `2+` runs via `Video`, `Concept`, and `Entity` nodes using `platform/registry/concepts.yaml` (`23` concepts) and `platform/registry/context_map_weights.yaml`. Strictly non-identity (`SAME_CLASS`, `SIMILAR_MOTION`, `SIMILAR_APPEARANCE_ATTRIBUTES`, `SHARES_CONCEPT`, `SIMILAR_SCENE`); side-by-side H.264 clip evidence & 6-component score breakdown; non-destructive map deletion + auto-invalidated `outdated` status on run delete. Sensitive probes (`person_holding_weapon_like_object`) use zero-shot SigLIP+geometry only (no trained weapon detector exists) and always render hidden by default as `"possible, unverified"`. See [`docs/context-map-spec.md`](docs/context-map-spec.md). |
+| **Default Pipeline** | **Analysis-Only + Hybrid VLM Semantic Layer (`run_id` isolated)** | `video -> cap.grab()/max_edge=960 -> yolox-s-coco ONNX -> ByteKalman + Non-Overlapping Tracklet Merger -> SigLIP INT8 Crop Relabeler -> Level 1/2 Domain Classifier -> Requirement-Gated Domain + General Agents -> Hybrid Local VLM Semantic Layer (if reachable) -> Compact Fingerprints + Concepts -> Pair-Aggregated D3 Graph + Annotated H.264 MP4`. Zero alerts, zero mock/legacy code paths. |
+| **Hybrid Local VLM (`v0.9.0`)** | **Loopback Semantic Engine (`SmolVLM2-500M`, default ON when reachable)** | External or `--with-vlm`-managed `llama-server` (`ggml-org/SmolVLM2-500M-Video-Instruct-GGUF` Q8_0, Apache-2.0) on loopback (`127.0.0.1:8081`, auto-prefers discrete `Vulkan1` GTX 1650). Runs sequential passes within `ARGUS_VLM_TIME_BUDGET_S=180s`: prioritized crops (`<=12`, structured object/action/held/clothing), keyframe narrative (`<=8`, badged `"model-written, may contain errors"`), and closed-vocab relation proposals (`<=4` frames, rendered dashed amber, rule-verified consistency with `geometry-inconsistent` hidden by default, system-written `basis` + separate `Model claim`). Skips safely as `"VLM unreachable, semantic layer skipped"` if server is absent. See [`docs/vlm-spec.md`](docs/vlm-spec.md). |
+| **Cross-Video Context Map (`v0.9.0`)** | **Real Multi-Run Concept & Similarity Graph (`7`-Component Fusion)** | Connects `2+` runs via `Video`, `Concept`, and `Entity` nodes using `platform/registry/concepts.yaml` (`23` concepts) and `platform/registry/context_map_weights.yaml` (`weights_version: 1.1` adding toggleable `vlm_activity` action/held-object affinity badged `"includes VLM-derived signal"`). Strictly non-identity (`SAME_CLASS`, `SIMILAR_MOTION`, `SIMILAR_APPEARANCE_ATTRIBUTES`, `SHARES_CONCEPT`, `SIMILAR_SCENE`); side-by-side H.264 clip evidence & component score breakdown; sensitive probes (`person_holding_weapon_like_object`) remain zero-shot SigLIP+geometry only and hidden by default as `"possible, unverified"`. See [`docs/context-map-spec.md`](docs/context-map-spec.md). |
 | **Crop Relabeling & Tracklet Merge** | **Real (`SigLIP INT8` + High-IoU Merge)** | Merges same-class non-overlapping static/re-detected fragments (`max_gap <= 10.0s, iou >= 0.55`) and verifies eligible non-person tracks (`max 24` crops/run, pre-cached text embeddings, face-blurred crops) conservatively, flagging low-margin mismatches as `unidentified object` while retaining `detector_class` provenance (`D-060`). |
 | **Hierarchical Domain Classifier** | **Real (`Apache-2.0` SigLIP INT8 + Cues)** | Lazy-loaded `SigLIP Base INT8` ONNX + COCO-80 detector/motion stats + optical flow across 15 domains + `"general"` fallback (`D-055`). Supports 1-click UI manual override & audit re-run. |
 | **Domain Agents & Gating** | **85 Declared (`71 real`, `13` custom-model gated, `1` planned)** | 16 domain/general packs (`platform/registry/domain_agents/`) run deterministic geometry & `pose_mp.onnx` checks (`16 needs_vlm` specs archived in [`docs/planned-agents.md`](docs/planned-agents.md)). Rejects protected-trait & emotion inference. |
@@ -81,8 +84,8 @@ No Docker, Redis, Postgres, MinIO, Memgraph, or DuckDB required. Local VLM (`Smo
 - **Contribution CLI & Guardrails**: Validate registries/contributions via `uv run python scripts/argus_cli.py validate-contribution <path>`, and read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/clip-privacy-rules.md`](docs/clip-privacy-rules.md).
 - **Governance, Security & Release Verification**:
   - [`GOVERNANCE.md`](GOVERNANCE.md) | [`SECURITY.md`](SECURITY.md) | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | [`NOTICE`](NOTICE) | [`CHANGELOG.md`](CHANGELOG.md)
-  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.8.0.cdx.json`](docs/sbom-0.8.0.cdx.json)
-  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.8.0-manifest.json`
+  - License & Dependency Audit: [`docs/license-audit.md`](docs/license-audit.md) | SBOM: [`docs/sbom-0.9.0.cdx.json`](docs/sbom-0.9.0.cdx.json)
+  - Verify signed release manifest: `uv run python scripts/release_manifest.py verify releases/v0.9.0-manifest.json`
 
 > **Trademark & Naming Note**: Before launching commercial offerings, hosted services, or public brand domains under the name **"Argus"** / **"Project Argus"**, maintainers or adopters should independently verify trademark registrations and domain availability in their target jurisdictions.
 

@@ -115,7 +115,8 @@ def test_dahua_ir_real_clip_end_to_end(tmp_path: Path) -> None:
             page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
 
             page.wait_for_selector("header.topbar")
-            assert page.locator("[data-testid='vlm-status-pill']").inner_text().strip() == "VLM: off"
+            pill_txt = page.locator("[data-testid='vlm-status-pill']").inner_text().strip()
+            assert pill_txt in {"VLM unreachable, semantic layer skipped", "VLM: off"} or pill_txt.startswith("VLM: ready")
             assert "mock" not in page.inner_text("body").lower()
             nav_txt = page.inner_text("header.topbar").lower()
             for tab_bad in ("alerts", "catalog", "sankey", "agents", "demo", "advanced"):

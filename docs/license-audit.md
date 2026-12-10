@@ -1,11 +1,11 @@
-# Dependency & Model License Audit Report (v0.8.0)
+# Dependency & Model License Audit Report (v0.9.0)
 
 Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 
 - **Python dependencies audited**: 63 (0 GPL/AGPL Python libraries)
 - **Node UI lockfile packages audited**: 185
 - **Model registry entries audited**: 13 (all AGPL/non-commercial models disabled by default)
-- **External optional components note**: `imageio-ffmpeg` (BSD-2-Clause) invokes bundled `ffmpeg` via subprocess pipes; optional local VLM (`smolvlm2-500m-instruct`, Apache-2.0) runs out-of-process only when explicitly started by the user via externally installed `llama.cpp` `llama-server` (MIT) and stays off by default (model files unbundled).
+- **External optional components note**: `imageio-ffmpeg` (BSD-2-Clause) invokes bundled `ffmpeg` via subprocess pipes; local hybrid VLM (`smolvlm2-500m-instruct`, Apache-2.0) runs out-of-process over loopback HTTP via `llama.cpp` `llama-server` (MIT) (`--with-vlm` or manual launch, model files unbundled) and skips gracefully if unreachable.
 
 ## Model SPDX Status
 
@@ -23,7 +23,7 @@ Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.
 | `yolo11n-pose` | `AGPL-3.0` | `False` | `False` | Flagged AGPL-3.0; disabled by default in favor of mediapipe-pose (Apache-2.0). |
 | `osnet-reid-local` | `Apache-2.0` | `True` | `True` | Opt-in cross-camera crop appearance embedding extractor (disabled unless site.reid_opt_in=true). |
 | `siglip-base-patch16-224` | `Apache-2.0` | `True` | `True` | Apache-2.0 INT8 zero-shot vision/text domain classifier (Xenova/siglip-base-patch16-224, lazy load/unload <150 MB delta RAM). |
-| `smolvlm2-500m-instruct` | `Apache-2.0` | `True` | `False` | Optional user-launched local VLM (Apache-2.0 weights, unbundled; served externally via user-installed llama.cpp llama-server [MIT], off by default). |
+| `smolvlm2-500m-instruct` | `Apache-2.0` | `True` | `True` | Local hybrid VLM semantic layer (Apache-2.0 weights, unbundled; served externally via loopback llama.cpp llama-server [MIT] via `--with-vlm` or manual launch; gracefully skipped if unreachable). |
 
 ## Python Packages
 

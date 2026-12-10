@@ -38,8 +38,12 @@ from services.inference_worker.vlm_client import (
     LocalLlamaVlmClient,
     VlmInvalidUrlError,
     blur_person_heads_in_frame,
+    check_entity_label_disagreement,
+    parse_entity_structured_response,
+    parse_relation_json_response,
     run_constrained_vlm_stage,
     sanitize_and_guard_vlm_output,
+    verify_vlm_edge_geometry,
 )
 from services.inference_worker.worker import InferencePipelineWorker
 from services.ingest.pipeline import ClipRingBuffer, SampledFrame
@@ -163,11 +167,30 @@ def _start_fake_server(state: _FakeVlmState) -> tuple[ThreadingHTTPServer, str]:
                     self.wfile.write(b"fake server error")
                     return
                 prompt = str(payload["messages"][0]["content"][0]["text"])
-                text = (
-                    "Two vehicles are parked near a driveway fence."
-                    if "1 to 2 short factual" in prompt
-                    else "person walking near parked vehicle"
-                )
+                if state.mode == "structured_rel":
+                    if "Listed track IDs" in prompt:
+                        text = json.dumps([
+                            {"src": "Person-1", "relation": "STANDING_NEAR", "dst": "Car-1", "claim": "person near parked sedan"},
+                            {"src": "Person-1", "relation": "FOLLOWING", "dst": "Car-2", "claim": "far apart"},
+                            {"src": "Person-1", "relation": "FLYING_TO", "dst": "Car-1", "claim": "bad rel"},
+                            {"src": "Ghost-9", "relation": "HOLDING", "dst": "Car-1", "claim": "bad id"},
+                            {"src": "Person-1", "relation": "FACING", "dst": "Person-1", "claim": "self loop"},
+                        ])
+                    elif "1 to 2 short factual" in prompt:
+                        text = "One person walks near a parked sedan in a driveway."
+                    else:
+                        text = json.dumps({
+                            "object": "car",
+                            "action": "walking",
+                            "held_object": "small bag",
+                            "clothing_color": "dark jacket",
+                        })
+                else:
+                    text = (
+                        "Two vehicles are parked near a driveway fence."
+                        if "1 to 2 short factual" in prompt
+                        else "person walking near parked vehicle"
+                    )
                 resp = {
                     "choices": [{"message": {"content": text}}],
                     "model": DEFAULT_VLM_MODEL_LABEL,
@@ -394,3 +417,185 @@ def test_real_llama_server_vlm_smoke():
     )
     assert isinstance(res["raw_text"], str)
     assert res["latency_ms"] > 0
+
+
+def test_vlm_relation_json_parsing_and_geometry_verification():
+    allowed = {"Person-1", "Car-1", "Box-1"}
+    good_json = '```json\n[{"src":"Person-1","relation":"HOLDING","dst":"Box-1","claim":"person holds box"}]\n```'
+    parsed = parse_relation_json_response(good_json, allowed_ids=allowed)
+    assert parsed["parsed_ok"] is True
+    assert len(parsed["accepted"]) == 1
+    assert parsed["accepted"][0]["relation"] == "HOLDING"
+
+    bad_mix = json.dumps([
+        {"src": "Unknown-9", "relation": "HOLDING", "dst": "Box-1", "claim": "unknown"},
+        {"src": "Person-1", "relation": "FLYING", "dst": "Box-1", "claim": "not closed"},
+        {"src": "Person-1", "relation": "FACING", "dst": "Person-1", "claim": "self edge"},
+        {"src": "Person-1", "relation": "OTHER_NONE", "dst": "Car-1", "claim": "none"},
+    ])
+    rej = parse_relation_json_response(bad_mix, allowed_ids=allowed)
+    reasons = {r["reason"] for r in rej["rejected"]}
+    assert rej["accepted"] == []
+    assert reasons == {"unknown_track_id", "unknown_relation", "self_edge", "other_none"}
+
+    unparseable = parse_relation_json_response("Person-1 might be near Car-1 maybe.", allowed_ids=allowed)
+    assert unparseable["parsed_ok"] is False
+    assert unparseable["rejected"][0]["reason"] == "unparseable_json"
+
+    cons_ok, _, gap_ok = verify_vlm_edge_geometry([0.2, 0.2, 0.4, 0.7], [0.42, 0.3, 0.65, 0.75])
+    assert cons_ok is True and gap_ok <= 0.14
+    cons_far, _, gap_far = verify_vlm_edge_geometry([0.05, 0.1, 0.15, 0.4], [0.75, 0.6, 0.95, 0.9])
+    assert cons_far is False and gap_far > 0.14
+
+
+def test_vlm_structured_entity_parser_and_disagreement():
+    raw = '{"object":"happy elderly car","action":"DRIVING","held_object":"none","clothing_color":"blue"}'
+    parsed = parse_entity_structured_response(raw)
+    assert parsed["accepted"] is True
+    assert parsed["action"] == "driving"
+    assert parsed["held_object"] == ""
+    assert "happy" not in parsed["object"].lower()
+    assert "elderly" not in parsed["object"].lower()
+    assert check_entity_label_disagreement("chair", "wooden dining table") is True
+    assert check_entity_label_disagreement("car", "white sedan") is False
+
+
+def test_fake_vlm_server_relation_edges_basis_and_time_budget_stop():
+    from datetime import UTC, datetime
+
+    state = _FakeVlmState(mode="structured_rel", delay_sec=0.05)
+    srv, url = _start_fake_server(state)
+    try:
+        frames = [
+            SampledFrame(
+                frame_index=i,
+                timestamp=datetime.now(UTC),
+                image_bgr=np.full((240, 320, 3), 80 + i * 5, dtype=np.uint8),
+                site_id="s1",
+                feed_id="f1",
+                fps=10.0,
+                motion_score=1.0,
+                is_heartbeat=True,
+            )
+            for i in range(6)
+        ]
+        # Person-1 is adjacent to Car-1; Car-2 is far across the frame (inconsistent geometry)
+        t_person = EntityTrackSummary(
+            track_id="Person-1",
+            label="person",
+            first_seen_sec=0.0,
+            last_seen_sec=0.5,
+            duration_sec=0.5,
+            frame_count=6,
+            avg_confidence=0.9,
+            max_confidence=0.95,
+            is_moving=True,
+            trajectory=[{"frame_index": i, "t_sec": i * 0.1, "bbox_norm": [0.15, 0.2, 0.35, 0.8]} for i in range(6)],
+            best_frame_index=2,
+            best_bbox_norm=[0.15, 0.2, 0.35, 0.8],
+            detector_class="person",
+            label_provenance="detector: yolox-s-coco",
+        )
+        t_car1 = EntityTrackSummary(
+            track_id="Car-1",
+            label="car",
+            first_seen_sec=0.0,
+            last_seen_sec=0.5,
+            duration_sec=0.5,
+            frame_count=6,
+            avg_confidence=0.9,
+            max_confidence=0.92,
+            is_moving=False,
+            trajectory=[{"frame_index": i, "t_sec": i * 0.1, "bbox_norm": [0.36, 0.25, 0.62, 0.75]} for i in range(6)],
+            best_frame_index=2,
+            best_bbox_norm=[0.36, 0.25, 0.62, 0.75],
+            detector_class="car",
+            label_provenance="detector: yolox-s-coco",
+        )
+        t_car2 = EntityTrackSummary(
+            track_id="Car-2",
+            label="car",
+            first_seen_sec=0.0,
+            last_seen_sec=0.5,
+            duration_sec=0.5,
+            frame_count=6,
+            avg_confidence=0.85,
+            max_confidence=0.88,
+            is_moving=False,
+            trajectory=[{"frame_index": i, "t_sec": i * 0.1, "bbox_norm": [0.82, 0.7, 0.98, 0.96]} for i in range(6)],
+            best_frame_index=2,
+            best_bbox_norm=[0.82, 0.7, 0.98, 0.96],
+            detector_class="car",
+            label_provenance="detector: yolox-s-coco",
+        )
+        rec_by_id = {
+            t.track_id: SimpleNamespace(
+                best_frame_index=2,
+                best_bbox_norm=t.best_bbox_norm,
+                best_image_bgr=frames[2].image_bgr,
+                detector_class=t.detector_class,
+                entity_class=t.label,
+                label_provenance=t.label_provenance,
+            )
+            for t in (t_person, t_car1, t_car2)
+        }
+        report = run_constrained_vlm_stage(
+            vlm_enabled=True,
+            vlm_url=url,
+            sampled_frames=frames,
+            tracks=[t_person, t_car1, t_car2],
+            rec_by_id=rec_by_id,
+            fps_src=10.0,
+            time_budget_s=15.0,
+        )
+        edges = report["proposed_edges"]
+        assert len(edges) == 2
+        near_edge = next(e for e in edges if e.rel_type == "STANDING_NEAR")
+        far_edge = next(e for e in edges if e.rel_type == "FOLLOWING")
+        assert near_edge.edge_source == "vlm_proposed"
+        assert near_edge.basis.startswith("vlm:SmolVLM2-500M:relation_frame_json:frame@")
+        assert near_edge.claim == "person near parked sedan"
+        assert near_edge.geometry_consistent is True
+        assert far_edge.geometry_consistent is False
+        assert near_edge.confidence > far_edge.confidence
+        # Invalid vocabulary/IDs/self-edges were rejected
+        assert len(report["rejected_relations"]) >= 3
+
+        # Disagreement check ("car" returned for Person-1)
+        assert report["entities"]["Person-1"]["disagrees"] is True
+        assert report["entities"]["Car-1"]["disagrees"] is False
+
+        # Tiny time budget stops cleanly & marks unvisited items "not_processed"
+        budget_steps: list[tuple[int, str]] = []
+        rep_budget = run_constrained_vlm_stage(
+            vlm_enabled=True,
+            vlm_url=url,
+            sampled_frames=frames,
+            tracks=[t_person, t_car1, t_car2],
+            rec_by_id=rec_by_id,
+            fps_src=10.0,
+            time_budget_s=0.06,
+            progress_cb=lambda pct, msg: budget_steps.append((pct, msg)),
+        )
+        assert rep_budget["budget_exhausted"] is True
+        assert any("VLM step:" in msg for _, msg in budget_steps)
+        statuses = [e["status"] for e in rep_budget["entities"].values()] + [
+            k["status"] for k in rep_budget["keyframes"]
+        ]
+        assert "not_processed" in statuses
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_with_vlm_subprocess_stop_cleanup():
+    """Verify stop_vlm_subprocess cleanly terminates a local child process without zombies."""
+    import subprocess
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from start_vlm_server import stop_vlm_subprocess
+
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    assert proc.poll() is None
+    stop_vlm_subprocess(proc)
+    assert proc.poll() is not None

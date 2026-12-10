@@ -150,7 +150,7 @@ models:
     ram_mb: 560
     license_spdx: Apache-2.0
     commercial_use_allowed: true
-    enabled_by_default: false
+    enabled_by_default: true
     version: "Q8_0"
     download_url: https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF
-    notes: "Optional user-launched local VLM (Apache-2.0 weights, unbundled; served externally via user-installed llama.cpp llama-server [MIT], off by default)."
+    notes: "Local hybrid VLM semantic layer (Apache-2.0 weights, unbundled; served externally via loopback llama.cpp llama-server [MIT] via `--with-vlm` or manual launch; gracefully skipped if unreachable)."

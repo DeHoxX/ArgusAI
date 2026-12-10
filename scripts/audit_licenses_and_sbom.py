@@ -110,7 +110,7 @@ def run_audit(write_outputs: bool = True, check_only: bool = False) -> dict[str,
             "version": 1,
             "metadata": {
                 "timestamp": datetime.now(UTC).isoformat(),
-                "component": {"type": "application", "name": "argus-platform", "version": "0.8.0", "licenses": [{"license": {"id": "Apache-2.0"}}]},
+                "component": {"type": "application", "name": "argus-platform", "version": "0.9.0", "licenses": [{"license": {"id": "Apache-2.0"}}]},
             },
             "components": (
                 [
@@ -127,17 +127,17 @@ def run_audit(write_outputs: bool = True, check_only: bool = False) -> dict[str,
                 ]
             ),
         }
-        (REPO_ROOT / "docs" / "sbom-0.8.0.cdx.json").write_text(json.dumps(sbom, indent=2), encoding="utf-8")
+        (REPO_ROOT / "docs" / "sbom-0.9.0.cdx.json").write_text(json.dumps(sbom, indent=2), encoding="utf-8")
 
         md_lines = [
-            "# Dependency & Model License Audit Report (v0.8.0)",
+            "# Dependency & Model License Audit Report (v0.9.0)",
             "",
             "Generated reproducibly via `uv run python scripts/audit_licenses_and_sbom.py`.",
             "",
             f"- **Python dependencies audited**: {len(py_pkgs)} (0 GPL/AGPL Python libraries)",
             f"- **Node UI lockfile packages audited**: {len(npm_pkgs)}",
             f"- **Model registry entries audited**: {len(models)} (all AGPL/non-commercial models disabled by default)",
-            "- **External optional components note**: `imageio-ffmpeg` (BSD-2-Clause) invokes bundled `ffmpeg` via subprocess pipes; optional local VLM (`smolvlm2-500m-instruct`, Apache-2.0) runs out-of-process only when explicitly started by the user via externally installed `llama.cpp` `llama-server` (MIT) and stays off by default (model files unbundled).",
+            "- **External optional components note**: `imageio-ffmpeg` (BSD-2-Clause) invokes bundled `ffmpeg` via subprocess pipes; local hybrid VLM (`smolvlm2-500m-instruct`, Apache-2.0) runs out-of-process over loopback HTTP via `llama.cpp` `llama-server` (MIT) (`--with-vlm` or manual launch, model files unbundled) and skips gracefully if unreachable.",
             "",
             "## Model SPDX Status",
             "",

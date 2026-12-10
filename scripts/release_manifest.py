@@ -115,8 +115,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Create or verify Argus Ed25519 release manifests")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_sign = sub.add_parser("sign")
-    p_sign.add_argument("--version", default="0.8.0")
-    p_sign.add_argument("--out", type=Path, default=REPO_ROOT / "releases" / "v0.8.0-manifest.json")
+    p_sign.add_argument("--version", default="0.9.0")
+    p_sign.add_argument("--out", type=Path, default=REPO_ROOT / "releases" / "v0.9.0-manifest.json")
 
     p_ver = sub.add_parser("verify")
     p_ver.add_argument("manifest", type=Path)

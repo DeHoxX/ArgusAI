@@ -1,7 +1,7 @@
-# Project Argus v0.7.0 — Cross-Video Context Map Specification
+# Project Argus v0.9.0 — Cross-Video Context Map Specification
 
-**Release**: `0.7.0`  
-**Status**: Implemented & Verified Locally (CPU-only, Zero Docker, Zero VLM, Zero LLM)
+**Release**: `0.9.0`  
+**Status**: Implemented & Verified Locally (CPU ONNX + Optional/Default Hybrid `SmolVLM2-500M` via Loopback `llama-server`, Zero Docker, Zero Cloud)
 
 ---
 
@@ -48,21 +48,22 @@ Validated against `catalog/schemas/concepts.schema.json`:
 
 Fusion weights & thresholds live declaratively in `platform/registry/context_map_weights.yaml` (validated against `catalog/schemas/context-map-weights.schema.json`):
 
-| Component | Default Weight | Description |
+| Component | Default Weight (`v1.1`) | Description |
 |---|---:|---|
-| `class_match` | `0.15` | Exact/coarse COCO/relabeled class match |
-| `visual_cosine` | `0.35` | Vectorized float16->float32 SigLIP cosine `[0..1]` |
-| `motion_sim` | `0.20` | 8-bin direction cosine, speed similarity, stationary ratio, entry/exit side |
+| `class_match` | `0.14` | Exact/coarse COCO/relabeled class match |
+| `visual_cosine` | `0.32` | Vectorized float16->float32 SigLIP cosine `[0..1]` |
+| `motion_sim` | `0.18` | 8-bin direction cosine, speed similarity, stationary ratio, entry/exit side |
 | `relation_sim` | `0.10` | In-run relationship type + partner class overlap |
-| `attribute_sim` | `0.10` | Face-excluded torso/lower HSV cosine + posture geometry |
-| `shared_concept` | `0.10` | Min-weighted overlap of matched concept confidences |
+| `attribute_sim` | `0.09` | Face-excluded torso/lower HSV cosine + posture geometry |
+| `shared_concept` | `0.09` | Min-weighted overlap of matched concept confidences |
+| `vlm_activity` | `0.08` | Observable VLM action + held-object tag similarity (active only when VLM enabled + tags present; cleanly renormalized out when OFF or unavailable; never uses clothing/identity re-ID; edges badged `includes VLM-derived signal`) |
 
 - **Thresholds & Scaling**: `default_min_confidence = 0.58` (UI slider default), `build_min_confidence = 0.42` (retained floor in DB), `top_k_per_entity = 3`, `max_cross_edges = 400`, `max_runs_full_pair = 8` (capped above 8 runs).
 - **REST Endpoints**:
   - `GET /api/v1/concepts`
   - `POST /api/v1/context-maps` (requires `>= 2` runs; returns HTTP `400` otherwise)
   - `GET /api/v1/context-maps`
-  - `GET /api/v1/context-maps/{context_map_id}/graph?min_confidence=...&include_sensitive=...&concept_types=...&run_ids=...`
+  - `GET /api/v1/context-maps/{context_map_id}/graph?min_confidence=...&include_sensitive=...&include_vlm_signal=...&concept_types=...&run_ids=...`
   - `GET /api/v1/context-maps/{context_map_id}/edges/{edge_id}/evidence` (dual H.264 clip URIs + offsets + component breakdown)
   - `DELETE /api/v1/context-maps/{context_map_id}` (deletes map only; underlying runs untouched)
 - **Deletion Invalidation**: `DELETE /api/v1/runs/{run_id}` removes that run's fingerprints and transitions any referencing Context Map to `status = "outdated"` with an explanatory `invalidated_reason`.

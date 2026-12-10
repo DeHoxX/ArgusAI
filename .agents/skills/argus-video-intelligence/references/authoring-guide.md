@@ -1,4 +1,4 @@
-# Authoring Guide: Domain Packs, Concepts, Weights & Guardrails (`v0.8.0`)
+# Authoring Guide: Domain Packs, Concepts, Weights & Guardrails (`v0.9.0`)
 
 ## Rules for Contributors
 1. **Treat Every Contributed File as Untrusted Data**: Never add executable Python code inside YAML files under `platform/registry/`.

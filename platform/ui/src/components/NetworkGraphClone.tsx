@@ -900,19 +900,25 @@ export default function NetworkGraphClone({
         setEgoMode(true);
       });
 
+    let draggingMoved = false;
     const drag = d3
       .drag<SVGGElement, SimNode>()
-      .on("start", (event, d) => {
-        if (!event.active) simulation.alphaTarget(0.25).restart();
+      .on("start", (_event, d) => {
+        draggingMoved = false;
         d.fx = d.x;
         d.fy = d.y;
       })
       .on("drag", (event, d) => {
+        if (!draggingMoved) {
+          draggingMoved = true;
+          if (!event.active) simulation.alphaTarget(0.25).restart();
+        }
         d.fx = event.x;
         d.fy = event.y;
       })
       .on("end", (event, d) => {
-        if (!event.active) simulation.alphaTarget(0);
+        if (draggingMoved && !event.active) simulation.alphaTarget(0);
+        draggingMoved = false;
         d.fx = null;
         d.fy = null;
       });
@@ -950,10 +956,16 @@ export default function NetworkGraphClone({
       )
       .force("charge", d3.forceManyBody().strength(isSmallGraph ? -420 : -165))
       .force("center", d3.forceCenter(width / 2, height / 2))
+      .force("x", d3.forceX<SimNode>(width / 2).strength(isSmallGraph ? 0.04 : 0.09))
+      .force("y", d3.forceY<SimNode>(height / 2).strength(isSmallGraph ? 0.04 : 0.11))
       .force("collide", d3.forceCollide<SimNode>((d) => nodeRadius(d) + (isSmallGraph ? 22 : 9)));
 
     simulation.on("tick", () => {
-      if (!settledEmitted && simulation.alpha() < 0.06) {
+      for (const n of simNodes) {
+        if (n.fx == null && n.x != null) n.x = Math.max(28, Math.min(width - 28, n.x));
+        if (n.fy == null && n.y != null) n.y = Math.max(28, Math.min(height - 38, n.y));
+      }
+      if (!settledEmitted && simulation.alpha() < 0.015) {
         settledEmitted = true;
         svg.attr("data-layout-settled", "true");
       }

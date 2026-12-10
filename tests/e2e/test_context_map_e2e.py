@@ -120,10 +120,13 @@ def test_context_map_real_ui_four_clips_restart_and_delete(tmp_path: Path) -> No
             concept_labels = [t for t in page.locator("[data-testid='graph-node-label']").all_text_contents() if t]
             assert any("Vehicle" in lbl or "Roadway" in lbl or "Person" in lbl for lbl in concept_labels)
 
-            # Click Vehicle Passing (or first Concept) node -> inspect member list
-            page.wait_for_timeout(500)
-            first_concept = page.locator("[data-testid='graph-node'][data-node-kind='Concept']").first
-            first_concept.dispatch_event("click")
+            # Click Vehicle Passing (or first Concept) node using real mouse coordinates once D3 layout settles
+            page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=15_000)
+            first_concept_shape = page.locator("[data-testid='graph-node'][data-node-kind='Concept'] .ng-node-shape").first
+            first_concept_shape.scroll_into_view_if_needed()
+            box_c = first_concept_shape.bounding_box()
+            assert box_c is not None and box_c["width"] > 0 and box_c["height"] > 0
+            page.mouse.click(box_c["x"] + box_c["width"] / 2.0, box_c["y"] + box_c["height"] / 2.0)
             page.wait_for_selector("[data-testid='concept-members-inspector']", timeout=8_000)
             members_text = page.locator("[data-testid='concept-members-inspector']").inner_text()
             assert "%" in members_text and "Why:" in members_text
@@ -156,7 +159,12 @@ def test_context_map_real_ui_four_clips_restart_and_delete(tmp_path: Path) -> No
                     const ce = (g.edges || []).find(e => e.is_cross_run && e.evidence && e.evidence.clip_uri_b);
                     return ce ? ce.src_id : null;
                 }""")
-                page.locator(f"[data-testid='graph-node'][data-node-id='{src_entity}']").click(force=True)
+                page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=15_000)
+                ent_shape = page.locator(f"[data-testid='graph-node'][data-node-id='{src_entity}'] .ng-node-shape")
+                ent_shape.scroll_into_view_if_needed()
+                box_e = ent_shape.bounding_box()
+                assert box_e is not None and box_e["width"] > 0 and box_e["height"] > 0
+                page.mouse.click(box_e["x"] + box_e["width"] / 2.0, box_e["y"] + box_e["height"] / 2.0)
                 page.wait_for_selector(".ng-conn-row[data-cross-run='true']", timeout=8_000)
                 page.locator(".ng-conn-row[data-cross-run='true']").first.click()
                 page.wait_for_selector("[data-testid='cross-edge-component-table']", timeout=8_000)

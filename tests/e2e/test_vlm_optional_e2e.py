@@ -119,8 +119,18 @@ def test_vlm_optional_ui_and_real_server_e2e(tmp_path: Path) -> None:
             # Enable VLM while pointed at dead port -> honest server_unreachable + start command
             page.get_by_test_id("vlm-toggle-btn").click()
             page.get_by_test_id("vlm-start-helper").wait_for(state="visible", timeout=5000)
-            assert "VLM: server unreachable" in page.get_by_test_id("vlm-status-pill").inner_text()
-            assert "start_vlm_server.py" in page.get_by_test_id("vlm-start-helper").inner_text()
+            assert "VLM unreachable, semantic layer skipped" in page.get_by_test_id("vlm-status-pill").inner_text()
+            helper_txt = page.get_by_test_id("vlm-start-helper").inner_text()
+            assert "start_vlm_server.py" in helper_txt or "--with-vlm" in helper_txt
+
+            # Verify default-ON unreachable analysis completes cleanly without crashing
+            page.locator('input[type="file"]').set_input_files(str(DAHUA_CLIP))
+            submit_btn_u = page.locator('button[type="submit"]:has-text("Analyze Video")')
+            page.wait_for_function("() => !document.querySelector('button[type=\"submit\"]').disabled", timeout=15000)
+            submit_btn_u.click()
+            page.get_by_test_id("timeline-summary-card").wait_for(state="visible", timeout=90000)
+            assert "VLM unreachable, semantic layer skipped" in page.get_by_test_id("results-vlm-panel").inner_text()
+            page.get_by_role("button", name="+ Analyze Another Video").click()
 
             # Point config at the live llama-server port via API & reload UI
             cfg_resp = page.request.post(
@@ -139,10 +149,12 @@ def test_vlm_optional_ui_and_real_server_e2e(tmp_path: Path) -> None:
             submit_btn.click()
             page.get_by_test_id("timeline-summary-card").wait_for(state="visible", timeout=90000)
 
-            # Verify VLM results panel renders side-by-side without replacing detector labels
+            # Verify VLM narrative & results panel render side-by-side without replacing detector labels
             vlm_panel = page.get_by_test_id("results-vlm-panel")
             vlm_panel.wait_for(state="visible", timeout=15000)
             panel_text = vlm_panel.inner_text()
+            assert "VLM Scene Narrative" in panel_text
+            assert "model-written, may contain errors" in page.get_by_test_id("vlm-narrative-disclaimer").inner_text()
             assert "VLM-described" in panel_text
             assert "ms" in panel_text
             summary_text = page.get_by_test_id("timeline-summary-card").inner_text()
@@ -158,12 +170,15 @@ def test_vlm_optional_ui_and_real_server_e2e(tmp_path: Path) -> None:
             bg_rgb = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
             assert vlm_fg_rgb != bg_rgb
 
-            # Open Network Graph tab and verify an entity with VLM description shows Flash Card VLM box
+            # Open Network Graph tab and perform real mouse click on settled node
             page.get_by_role("button", name="Network Graph").click()
-            page.wait_for_timeout(600)
-            svg_nodes = page.locator("svg circle")
+            page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=12000)
+            page.get_by_test_id("edge-source-filter-pills").wait_for(state="visible", timeout=5000)
+            svg_nodes = page.locator("[data-testid='graph-node']")
             assert svg_nodes.count() >= 2
-            svg_nodes.first.click()
+            box = svg_nodes.first.bounding_box()
+            assert box is not None and box["width"] > 0 and box["height"] > 0
+            page.mouse.click(box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0)
             if page.get_by_test_id("flashcard-vlm-box").count() > 0:
                 fc_text = page.get_by_test_id("flashcard-vlm-box").inner_text()
                 assert "VLM-described" in fc_text
@@ -173,7 +188,7 @@ def test_vlm_optional_ui_and_real_server_e2e(tmp_path: Path) -> None:
             llama_proc.wait(timeout=8)
             page.reload(wait_until="networkidle")
             page.get_by_test_id("vlm-start-helper").wait_for(state="visible", timeout=8000)
-            assert "VLM: server unreachable" in page.get_by_test_id("vlm-status-pill").inner_text()
+            assert "VLM unreachable, semantic layer skipped" in page.get_by_test_id("vlm-status-pill").inner_text()
 
             browser.close()
         assert not console_errors, f"Unexpected browser console errors: {console_errors}"
