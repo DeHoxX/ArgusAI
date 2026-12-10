@@ -207,6 +207,44 @@ def _attribute_similarity(fp_a: EntityFingerprint, fp_b: EntityFingerprint) -> f
     return round(sum(w * v for w, v in parts) / w_sum, 4)
 
 
+_VLM_MOVING_ACTIONS = frozenset({"walking", "carrying", "running", "pushing", "driving"})
+_VLM_STATIC_ACTIONS = frozenset({"standing", "sitting", "stationary"})
+
+
+def _vlm_activity_similarity(fp_a: EntityFingerprint, fp_b: EntityFingerprint) -> tuple[float, bool]:
+    """Compare observable VLM action & held-object tags (never biometric/appearance re-ID)."""
+    va = dict(fp_a.vlm_attributes or {})
+    vb = dict(fp_b.vlm_attributes or {})
+    act_a = str(va.get("action") or "").strip().lower()
+    act_b = str(vb.get("action") or "").strip().lower()
+    held_a = str(va.get("held_object") or "").strip().lower()
+    held_b = str(vb.get("held_object") or "").strip().lower()
+    has_a = bool(act_a and act_a != "other") or bool(held_a)
+    has_b = bool(act_b and act_b != "other") or bool(held_b)
+    if not (has_a and has_b):
+        return 0.0, False
+
+    if act_a and act_a == act_b and act_a != "other":
+        act_sim = 1.0
+    elif (act_a in _VLM_MOVING_ACTIONS and act_b in _VLM_MOVING_ACTIONS) or (
+        act_a in _VLM_STATIC_ACTIONS and act_b in _VLM_STATIC_ACTIONS
+    ):
+        act_sim = 0.45
+    else:
+        act_sim = 0.0
+
+    if held_a and held_b:
+        if held_a == held_b or held_a in held_b or held_b in held_a:
+            held_sim = 1.0
+        else:
+            ta, tb = set(held_a.split()), set(held_b.split())
+            held_sim = len(ta & tb) / max(1, len(ta | tb))
+        return round(0.65 * act_sim + 0.35 * held_sim, 4), True
+    if held_a or held_b:
+        return round(0.75 * act_sim, 4), True
+    return round(act_sim, 4), True
+
+
 def _shared_concept_score(
     fp_a: EntityFingerprint,
     fp_b: EntityFingerprint,
@@ -255,6 +293,8 @@ def _choose_relation_and_basis(
     run_b_name: str,
     comps: dict[str, float],
     shared_details: list[dict[str, Any]],
+    *,
+    includes_vlm_signal: bool = False,
 ) -> tuple[str, str]:
     cls_a = fp_a.refined_label or fp_a.entity_class
     cls_b = fp_b.refined_label or fp_b.entity_class
@@ -295,6 +335,10 @@ def _choose_relation_and_basis(
         parts.append(f"visual {v_score:.2f}")
     if a_score > 0.0:
         parts.append(f"attributes {a_score:.2f}")
+    if includes_vlm_signal and comps.get("vlm_activity", 0.0) > 0.0:
+        act_a = str((fp_a.vlm_attributes or {}).get("action") or "").strip()
+        act_b = str((fp_b.vlm_attributes or {}).get("action") or "").strip()
+        parts.append(f"vlm_activity {comps['vlm_activity']:.2f} ({act_a}/{act_b}, includes VLM-derived signal)")
     parts.append(f"({run_a_name} <-> {run_b_name})")
     basis = "; ".join(parts)
     _assert_safe_relation(rel_type, basis)
@@ -311,6 +355,7 @@ def compute_entity_pair_similarity(
     weights_cfg: dict[str, Any],
     *,
     include_sensitive: bool = True,
+    include_vlm_signal: bool = True,
 ) -> dict[str, Any]:
     """Compute transparent fused similarity + per-component scores for a cross-run entity pair."""
     w = weights_cfg["entity_similarity_weights"]
@@ -320,6 +365,10 @@ def compute_entity_pair_similarity(
     a_sim = _attribute_similarity(fp_a, fp_b)
     sc_sim, shared_details = _shared_concept_score(fp_a, fp_b, include_sensitive=include_sensitive)
     v_cos = round(float(max(0.0, min(1.0, visual_cos))), 4) if both_have_visual else 0.0
+    vlm_act_sim, both_vlm = _vlm_activity_similarity(fp_a, fp_b)
+    vlm_w = float(w.get("vlm_activity", 0.0))
+    vlm_active = bool(include_vlm_signal and vlm_w > 0.0 and both_vlm)
+    includes_vlm = bool(vlm_active and vlm_act_sim > 0.0)
 
     comps = {
         "class_match": round(c_match, 4),
@@ -328,25 +377,49 @@ def compute_entity_pair_similarity(
         "relation_sim": round(r_sim, 4),
         "attribute_sim": round(a_sim, 4),
         "shared_concept": round(sc_sim, 4),
+        "vlm_activity": round(vlm_act_sim if vlm_active else 0.0, 4),
     }
 
-    w_sum = sum(float(w[k]) for k in comps)
-    active_w = w_sum if both_have_visual else max(1e-6, w_sum - float(w["visual_cosine"]))
-    raw_dot = sum(float(w[k]) * comps[k] for k in comps)
+    comp_keys = (
+        "class_match",
+        "visual_cosine",
+        "motion_sim",
+        "relation_sim",
+        "attribute_sim",
+        "shared_concept",
+        *(("vlm_activity",) if vlm_w > 0.0 else ()),
+    )
+    w_sum = sum(float(w.get(k, 0.0)) for k in comp_keys)
+    active_w = w_sum
+    if not both_have_visual:
+        active_w -= float(w.get("visual_cosine", 0.0))
+    if vlm_w > 0.0 and not vlm_active:
+        active_w -= vlm_w
+    active_w = max(1e-6, active_w)
+
+    raw_dot = sum(float(w.get(k, 0.0)) * comps[k] for k in comp_keys)
     fused = round(min(1.0, max(0.0, raw_dot / active_w)), 4)
 
     rel_type, basis = _choose_relation_and_basis(
-        fp_a, fp_b, run_a_name, run_b_name, comps, shared_details
+        fp_a,
+        fp_b,
+        run_a_name,
+        run_b_name,
+        comps,
+        shared_details,
+        includes_vlm_signal=includes_vlm,
     )
     breakdown = [
         {
             "component": k,
-            "weight": float(w[k]),
+            "weight": float(w.get(k, 0.0)),
             "score": comps[k],
-            "weighted_contribution": round((float(w[k]) * comps[k]) / active_w, 4),
-            "active": (k != "visual_cosine" or both_have_visual),
+            "weighted_contribution": round((float(w.get(k, 0.0)) * comps[k]) / active_w, 4),
+            "active": (
+                both_have_visual if k == "visual_cosine" else (vlm_active if k == "vlm_activity" else True)
+            ),
         }
-        for k in ("class_match", "visual_cosine", "motion_sim", "relation_sim", "attribute_sim", "shared_concept")
+        for k in comp_keys
     ]
     return {
         "confidence": fused,
@@ -356,6 +429,7 @@ def compute_entity_pair_similarity(
         "component_breakdown": breakdown,
         "shared_concepts": shared_details,
         "visual_renormalized": not both_have_visual,
+        "includes_vlm_signal": includes_vlm,
     }
 
 
@@ -540,6 +614,7 @@ def build_context_map(
     weights_path: Path | None = None,
     models_cache_dir: Path | None = None,
     include_sensitive: bool = True,
+    include_vlm_signal: bool = True,
 ) -> ContextMapRecord:
     """Build and persist a Cross-Video Context Map over 2+ selected analysis runs."""
     t0 = time.perf_counter()
@@ -757,6 +832,7 @@ def build_context_map(
                 both_vis,
                 weights_cfg,
                 include_sensitive=include_sensitive,
+                include_vlm_signal=include_vlm_signal,
             )
             if sim["confidence"] >= build_floor:
                 per_i_candidates.append((sim["confidence"], i, j, sim))
@@ -803,6 +879,8 @@ def build_context_map(
                 "basis": sim["basis"],
                 "source_system": "context_map.similarity",
                 "is_cross_run": True,
+                "includes_vlm_signal": bool(sim.get("includes_vlm_signal", False)),
+                "badge_text": "includes VLM-derived signal" if sim.get("includes_vlm_signal") else "",
                 "run_id_a": fp_a.run_id,
                 "run_id_b": fp_b.run_id,
                 "clip_uri": rec_a.annotated_clip_uri or rec_a.raw_clip_uri or "",
@@ -829,6 +907,7 @@ def build_context_map(
                     "fused_confidence": conf,
                     "basis": sim["basis"],
                     "visual_renormalized": sim["visual_renormalized"],
+                    "includes_vlm_signal": bool(sim.get("includes_vlm_signal", False)),
                 },
             }
         )
@@ -884,6 +963,7 @@ def filter_context_map_graph(
     *,
     min_confidence: float = 0.0,
     include_sensitive: bool = True,
+    include_vlm_signal: bool = True,
     concept_types: set[str] | None = None,
     run_filter: set[str] | None = None,
 ) -> dict[str, Any]:
@@ -913,9 +993,40 @@ def filter_context_map_graph(
             continue
         if not include_sensitive and e.get("sensitivity") == "sensitive":
             continue
-        if e.get("is_cross_run") and float(e.get("confidence", 0.0)) < min_confidence:
+        e_copy = dict(e)
+        ev = dict(e_copy.get("evidence") or {})
+        breakdown = [dict(row) for row in ev.get("component_breakdown", [])]
+        if not include_vlm_signal and breakdown and any(
+            row.get("component") == "vlm_activity" and row.get("active") for row in breakdown
+        ):
+            rem_rows = [row for row in breakdown if row.get("component") != "vlm_activity" and row.get("active")]
+            rem_w = max(1e-6, sum(float(row.get("weight", 0.0)) for row in rem_rows))
+            new_dot = sum(float(row.get("weight", 0.0)) * float(row.get("score", 0.0)) for row in rem_rows)
+            new_conf = round(min(1.0, max(0.0, new_dot / rem_w)), 4)
+            new_bd = []
+            for row in breakdown:
+                r = dict(row)
+                if r.get("component") == "vlm_activity":
+                    r["active"] = False
+                    r["score"] = 0.0
+                    r["weighted_contribution"] = 0.0
+                elif r.get("active"):
+                    r["weighted_contribution"] = round((float(r.get("weight", 0.0)) * float(r.get("score", 0.0))) / rem_w, 4)
+                new_bd.append(r)
+            ev["component_breakdown"] = new_bd
+            ev["fused_confidence"] = new_conf
+            ev["includes_vlm_signal"] = False
+            e_copy["evidence"] = ev
+            e_copy["confidence"] = new_conf
+            e_copy["includes_vlm_signal"] = False
+            if e_copy.get("badge_text") == "includes VLM-derived signal":
+                e_copy["badge_text"] = ""
+            basis_parts = [p.strip() for p in str(e_copy.get("basis", "")).split(";") if "includes vlm-derived signal" not in p.lower()]
+            e_copy["basis"] = "; ".join(basis_parts)
+            ev["basis"] = e_copy["basis"]
+        if e_copy.get("is_cross_run") and float(e_copy.get("confidence", 0.0)) < min_confidence:
             continue
-        kept_edges.append(dict(e))
+        kept_edges.append(e_copy)
 
     sub = enrich_subgraph_louvain({"nodes": kept_nodes, "edges": kept_edges})
     return {

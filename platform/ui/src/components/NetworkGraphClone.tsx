@@ -52,6 +52,7 @@ export interface CrossRunEvidence {
   fused_confidence?: number;
   basis?: string;
   visual_renormalized?: boolean;
+  includes_vlm_signal?: boolean;
 }
 
 export interface GraphEdge {
@@ -79,6 +80,7 @@ export interface GraphEdge {
   geometry_consistent?: boolean | null;
   geometry_verification_detail?: string;
   is_cross_run?: boolean;
+  includes_vlm_signal?: boolean;
   sensitivity?: string;
   badge_text?: string;
   evidence?: CrossRunEvidence;
@@ -113,6 +115,8 @@ interface NetworkGraphCloneProps {
   defaultMinStrength?: number;
   showSensitiveConcepts?: boolean;
   onToggleSensitiveConcepts?: (show: boolean) => void;
+  includeVlmSignal?: boolean;
+  onToggleIncludeVlmSignal?: (include: boolean) => void;
 }
 
 type CategoryKey = "person" | "vehicle" | "object" | "zone" | "scene" | "video" | "concept";
@@ -297,6 +301,8 @@ export default function NetworkGraphClone({
   defaultMinStrength,
   showSensitiveConcepts = false,
   onToggleSensitiveConcepts,
+  includeVlmSignal = true,
+  onToggleIncludeVlmSignal,
 }: NetworkGraphCloneProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
@@ -1323,6 +1329,20 @@ export default function NetworkGraphClone({
               <span>Show possible/unverified concepts</span>
             </label>
           )}
+          {mode === "context_map" && onToggleIncludeVlmSignal && (
+            <label
+              data-testid="toggle-cm-vlm-signal"
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)", cursor: "pointer" }}
+              title="Include or exclude VLM action and held-object tags (vlm_activity) in similarity weights"
+            >
+              <input
+                type="checkbox"
+                checked={includeVlmSignal}
+                onChange={(e) => onToggleIncludeVlmSignal(e.target.checked)}
+              />
+              <span>Include VLM-derived signal</span>
+            </label>
+          )}
 
           {pathFindingFrom && (
             <span className="badge unverified">Path Finding: Click target node</span>
@@ -1778,6 +1798,11 @@ export default function NetworkGraphClone({
                           Cross-Video
                         </span>
                       )}
+                      {(edge.includes_vlm_signal || edge.evidence?.includes_vlm_signal) && (
+                        <span className="vlm-badge" data-testid="conn-includes-vlm-badge" style={{ padding: "1px 6px", fontSize: 10 }}>
+                          includes VLM-derived signal
+                        </span>
+                      )}
                       <span>
                         {edge.is_cross_run
                           ? `${Math.round(edge.confidence * 100)}% sim`
@@ -1846,7 +1871,12 @@ export default function NetworkGraphClone({
                   </span>
                 </div>
               )}
-              {selectedEdge.badge_text && (
+              {(selectedEdge.includes_vlm_signal || selectedEdge.evidence?.includes_vlm_signal) && (
+                <div style={{ marginBottom: 6 }}>
+                  <span className="vlm-badge" data-testid="edge-includes-vlm-badge">includes VLM-derived signal</span>
+                </div>
+              )}
+              {selectedEdge.badge_text && selectedEdge.badge_text !== "includes VLM-derived signal" && (
                 <div style={{ marginBottom: 6 }}>
                   <span className="badge unverified">{selectedEdge.badge_text}</span>
                 </div>

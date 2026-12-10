@@ -234,6 +234,28 @@ def compute_appearance_attributes(
     return {"upper_hsv_hist": obj_hist, "lower_hsv_hist": [], "dominant_hue_deg": dom_h}
 
 
+def _extract_vlm_attributes(
+    vlm_entry: dict[str, Any] | None = None,
+    node_props: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Extract observable VLM action/held-object tags only when populated cleanly."""
+    props = node_props or {}
+    entry = vlm_entry or {}
+    if entry and entry.get("status") not in (None, "ok"):
+        entry = {}
+    action = str(entry.get("action") or props.get("vlm_action") or "").strip().lower()
+    held = str(entry.get("held_object") or props.get("vlm_held_object") or "").strip().lower()
+    obj = str(entry.get("object") or props.get("vlm_object") or "").strip().lower()
+    if not action and not held:
+        return {}
+    return {
+        "action": action or "other",
+        "held_object": held,
+        "object": obj,
+        "model_name": str(entry.get("model_name") or "SmolVLM2-500M"),
+    }
+
+
 def build_run_and_entity_fingerprints(
     *,
     run_id: str,
@@ -251,6 +273,7 @@ def build_run_and_entity_fingerprints(
     crop_embeddings: dict[str, np.ndarray] | None = None,
     scene_embedding: np.ndarray | None = None,
     models_cache_dir: Path | None = None,
+    vlm_entities: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[RunFingerprint, list[EntityFingerprint]]:
     """Build RunFingerprint and list[EntityFingerprint] reusing loaded SigLIP session and crops."""
     from services.inference_worker.concepts import score_entity_and_run_concepts
@@ -344,6 +367,10 @@ def build_run_and_entity_fingerprints(
                 appearance=appearance,
                 embedding_f16_b64=emb_b64,
                 embedding_dim=emb_dim,
+                vlm_attributes=_extract_vlm_attributes(
+                    (vlm_entities or {}).get(trk.track_id),
+                    nd.properties if nd is not None else None,
+                ),
                 concept_scores=[],
             )
         )
@@ -413,6 +440,7 @@ def ensure_run_fingerprints(
     ent_fps: list[EntityFingerprint] = []
     class_counts: dict[str, int] = {}
 
+    vlm_entities_map = dict((run_rec.vlm_report or {}).get("entities", {}) or {})
     for nd in entity_nodes:
         props = dict(nd.properties or {})
         trk_id = str(nd.track_id or nd.label)
@@ -466,6 +494,7 @@ def ensure_run_fingerprints(
                 relations=compute_relation_pattern(nd.node_id, raw_edges, node_class_by_id),
                 posture=posture,
                 appearance=app,
+                vlm_attributes=_extract_vlm_attributes(vlm_entities_map.get(trk_id), props),
             )
         )
 

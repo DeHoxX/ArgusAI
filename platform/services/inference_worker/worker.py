@@ -368,6 +368,7 @@ class InferencePipelineWorker:
             crop_embeddings=crop_embs,
             scene_embedding=scene_emb_box[0] if scene_emb_box else None,
             models_cache_dir=models_cache,
+            vlm_entities=dict(vlm_report.get("entities", {}) or {}),
         )
 
         # Release retained per-track full-frame image references now that crops, fingerprints and pose checks finished

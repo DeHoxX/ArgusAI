@@ -78,6 +78,7 @@ class BuildContextMapRequest(BaseModel):
     run_ids: list[str] = Field(default_factory=list)
     name: str | None = None
     include_sensitive: bool = True
+    include_vlm_signal: bool = True
 
 
 class VlmConfigRequest(BaseModel):
@@ -1086,6 +1087,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
                 weights_path=rt.repo_root / "platform" / "registry" / "context_map_weights.yaml",
                 models_cache_dir=rt.repo_root / "models_cache",
                 include_sensitive=req.include_sensitive,
+                include_vlm_signal=req.include_vlm_signal,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1106,6 +1108,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             cm,
             min_confidence=default_conf,
             include_sensitive=req.include_sensitive,
+            include_vlm_signal=req.include_vlm_signal,
         )
 
     @app.get("/api/v1/context-maps")
@@ -1132,6 +1135,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
         _caller: AuthCaller,
         min_confidence: float = Query(default=0.0, ge=0.0, le=1.0),
         include_sensitive: bool = Query(default=False),
+        include_vlm_signal: bool = Query(default=True),
         concept_types: str = Query(default=""),
         run_ids: str = Query(default=""),
     ) -> dict[str, Any]:
@@ -1147,6 +1151,7 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             cm,
             min_confidence=min_confidence,
             include_sensitive=include_sensitive,
+            include_vlm_signal=include_vlm_signal,
             concept_types=ct_set,
             run_filter=run_set,
         )

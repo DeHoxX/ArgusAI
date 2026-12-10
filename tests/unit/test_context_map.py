@@ -118,6 +118,7 @@ def _seed_synthetic_run(
                     "dominant_hue_deg": float(spec.get("hue", 15.0)),
                 },
                 posture={"posture_geometry": str(spec.get("posture", "unknown"))},
+                vlm_attributes=dict(spec.get("vlm_attributes", {})),
                 embedding_f16_b64=str(spec["emb_b64"]),
                 embedding_dim=16,
                 concept_scores=list(spec.get("concepts", [])),
@@ -178,7 +179,8 @@ def test_similarity_engine_anti_identity_cross_run_only_and_evidence(tmp_path: P
         assert e["rel_type"] in ALLOWED_CONTEXT_MAP_RELATIONS
         ev = e["evidence"]
         assert "component_breakdown" in ev
-        assert len(ev["component_breakdown"]) == 6
+        assert len(ev["component_breakdown"]) == 7
+        assert any(r["component"] == "vlm_activity" for r in ev["component_breakdown"])
         assert "fused_confidence" in ev
         assert ev["clip_uri_a"] != ev["clip_uri_b"]
 
@@ -284,7 +286,8 @@ def test_context_map_gateway_endpoints_and_scale_benchmark(tmp_path: Path) -> No
     assert r_ev.status_code == 200
     ev = r_ev.json()
     assert ev["clip_uri_a"] and ev["clip_uri_b"]
-    assert len(ev["component_breakdown"]) == 6
+    assert len(ev["component_breakdown"]) == 7
+    assert any(r["component"] == "vlm_activity" for r in ev["component_breakdown"])
 
     # Filter sensitivity toggle check
     cm_obj = store.get_context_map(cm_id)
@@ -306,3 +309,59 @@ def test_context_map_gateway_endpoints_and_scale_benchmark(tmp_path: Path) -> No
         entities_per_run=20,
     )
     assert bench["max_entities_under_10s"] >= 160
+
+
+def test_vlm_activity_signal_and_toggle_off_renormalization(tmp_path: Path) -> None:
+    """Verify vlm_activity contributes when VLM action/held tags exist and cleanly drops on toggle OFF."""
+    store = StateStore(tmp_path / "argus.db")
+    gstore = EmbeddedGraphStore(tmp_path / "graph.db")
+    ostore = LocalObjectStore(tmp_path)
+    pvec = _make_norm_vec_b64(33, dim=16)
+    _seed_synthetic_run(
+        store,
+        "run-vlm-1",
+        "corridor_a.mp4",
+        [
+            {
+                "track_id": "Person-1",
+                "cls": "person",
+                "emb_b64": pvec,
+                "vlm_attributes": {"action": "carrying", "held_object": "cardboard box", "object": "person"},
+            }
+        ],
+    )
+    _seed_synthetic_run(
+        store,
+        "run-vlm-2",
+        "corridor_b.mp4",
+        [
+            {
+                "track_id": "Person-1",
+                "cls": "person",
+                "emb_b64": pvec,
+                "vlm_attributes": {"action": "carrying", "held_object": "cardboard box", "object": "person"},
+            }
+        ],
+    )
+    cm = build_context_map(store, gstore, ostore, ["run-vlm-1", "run-vlm-2"], include_vlm_signal=True)
+    cross_on = [e for e in cm.edges if e.get("is_cross_run") and e.get("rel_type") != "SIMILAR_SCENE"]
+    assert len(cross_on) == 1
+    edge_on = cross_on[0]
+    assert edge_on["includes_vlm_signal"] is True
+    assert edge_on["badge_text"] == "includes VLM-derived signal"
+    assert "includes VLM-derived signal" in edge_on["basis"]
+    vlm_row_on = next(r for r in edge_on["evidence"]["component_breakdown"] if r["component"] == "vlm_activity")
+    assert vlm_row_on["active"] is True
+    assert vlm_row_on["score"] == 1.0
+
+    # Toggle VLM signal OFF dynamically via filter_context_map_graph
+    off_graph = filter_context_map_graph(cm, include_vlm_signal=False)
+    cross_off = [e for e in off_graph["edges"] if e.get("is_cross_run") and e.get("rel_type") != "SIMILAR_SCENE"]
+    assert len(cross_off) == 1
+    edge_off = cross_off[0]
+    assert edge_off["includes_vlm_signal"] is False
+    assert edge_off.get("badge_text", "") == ""
+    assert "includes VLM-derived signal" not in edge_off["basis"]
+    vlm_row_off = next(r for r in edge_off["evidence"]["component_breakdown"] if r["component"] == "vlm_activity")
+    assert vlm_row_off["active"] is False
+    assert vlm_row_off["weighted_contribution"] == 0.0

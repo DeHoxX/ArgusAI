@@ -265,6 +265,7 @@ export default function App() {
   const [cmBusy, setCmBusy] = useState(false);
   const [cmError, setCmError] = useState("");
   const [cmShowSensitive, setCmShowSensitive] = useState(false);
+  const [cmIncludeVlmSignal, setCmIncludeVlmSignal] = useState(true);
 
   // Step 1: Upload / Choose Video
   const [selectedVideoPath, setSelectedVideoPath] = useState("");
@@ -376,10 +377,14 @@ export default function App() {
     }
   }
 
-  async function loadContextMapGraph(contextMapId: string, includeSensitive = cmShowSensitive) {
+  async function loadContextMapGraph(
+    contextMapId: string,
+    includeSensitive = cmShowSensitive,
+    includeVlm = cmIncludeVlmSignal,
+  ) {
     if (!contextMapId) return;
     const resp = await fetch(
-      `/api/v1/context-maps/${encodeURIComponent(contextMapId)}/graph?min_confidence=0&include_sensitive=${includeSensitive ? "true" : "false"}`
+      `/api/v1/context-maps/${encodeURIComponent(contextMapId)}/graph?min_confidence=0&include_sensitive=${includeSensitive ? "true" : "false"}&include_vlm_signal=${includeVlm ? "true" : "false"}`
     );
     if (resp.ok) {
       const payload: ContextMapGraphPayload = await resp.json();
@@ -419,6 +424,7 @@ export default function App() {
           run_ids: selectedMapRunIds,
           name: cmNameDraft.trim() || undefined,
           include_sensitive: true,
+          include_vlm_signal: true,
         }),
       });
       const body = await resp.json();
@@ -428,7 +434,7 @@ export default function App() {
       }
       setCmNameDraft("");
       await refreshContextMapsList(body.context_map_id);
-      await loadContextMapGraph(body.context_map_id, cmShowSensitive);
+      await loadContextMapGraph(body.context_map_id, cmShowSensitive, cmIncludeVlmSignal);
     } finally {
       setCmBusy(false);
     }
@@ -1423,7 +1429,7 @@ export default function App() {
                   <select
                     data-testid="cm-saved-select"
                     value={activeContextMap?.context_map_id || ""}
-                    onChange={(e) => void loadContextMapGraph(e.target.value, cmShowSensitive)}
+                    onChange={(e) => void loadContextMapGraph(e.target.value, cmShowSensitive, cmIncludeVlmSignal)}
                   >
                     {contextMaps.map((m) => (
                       <option key={m.context_map_id} value={m.context_map_id}>
@@ -1469,7 +1475,12 @@ export default function App() {
                   showSensitiveConcepts={cmShowSensitive}
                   onToggleSensitiveConcepts={(next) => {
                     setCmShowSensitive(next);
-                    if (activeContextMap) void loadContextMapGraph(activeContextMap.context_map_id, next);
+                    if (activeContextMap) void loadContextMapGraph(activeContextMap.context_map_id, next, cmIncludeVlmSignal);
+                  }}
+                  includeVlmSignal={cmIncludeVlmSignal}
+                  onToggleIncludeVlmSignal={(next) => {
+                    setCmIncludeVlmSignal(next);
+                    if (activeContextMap) void loadContextMapGraph(activeContextMap.context_map_id, cmShowSensitive, next);
                   }}
                 />
               </Suspense>

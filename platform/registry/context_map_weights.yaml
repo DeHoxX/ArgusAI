@@ -1,15 +1,16 @@
 # Project Argus v0.7.0 Cross-Video Context Map Fusion Weights & Thresholds
 # Confidence scores measure cross-run attribute/motion/concept similarity ONLY;
 # Argus never asserts identity ("same person" / "same vehicle") across videos.
-weights_version: "1.0"
+weights_version: "1.1"
 
 entity_similarity_weights:
-  class_match: 0.15
-  visual_cosine: 0.35
-  motion_sim: 0.20
+  class_match: 0.14
+  visual_cosine: 0.32
+  motion_sim: 0.18
   relation_sim: 0.10
-  attribute_sim: 0.10
-  shared_concept: 0.10
+  attribute_sim: 0.09
+  shared_concept: 0.09
+  vlm_activity: 0.08
 
 scene_similarity_weights:
   domain_match: 0.25

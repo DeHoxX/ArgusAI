@@ -32,7 +32,8 @@
         "motion_sim": {"type": "number", "minimum": 0.0, "maximum": 1.0},
         "relation_sim": {"type": "number", "minimum": 0.0, "maximum": 1.0},
         "attribute_sim": {"type": "number", "minimum": 0.0, "maximum": 1.0},
-        "shared_concept": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+        "shared_concept": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "vlm_activity": {"type": "number", "minimum": 0.0, "maximum": 1.0}
       }
     },
     "scene_similarity_weights": {
