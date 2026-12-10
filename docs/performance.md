@@ -119,3 +119,23 @@ When optional local VLM is **enabled** (`SmolVLM2-500M-Video-Instruct` Q8_0 via 
 - **Per-call latency (`14` clips, `58` crops)**: cold first request `777.3 ms`, warm keyframe mean `966.5 ms`, warm entity crop mean `720.7 ms`.
 - **Mean added time per clip**: **`+5.902 s`** (`+3.37 s` to `+8.46 s`).
 - **Peak memory (`14`-clip eval)**: `llama-server` **`654.5 MB`** RSS (`550.8 MB` steady on single-clip Vulkan1), Argus worker **`2,184.0 MB`** peak RSS.
+
+---
+
+## 6. v0.9.0 Hybrid Semantic VLM Layer & Isolated VLM-OFF Parity (`D-078..D-082`)
+
+When `ARGUS_VLM_ENABLED=false` (VLM explicitly disabled) is compared against the `v0.8.0` `VLM OFF` warm baseline (`21.52 s`, `37.31 s`, `43.25 s`), observed wall-clock timings were recorded in two runs (`eval_vlm.py` sequential benchmark vs standalone sequential 3-clip script):
+
+| Clip | `v0.8.0` (`VLM OFF` warm) | `v0.9.0` (`eval_vlm.py` VLM OFF) | `v0.9.0` (isolated VLM OFF) | Isolated Delta |
+|---|---:|---:|---:|---:|
+| `8MP-4K-Dahua-SnapYT.App.mp4` (`2` entities) | `21.52 s` | `15.655 s` (`-27.3%`) | `21.567 s` | **+0.2%** |
+| `store-aisle-detection.mp4` (`9` entities) | `37.31 s` | `39.419 s` (`+5.7%`) | `43.694 s` | **+17.1%** |
+| `tareno-media.mp4` (`25` entities) | `43.25 s` | `46.39 s` (`+7.3%`) | `48.515 s` | **+12.2%** |
+
+Note: `store-aisle-detection.mp4` and `tareno-media.mp4` exceeded the `5%` parity band against the recorded `v0.8.0` warm baseline (`+12.2%` to `+17.1%` isolated; `+5.7%` to `+7.3%` in `eval_vlm.py`), whereas `8MP-4K-Dahua-SnapYT.App.mp4` was within `0.2%` (isolated) / `-27.3%` (`eval_vlm.py`). `v0.8.0` was not re-run in the same session, so cross-session CPU/thermal variance cannot be isolated from pipeline overhead.
+
+When `ARGUS_VLM_ENABLED=true` (v0.9.0 default) runs the sequential semantic passes (`<= 12` entity crops, `<= 8` keyframes, `<= 4` relation frames, `180 s` budget) via `llama-server b13059` (`--device Vulkan1 -ngl 99`):
+- **Per-call latency (`14` real clips, `116` entity crops)**: cold first request `716.6 ms`, warm keyframe mean `845.1 ms`, warm entity crop mean `737.9 ms`.
+- **Mean added time per clip**: **`+17.403 s`** (`+7.57 s` to `+22.80 s`).
+- **Peak memory (`14`-clip eval)**: `llama-server` **`984.1 MB`** RSS, Argus worker **`2,077.4 MB`** peak RSS.
+

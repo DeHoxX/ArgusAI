@@ -1354,3 +1354,23 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Previously saved v0.7/v0.8 runs without `vlm_attributes` compute `vlm_activity` dynamically if `vlm_report` existed on lazy recomputation, otherwise renormalize cleanly over deterministic weights.
 - **Revisit trigger**: Expanding Context Map similarity signals or recalibrating component weights across a larger multi-camera benchmark.
 - **Source**: User v0.9.0 Hybrid VLM Spec (Item 4) & `docs/context-map-spec.md` §1.4
+
+
+## D-082 — Honest v0.9.0 Hybrid VLM Control, 14-Clip Entity & Relation Evaluation & `tune`-Only Prompt Refinement
+- **Date**: 2026-12-10
+- **Phase**: v0.9.0 VLM Semantic Engine — Hybrid (Item 5)
+- **Status**: accepted
+- **Context**: Promoting `SmolVLM2-500M` into a multi-pass semantic layer requires measuring hallucination behavior on empty/blurred/no-object controls, entity agreement on `tune` vs frozen `held_out` splits without leakage, relation JSON parse vs rejection counts across multi-entity frames, concrete factory/office examples, and added latency/RAM on this host.
+- **Decision**:
+  - **`tune`-Only Entity Prompt & Parser Refinement (`platform/registry/vlm_prompts.yaml`, `vlm_client.py`)**: During initial `tune`-only checks (`Dahua` & `tareno-media`), the verbose JSON-formatted `entity_crop_brief` prompt caused `SmolVLM2-500M` to output `~35`-word English descriptions rejected by `max_words=10` (`1/2` Dahua, `1/12` `tareno-media`). Switching `entity_crop_brief` to concise natural-language phrasing (`max_tokens=22`, `max_words=14`) paired with deterministic phrase parsing in `parse_entity_structured_response()` raised `tune` acceptance (`2/2` Dahua, `8/12` lexical matches on `tareno-media`) without touching `held_out` or tuning any detection/tracker threshold.
+  - **Relation Prompt & Honest Unparseable Rejection**: Ablations on `tune` (`CCTVDOC Factory` & `Dahua`) confirmed `SmolVLM2-500M` ignores raw JSON array instructions cleanly (`48/48` free-text prose rejected as `unparseable_json` across `12` multi-entity clips), while unconstrained GBNF `json_schema` decoding caused invented URLs/metadata or self-edges unless biased example IDs were inserted. Keeping unbiased prompts and strictly rejecting non-JSON responses (`total_proposed=0`, `rejected=48`) preserves graph trustworthiness over artificial pass rates.
+  - **Indicative Metrics Recorded (`evals/vlm_eval_report.json`, `evals/vlm_relation_review.html`, `docs/vlm-spec.md`)**:
+    - Controls (`5`): Uniform gray keyframe (`"no visible objects..."` honest refusal), uniform gray crop (`repeated_token_loop` guard rejection), blurred crop (`sigma=25`, hallucinated `"book"`), empty light wall (`"no objects..."` honest refusal), and `tree.avi` natural foliage (`hallucinated held item`).
+    - Indicative entity lexical match (no ground truth): `tune` `27/54` (`50.0%`), frozen `held_out` `44/62` (`71.0%`), with concrete factory & office disagreements and sanitizer gender-scrubbing (`"A man..." -> "subject..."`) documented verbatim.
+    - Latency & RAM (`Vulkan1`): cold `716.6 ms`, warm keyframe mean `845.1 ms`, warm crop mean `737.9 ms`, mean added runtime `+17.403 s/clip`, peak RSS `llama-server 984.1 MB` / `argus_worker 2,077.4 MB`.
+- **Alternatives considered**: Injecting few-shot ID examples or permissive regex extraction from free-text relation paragraphs; rejected to avoid biasing model outputs toward prompt examples or fabricating structured edges from ambiguous prose.
+- **Reasoning**: Measuring exact failure modes (`500M` JSON relation compliance, blurred crop guessing) and leaving zero precision claims gives maintainers clear boundaries on where deterministic geometry/ONNX ends and probabilistic VLM semantics begin.
+- **Code/files affected**: `platform/registry/vlm_prompts.yaml`, `platform/services/inference_worker/vlm_client.py`, `scripts/eval_vlm.py`, `docs/{vlm-spec,overfitting-audit,decisions}.md`.
+- **Consequences and risks**: Zero VLM relation edges will appear on runs with `SmolVLM2-500M` unless a stronger JSON-instruction-following local VLM model is swapped in behind `llama-server`; UI/unit/E2E tests cover dashed amber relation edges both via strict parser tests and controlled loopback servers.
+- **Revisit trigger**: Evaluating an upgraded local VLM GGUF (e.g., `Qwen2.5-VL-3B` when RAM budget permits) or native JSON-tuned lightweight VLM.
+- **Source**: User v0.9.0 Hybrid VLM Spec (Item 5) & `evals/vlm_eval_report.json` (`14` real clips + `5` control checks)

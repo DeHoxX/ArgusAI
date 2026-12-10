@@ -429,6 +429,8 @@ def parse_entity_structured_response(
     raw_text: str,
     *,
     closed_actions: list[str] | tuple[str, ...] = DEFAULT_CLOSED_ACTIONS,
+    max_words: int = 14,
+    max_chars: int = 120,
 ) -> dict[str, Any]:
     """Parse structured entity JSON (or clean text fallback) with closed action vocabulary & guards."""
     raw_clean = " ".join((raw_text or "").replace("\r", " ").replace("\n", " ").split()).strip()
@@ -515,8 +517,8 @@ def parse_entity_structured_response(
             "parsed_json": True,
         }
 
-    # Plain-text fallback when a small VLM outputs concise prose instead of JSON braces
-    guard = sanitize_and_guard_vlm_output(raw_clean, mode="crop", max_words=10, max_chars=96)
+    # Plain-text extraction when a small VLM outputs concise prose instead of JSON braces
+    guard = sanitize_and_guard_vlm_output(raw_clean, mode="crop", max_words=max_words, max_chars=max_chars)
     if not guard["accepted"]:
         return {
             "accepted": False,
@@ -532,15 +534,63 @@ def parse_entity_structured_response(
         }
     stext = guard["sanitized_text"]
     low = stext.lower()
-    inferred_act = next((a for a in allowed_actions if a != "other" and re.search(rf"\b{re.escape(a)}\b", low)), "other")
+    action_aliases = {
+        "parked": "stationary",
+        "still": "stationary",
+        "standing": "standing",
+        "stands": "standing",
+        "walking": "walking",
+        "walks": "walking",
+        "sitting": "sitting",
+        "seated": "sitting",
+        "sits": "sitting",
+        "carrying": "carrying",
+        "carries": "carrying",
+        "holding": "holding",
+        "holds": "holding",
+        "pushing": "pushing",
+        "pushes": "pushing",
+        "driving": "driving",
+        "drives": "driving",
+    }
+    inferred_act = next((a for a in allowed_actions if a != "other" and re.search(rf"\b{re.escape(a)}\b", low)), "")
+    if not inferred_act:
+        for kw, canon in action_aliases.items():
+            if canon in allowed_actions and re.search(rf"\b{re.escape(kw)}\b", low):
+                inferred_act = canon
+                break
+    inferred_act = inferred_act or "other"
+
+    held_val = ""
+    m_held = re.search(r"\b(?:holding|carrying)\s+(?:a|an|the)?\s*([a-z0-9][a-z0-9 -]{1,24})", low)
+    if m_held:
+        held_cand = re.split(r"[.,;]|\b(?:wearing|near|in|on|at)\b", m_held.group(1))[0].strip()
+        if held_cand and held_cand not in {"nothing", "none", "object", "item"}:
+            held_val = " ".join(held_cand.split()[:3])
+
+    col_val = ""
+    m_col = re.search(
+        r"\b(black|white|red|blue|green|yellow|orange|gray|grey|dark|brown|pink|purple)\s+(?:jacket|shirt|coat|hoodie|top|pants|jeans|dress|sweater|clothing)\b",
+        low,
+    )
+    if m_col:
+        col_val = m_col.group(1)
+
+    cleaned_obj = re.sub(
+        r"^(?:the\s+(?:image|photo)\s+shows\s+(?:a|an|the)?|the\s+main\s+object\s+is\s+(?:a|an|the)?|there\s+is\s+(?:a|an|the)?|this\s+is\s+(?:a|an|the)?|a|an|the)\s+",
+        "",
+        stext,
+        flags=re.IGNORECASE,
+    ).strip()
+    obj_short = " ".join(cleaned_obj.split()[:5]).rstrip(".,;:")
     return {
         "accepted": True,
         "raw_text": raw_clean,
         "sanitized_text": stext,
-        "object": " ".join(stext.split()[:4]),
+        "object": obj_short,
         "action": inferred_act,
-        "held_object": "",
-        "clothing_color": "",
+        "held_object": held_val,
+        "clothing_color": col_val,
         "reject_reason": "",
         "sanitized_terms": guard["sanitized_terms"],
         "parsed_json": False,
@@ -935,7 +985,12 @@ def run_constrained_vlm_stage(
                 model_name=model_label,
             )
             total_latency_ms += float(res["latency_ms"])
-            parsed = parse_entity_structured_response(res["raw_text"], closed_actions=closed_actions)
+            parsed = parse_entity_structured_response(
+                res["raw_text"],
+                closed_actions=closed_actions,
+                max_words=int(crop_spec.get("max_words", 14)),
+                max_chars=int(crop_spec.get("max_chars", 120)),
+            )
             disagrees = check_entity_label_disagreement(str(trk.label), parsed["object"]) if parsed["accepted"] else False
             entities_out[tid] = {
                 "track_id": tid,

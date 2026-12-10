@@ -63,3 +63,15 @@ Notable wrong-class COCO-80 symptoms confirmed across splits (addressed without 
 | `person_glare_conf_floor` | 0.55 | `+20%` | 0.660 | 3.1% | 2.4% | 16.7% (`bottle-detection.mp4`) | stable |
 
 **Key takeaway**: Lowering `foliage_longtail_floor` (`0.78 -> 0.624`) immediately adds a false entity (`+50%`) on Dahua IR, confirming `0.78` was acting as a brittle noise wall for non-core COCO classes. Likewise, raising `scene_object_floor` (`0.35 -> 0.42`) drops 1 of 2 entities (`-50%`) on `VID00003`. Both thresholds stay unchanged in Item 1 (no `held_out` tuning) and are marked unstable for downstream crop-level verification in Item 2.
+
+---
+
+## 4. v0.9.0 Hybrid VLM Prompt & Threshold Overfitting Audit (`D-078..D-082`)
+
+Evaluated across the exact same frozen `7 tune / 7 held_out` split (`evals/real_clips_split.yaml`) using live `llama-server` (`SmolVLM2-500M-Video-Instruct` Q8_0, `--device Vulkan1 -ngl 99`):
+
+- **Strict `held_out` Isolation**: Initial diagnostic showed the strict-JSON `entity_crop_brief` prompt (`v1`) caused `SmolVLM2-500M` to emit 35+ word captions rejected by `over_word_limit` on `tune` clips (`1/2` Dahua, `1/12` `tareno-media`). `entity_crop_brief` was updated solely from `tune` diagnostics to natural concise phrasing (`max_tokens=22`, `max_words=14`) with zero visibility into or tuning against `held_out`. Similarly, unbiased `relation_frame_json` prompting was kept without injecting clip-specific example IDs or biased JSON templates.
+- **No Precision Claims / Purely Indicative Agreement (`scripts/eval_vlm.py`)**:
+  - `tune` (`7` clips, `54` crops): `27/54` (`50.0%` indicative)
+  - `held_out` (`7` clips, `62` crops): `44/62` (`71.0%` indicative)
+  - `relation_frame_json` (`48` frames across `12` clips): `0` accepted proposals, `48/48` rejected (`unparseable_json` because `SmolVLM2-500M` replied in free prose rather than JSON arrays), confirming strict closed-vocabulary/JSON rejection protects downstream graphs from ungrounded free text without cherry-picking.

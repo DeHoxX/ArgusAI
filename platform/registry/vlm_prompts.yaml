@@ -18,10 +18,10 @@ prompts:
 
   - id: entity_crop_brief
     target: entity_crop
-    max_tokens: 56
+    max_tokens: 22
     max_sentences: 2
-    max_words: 28
-    max_chars: 200
+    max_words: 14
+    max_chars: 120
     closed_actions:
       - standing
       - walking
@@ -33,14 +33,14 @@ prompts:
       - stationary
       - other
     text: >-
-      Return ONLY compact JSON:
-      {"object":"<object noun>","action":"<standing|walking|sitting|carrying|holding|pushing|driving|stationary|other>","held_object":"<none or 1-3 words>","clothing_color":"<color or none>"}.
-      Report only clearly observable physical details.
-    notes: "Structured entity semantic pass on prioritized face-blurred crops (default cap 12)."
+      In at most 8 words, state only the clearly visible object, its action
+      (standing, walking, sitting, carrying, holding, driving, stationary, or
+      other), and any held item or clothing color.
+    notes: "Concise natural-language or JSON entity pass on prioritized face-blurred crops (default cap 12)."
 
   - id: relation_frame_json
     target: relation_frame
-    max_tokens: 180
+    max_tokens: 120
     max_sentences: 3
     max_words: 90
     max_chars: 650
