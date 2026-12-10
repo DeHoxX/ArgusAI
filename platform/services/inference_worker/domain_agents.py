@@ -176,13 +176,13 @@ def _make_edge(
 
 
 def aggregate_pair_edges(edges: list[GraphEdge]) -> list[GraphEdge]:
-    """Collapse repeated edges sharing (src_id, rel_type, dst_id) into a single edge with merged time_ranges."""
-    grouped: dict[tuple[str, str, str], list[GraphEdge]] = {}
+    """Collapse repeated edges sharing (src_id, rel_type, dst_id, edge_source) into one edge."""
+    grouped: dict[tuple[str, str, str, str], list[GraphEdge]] = {}
     for e in edges:
-        grouped.setdefault((e.src_id, e.rel_type, e.dst_id), []).append(e)
+        grouped.setdefault((e.src_id, e.rel_type, e.dst_id, str(e.edge_source or "geometry")), []).append(e)
 
     merged_out: list[GraphEdge] = []
-    for (src_id, rel_type, dst_id), bucket in grouped.items():
+    for (src_id, rel_type, dst_id, _edge_src), bucket in grouped.items():
         if len(bucket) == 1:
             merged_out.append(bucket[0])
             continue
@@ -207,10 +207,13 @@ def aggregate_pair_edges(edges: list[GraphEdge]) -> list[GraphEdge]:
         total_dur = round(sum(max(0.0, r[1] - r[0]) for r in coalesced), 2)
         total_obs = sum(max(1, e.observation_count) for e in bucket)
         dists = [e.min_distance for e in bucket if e.min_distance is not None]
+        edge_src = str(first.edge_source or "geometry")
+        base_eid = _edge_id(first.run_id or "", src_id, rel_type, dst_id)
+        eid = base_eid if edge_src == "geometry" else f"{base_eid}_{edge_src}"
         merged_out.append(
             first.model_copy(
                 update={
-                    "edge_id": _edge_id(first.run_id or "", src_id, rel_type, dst_id),
+                    "edge_id": eid,
                     "t_start": min(e.t_start for e in bucket),
                     "t_end": max(e.t_end for e in bucket),
                     "duration_sec": total_dur,

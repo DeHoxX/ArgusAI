@@ -303,7 +303,47 @@ class InferencePipelineWorker:
             track_records_by_id=rec_by_id,
             models_cache_dir=models_cache,
         )
-        all_edges = aggregate_pair_edges(list(graph_data["edges"]) + list(agent_bundle.edges))
+        # Hybrid semantic VLM step (on by default when reachable; failure/unreachable never fails analysis run)
+        try:
+            vlm_report = run_constrained_vlm_stage(
+                vlm_enabled=vlm_enabled,
+                vlm_url=vlm_url,
+                sampled_frames=sampled_frames,
+                tracks=tracks,
+                rec_by_id=rec_by_id,
+                nodes=graph_data["nodes"],
+                fps_src=fps_src,
+                max_keyframes=vlm_keyframe_cap,
+                max_crops=vlm_entity_cap,
+                time_budget_s=vlm_time_budget_s,
+                run_id=run_id,
+                feed_id=feed.feed_id,
+                site_id=site.site_id,
+                clip_uri=annotated_clip_uri,
+                video_start_ts=t0_ts,
+                progress_cb=progress_cb if vlm_enabled else None,
+            )
+        except (LocalVlmError, OSError, ValueError, RuntimeError) as exc:
+            vlm_report = {
+                "enabled": vlm_enabled,
+                "status": "failed",
+                "status_label": "VLM unreachable, semantic layer skipped",
+                "model_name": DEFAULT_VLM_MODEL_LABEL,
+                "error": f"VLM failed for this run: {exc}",
+                "keyframes": [],
+                "entities": {},
+                "proposed_relations": [],
+                "rejected_relations": [],
+                "proposed_edges": [],
+                "budget_exhausted": False,
+                "time_budget_s": vlm_time_budget_s,
+                "total_latency_ms": 0.0,
+            }
+        proposed_vlm_edges = list(vlm_report.pop("proposed_edges", []) or [])
+
+        all_edges = aggregate_pair_edges(
+            list(graph_data["edges"]) + list(agent_bundle.edges) + proposed_vlm_edges
+        )
         all_timeline = list(graph_data["timeline_items"]) + list(agent_bundle.timeline_items)
         all_timeline.sort(key=lambda item: (float(item.get("t_start_sec", 0.0)), str(item.get("rel_type", ""))))
 
@@ -329,33 +369,6 @@ class InferencePipelineWorker:
             scene_embedding=scene_emb_box[0] if scene_emb_box else None,
             models_cache_dir=models_cache,
         )
-
-        # Hybrid semantic VLM step (on by default when reachable; failure/unreachable never fails analysis run)
-        try:
-            vlm_report = run_constrained_vlm_stage(
-                vlm_enabled=vlm_enabled,
-                vlm_url=vlm_url,
-                sampled_frames=sampled_frames,
-                tracks=tracks,
-                rec_by_id=rec_by_id,
-                nodes=graph_data["nodes"],
-                fps_src=fps_src,
-                max_keyframes=vlm_keyframe_cap,
-                max_crops=vlm_entity_cap,
-                time_budget_s=vlm_time_budget_s,
-                progress_cb=progress_cb if vlm_enabled else None,
-            )
-        except (LocalVlmError, OSError, ValueError, RuntimeError) as exc:
-            vlm_report = {
-                "enabled": vlm_enabled,
-                "status": "failed",
-                "status_label": "VLM unreachable, semantic layer skipped",
-                "model_name": DEFAULT_VLM_MODEL_LABEL,
-                "error": f"VLM failed for this run: {exc}",
-                "keyframes": [],
-                "entities": {},
-                "total_latency_ms": 0.0,
-            }
 
         # Release retained per-track full-frame image references now that crops, fingerprints and pose checks finished
         frames_bgr.clear()

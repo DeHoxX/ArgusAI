@@ -1,7 +1,7 @@
-# Project Argus v0.8.0 Declarative Constrained Local VLM Prompts
-# Executed ONLY when ARGUS_VLM_ENABLED=true and loopback llama-server is reachable.
-# Outputs never alter detector/tracker/SigLIP labels, summary_text facts, edge basis, or Context Map scores.
-schema_version: "1.0"
+# Project Argus v0.9.0 Declarative Local VLM Prompt & Vocabulary Registry
+# Executed via local loopback llama-server (SmolVLM2-500M) when reachable.
+# VLM outputs remain isolated from detector/tracker/SigLIP labels and system geometry edges.
+schema_version: "2.0"
 
 prompts:
   - id: keyframe_scene_caption
@@ -13,16 +13,52 @@ prompts:
     text: >-
       In 1 to 2 short factual sentences, describe only clearly visible physical
       objects, vehicles, people count, and surroundings in this frame. Do not
-      speculate about unseen causes or personal attributes.
-    notes: "Constrained 1-2 sentence keyframe captioning (max 3 keyframes per run)."
+      guess anything not clearly visible.
+    notes: "Factual keyframe scene caption (default up to 8 keyframes per run)."
 
   - id: entity_crop_brief
     target: entity_crop
-    max_tokens: 16
-    max_sentences: 1
-    max_words: 8
-    max_chars: 80
+    max_tokens: 56
+    max_sentences: 2
+    max_words: 28
+    max_chars: 200
+    closed_actions:
+      - standing
+      - walking
+      - sitting
+      - carrying
+      - holding
+      - pushing
+      - driving
+      - stationary
+      - other
     text: >-
-      In at most 8 words, state only the visible object type, color, or
-      physical action in this crop.
-    notes: "Short <= 8-word crop check (max 5 face-blurred entity crops per run)."
+      Return ONLY compact JSON:
+      {"object":"<object noun>","action":"<standing|walking|sitting|carrying|holding|pushing|driving|stationary|other>","held_object":"<none or 1-3 words>","clothing_color":"<color or none>"}.
+      Report only clearly observable physical details.
+    notes: "Structured entity semantic pass on prioritized face-blurred crops (default cap 12)."
+
+  - id: relation_frame_json
+    target: relation_frame
+    max_tokens: 180
+    max_sentences: 3
+    max_words: 90
+    max_chars: 650
+    closed_relations:
+      - HOLDING
+      - CARRYING
+      - SITTING_ON
+      - STANDING_NEAR
+      - WALKING_WITH
+      - FOLLOWING
+      - LOADING
+      - OPERATING
+      - FACING
+      - OTHER_NONE
+    text: >-
+      Listed track IDs in frame: {allowed_ids}.
+      Return ONLY a JSON array of objects using ONLY listed IDs and CLOSED relations
+      ["HOLDING","CARRYING","SITTING_ON","STANDING_NEAR","WALKING_WITH","FOLLOWING","LOADING","OPERATING","FACING","OTHER_NONE"]:
+      [{"src":"<ID>","relation":"<REL>","dst":"<ID>","claim":"<short visual phrase>"}].
+      Return [] if no clear interaction is visible.
+    notes: "Closed-vocabulary VLM relationship proposal on box-labeled, head-blurred keyframes."

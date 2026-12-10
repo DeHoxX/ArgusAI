@@ -251,10 +251,10 @@ def test_fake_vlm_server_constrained_stage_and_non_overwrite():
         )
         assert report["enabled"] is True
         assert report["status"] == "ready"
-        assert len(report["keyframes"]) == 3
-        assert len(report["entities"]) == 5
+        assert len(report["keyframes"]) == 8
+        assert len(report["entities"]) == 7
         assert state.max_concurrent == 1
-        assert len(state.requests) == 8
+        assert len(state.requests) >= 15
         # Verify base64 JPEG data URIs were sent (not raw arrays or paths)
         for req in state.requests:
             img_url = req["messages"][0]["content"][1]["image_url"]["url"]
@@ -337,7 +337,7 @@ def test_fake_vlm_server_failure_isolation_never_fails_pipeline(tmp_path: Path):
             vlm_url="http://127.0.0.1:19999",
         )
         assert out_down["vlm_report"]["status"] == "server_unreachable"
-        assert out_down["vlm_report"]["status_label"] == "VLM: server unreachable"
+        assert out_down["vlm_report"]["status_label"] == "VLM unreachable, semantic layer skipped"
     finally:
         srv.shutdown()
         srv.server_close()

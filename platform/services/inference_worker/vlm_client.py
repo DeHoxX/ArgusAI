@@ -9,10 +9,14 @@ Strict invariants:
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
+import math
 import re
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +25,7 @@ import httpx
 import numpy as np
 import yaml
 from argus_common.config import validate_loopback_vlm_url
+from argus_common.schemas import GraphEdge
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_VLM_PROMPTS_PATH = REPO_ROOT / "platform" / "registry" / "vlm_prompts.yaml"
@@ -357,6 +362,390 @@ def blur_person_heads_in_frame(
     return out
 
 
+DEFAULT_CLOSED_ACTIONS = (
+    "standing",
+    "walking",
+    "sitting",
+    "carrying",
+    "holding",
+    "pushing",
+    "driving",
+    "stationary",
+    "other",
+)
+DEFAULT_CLOSED_RELATIONS = (
+    "HOLDING",
+    "CARRYING",
+    "SITTING_ON",
+    "STANDING_NEAR",
+    "WALKING_WITH",
+    "FOLLOWING",
+    "LOADING",
+    "OPERATING",
+    "FACING",
+    "OTHER_NONE",
+)
+_LABEL_SYNONYMS: dict[str, set[str]] = {
+    "person": {"person", "people", "pedestrian", "worker", "player", "student", "human", "individual", "figure", "someone", "subject"},
+    "car": {"car", "sedan", "suv", "vehicle", "automobile", "coupe", "hatchback", "van"},
+    "truck": {"truck", "van", "lorry", "pickup", "semi", "vehicle", "delivery"},
+    "bus": {"bus", "coach", "shuttle", "transit", "vehicle"},
+    "motorcycle": {"motorcycle", "motorbike", "scooter", "bike"},
+    "bicycle": {"bicycle", "bike", "cyclist"},
+    "chair": {"chair", "seat", "armchair", "stool", "bench", "sofa", "couch"},
+    "suitcase": {"suitcase", "luggage", "bag", "box", "package", "crate", "carton"},
+    "cardboard box": {"box", "cardboard", "carton", "package", "crate", "container", "pallet"},
+    "stack of boxes": {"box", "boxes", "cardboard", "carton", "stack", "pallet", "package"},
+    "bottle": {"bottle", "flask", "container", "jar", "drink"},
+    "laptop": {"laptop", "computer", "notebook", "screen", "monitor"},
+    "sports ball": {"ball", "basketball", "soccer", "football", "volleyball"},
+    "potted plant": {"plant", "tree", "bush", "foliage", "leaves"},
+    "handbag": {"bag", "handbag", "purse", "backpack", "tote"},
+    "backpack": {"backpack", "bag", "pack", "rucksack"},
+}
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    txt = (raw_text or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```[a-zA-Z]*\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt)
+    return txt.strip()
+
+
+def _sanitize_short_field(text: str, *, max_words: int = 4, max_chars: int = 48) -> tuple[str, list[str]]:
+    if not text:
+        return "", []
+    g = sanitize_and_guard_vlm_output(text, mode="crop", max_words=max_words, max_chars=max_chars)
+    if not g["accepted"]:
+        return "", list(g["sanitized_terms"])
+    val = g["sanitized_text"].strip()
+    if val.lower() in {"none", "n/a", "na", "nothing", "unknown", "null", "-"}:
+        return "", list(g["sanitized_terms"])
+    return val, list(g["sanitized_terms"])
+
+
+def parse_entity_structured_response(
+    raw_text: str,
+    *,
+    closed_actions: list[str] | tuple[str, ...] = DEFAULT_CLOSED_ACTIONS,
+) -> dict[str, Any]:
+    """Parse structured entity JSON (or clean text fallback) with closed action vocabulary & guards."""
+    raw_clean = " ".join((raw_text or "").replace("\r", " ").replace("\n", " ").split()).strip()
+    if not raw_clean:
+        return {
+            "accepted": False,
+            "raw_text": "",
+            "sanitized_text": "",
+            "object": "",
+            "action": "other",
+            "held_object": "",
+            "clothing_color": "",
+            "reject_reason": "empty",
+            "sanitized_terms": [],
+            "parsed_json": False,
+        }
+    if _has_repeated_token_loop(raw_clean):
+        return {
+            "accepted": False,
+            "raw_text": raw_clean,
+            "sanitized_text": "",
+            "object": "",
+            "action": "other",
+            "held_object": "",
+            "clothing_color": "",
+            "reject_reason": "repeated_token_loop",
+            "sanitized_terms": [],
+            "parsed_json": False,
+        }
+
+    allowed_actions = [a.lower().strip() for a in closed_actions] or list(DEFAULT_CLOSED_ACTIONS)
+    stripped = _strip_json_fences(raw_clean)
+    parsed_dict: dict[str, Any] | None = None
+    m_obj = re.search(r"\{.*\}", stripped)
+    if m_obj:
+        try:
+            cand = json.loads(m_obj.group(0))
+            if isinstance(cand, dict):
+                parsed_dict = cand
+        except ValueError:
+            parsed_dict = None
+
+    all_terms: list[str] = []
+    if parsed_dict is not None:
+        obj_val, t1 = _sanitize_short_field(str(parsed_dict.get("object", "")), max_words=5, max_chars=48)
+        raw_act = str(parsed_dict.get("action", "other")).strip().lower()
+        act_val = raw_act if raw_act in allowed_actions else "other"
+        held_val, t2 = _sanitize_short_field(str(parsed_dict.get("held_object", "")), max_words=3, max_chars=36)
+        col_val, t3 = _sanitize_short_field(str(parsed_dict.get("clothing_color", "")), max_words=3, max_chars=32)
+        all_terms = sorted(set(t1 + t2 + t3))
+        parts = [p for p in (obj_val, act_val if act_val != "other" or not obj_val else "") if p]
+        if act_val != "other" and obj_val:
+            parts = [f"{obj_val} ({act_val})"]
+        elif obj_val:
+            parts = [obj_val]
+        if held_val:
+            parts.append(f"holding {held_val}")
+        if col_val:
+            parts.append(f"{col_val} clothing")
+        summary = ", ".join(parts).strip()
+        if not summary:
+            return {
+                "accepted": False,
+                "raw_text": raw_clean,
+                "sanitized_text": "",
+                "object": "",
+                "action": "other",
+                "held_object": "",
+                "clothing_color": "",
+                "reject_reason": "empty_after_sanitize",
+                "sanitized_terms": all_terms,
+                "parsed_json": True,
+            }
+        return {
+            "accepted": True,
+            "raw_text": raw_clean,
+            "sanitized_text": summary,
+            "object": obj_val,
+            "action": act_val,
+            "held_object": held_val,
+            "clothing_color": col_val,
+            "reject_reason": "",
+            "sanitized_terms": all_terms,
+            "parsed_json": True,
+        }
+
+    # Plain-text fallback when a small VLM outputs concise prose instead of JSON braces
+    guard = sanitize_and_guard_vlm_output(raw_clean, mode="crop", max_words=10, max_chars=96)
+    if not guard["accepted"]:
+        return {
+            "accepted": False,
+            "raw_text": raw_clean,
+            "sanitized_text": "",
+            "object": "",
+            "action": "other",
+            "held_object": "",
+            "clothing_color": "",
+            "reject_reason": guard["reject_reason"],
+            "sanitized_terms": guard["sanitized_terms"],
+            "parsed_json": False,
+        }
+    stext = guard["sanitized_text"]
+    low = stext.lower()
+    inferred_act = next((a for a in allowed_actions if a != "other" and re.search(rf"\b{re.escape(a)}\b", low)), "other")
+    return {
+        "accepted": True,
+        "raw_text": raw_clean,
+        "sanitized_text": stext,
+        "object": " ".join(stext.split()[:4]),
+        "action": inferred_act,
+        "held_object": "",
+        "clothing_color": "",
+        "reject_reason": "",
+        "sanitized_terms": guard["sanitized_terms"],
+        "parsed_json": False,
+    }
+
+
+def check_entity_label_disagreement(detector_label: str, vlm_object: str) -> bool:
+    """Return True when VLM object text conflicts cleanly with the system detector/SigLIP label."""
+    if not (vlm_object or "").strip():
+        return False
+    base = re.sub(r"-\d+$", "", (detector_label or "").strip().lower()).replace("_", " ")
+    if not base or base == "object (unidentified)":
+        return False
+    v_tokens = set(re.findall(r"[a-z]+", vlm_object.lower()))
+    if not v_tokens:
+        return False
+    expected = _LABEL_SYNONYMS.get(base, set(re.findall(r"[a-z]+", base)))
+    return not bool(v_tokens & expected)
+
+
+def select_keyframes_and_scene_changes(sampled_frames: list[Any], max_keyframes: int = 8) -> list[Any]:
+    """Select evenly spaced keyframes combined with scene-change luminance peaks up to max_keyframes."""
+    from services.inference_worker.domain_classifier import sample_evenly_spaced
+
+    n = len(sampled_frames)
+    if n <= max_keyframes:
+        return list(sampled_frames)
+    even = sample_evenly_spaced(sampled_frames, max_items=max(2, max_keyframes // 2))
+    chosen_idxs = {sampled_frames.index(sf) for sf in even}
+
+    # Add top L1 gray-thumbnail frame difference peaks cleanly
+    diffs: list[tuple[float, int]] = []
+    prev_small = None
+    for idx, sf in enumerate(sampled_frames):
+        small = cv2.resize(cv2.cvtColor(sf.image_bgr, cv2.COLOR_BGR2GRAY), (64, 36))
+        if prev_small is not None:
+            mad = float(np.mean(np.abs(small.astype(np.float32) - prev_small.astype(np.float32))))
+            diffs.append((mad, idx))
+        prev_small = small
+    diffs.sort(key=lambda x: x[0], reverse=True)
+    for _score, idx in diffs:
+        if len(chosen_idxs) >= max_keyframes:
+            break
+        if all(abs(idx - existing) >= max(2, n // (max_keyframes * 2)) for existing in chosen_idxs):
+            chosen_idxs.add(idx)
+
+    # Fill any remaining budget evenly if scene-change separation left slots
+    if len(chosen_idxs) < max_keyframes:
+        for sf in sample_evenly_spaced(sampled_frames, max_items=max_keyframes):
+            chosen_idxs.add(sampled_frames.index(sf))
+            if len(chosen_idxs) >= max_keyframes:
+                break
+    return [sampled_frames[i] for i in sorted(chosen_idxs)[:max_keyframes]]
+
+
+def _draw_labeled_boxes_for_relation(
+    frame_bgr: np.ndarray,
+    frame_entities: list[dict[str, Any]],
+) -> np.ndarray:
+    """Draw tracked boxes and ID labels over a head-blurred copy so VLM sees exact allowed IDs."""
+    person_boxes = [e["bbox_norm"] for e in frame_entities if str(e.get("label", "")).lower() == "person"]
+    img = blur_person_heads_in_frame(frame_bgr, person_boxes)
+    fh, fw = img.shape[:2]
+    for ent in frame_entities:
+        box = ent.get("bbox_norm") or []
+        if len(box) != 4:
+            continue
+        x1 = max(0, min(fw - 1, int(box[0] * fw)))
+        y1 = max(0, min(fh - 1, int(box[1] * fh)))
+        x2 = max(x1 + 2, min(fw, int(box[2] * fw)))
+        y2 = max(y1 + 2, min(fh, int(box[3] * fh)))
+        cv2.rectangle(img, (x1, y1), (x2, y2), (0, 200, 255), 2)
+        cv2.putText(
+            img,
+            str(ent["track_id"]),
+            (x1, max(16, y1 - 6)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            (0, 200, 255),
+            2,
+        )
+    return img
+
+
+def parse_relation_json_response(
+    raw_text: str,
+    *,
+    allowed_ids: set[str],
+    closed_relations: list[str] | tuple[str, ...] = DEFAULT_CLOSED_RELATIONS,
+) -> dict[str, Any]:
+    """Strictly parse and validate closed-vocabulary VLM JSON relation proposals."""
+    stripped = _strip_json_fences(raw_text)
+    if not stripped:
+        return {"parsed_ok": False, "accepted": [], "rejected": [{"reason": "empty", "raw": ""}]}
+
+    parsed_payload: Any = None
+    # Try direct load, array substring, or object substring
+    for candidate in (
+        stripped,
+        *(m.group(0) for m in [re.search(r"\[.*\]", stripped, flags=re.DOTALL)] if m),
+        *(m.group(0) for m in [re.search(r"\{.*\}", stripped, flags=re.DOTALL)] if m),
+    ):
+        try:
+            parsed_payload = json.loads(candidate)
+            break
+        except ValueError:
+            continue
+
+    if parsed_payload is None:
+        return {
+            "parsed_ok": False,
+            "accepted": [],
+            "rejected": [{"reason": "unparseable_json", "raw": stripped[:160]}],
+        }
+
+    if isinstance(parsed_payload, dict):
+        items = parsed_payload.get("relations", parsed_payload.get("edges", [parsed_payload]))
+    elif isinstance(parsed_payload, list):
+        items = parsed_payload
+    else:
+        return {
+            "parsed_ok": False,
+            "accepted": [],
+            "rejected": [{"reason": "unparseable_type", "raw": stripped[:160]}],
+        }
+
+    allowed_rel_set = {str(r).strip().upper() for r in closed_relations}
+    id_lookup = {aid.lower(): aid for aid in allowed_ids}
+    accepted: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+
+    for entry in items:
+        if not isinstance(entry, dict):
+            rejected.append({"reason": "invalid_entry_type", "entry": str(entry)[:80]})
+            continue
+        src_raw = str(entry.get("src", "")).strip()
+        dst_raw = str(entry.get("dst", "")).strip()
+        rel_raw = str(entry.get("relation", "")).strip().upper()
+        claim_raw = str(entry.get("claim", "")).strip()
+
+        src_id = id_lookup.get(src_raw.lower())
+        dst_id = id_lookup.get(dst_raw.lower())
+        if not src_id or not dst_id:
+            rejected.append({"reason": "unknown_track_id", "src": src_raw, "dst": dst_raw, "relation": rel_raw})
+            continue
+        if src_id == dst_id:
+            rejected.append({"reason": "self_edge", "src": src_id, "dst": dst_id, "relation": rel_raw})
+            continue
+        if rel_raw not in allowed_rel_set:
+            rejected.append({"reason": "unknown_relation", "src": src_id, "dst": dst_id, "relation": rel_raw})
+            continue
+        if rel_raw == "OTHER_NONE":
+            rejected.append({"reason": "other_none", "src": src_id, "dst": dst_id})
+            continue
+
+        claim_guard = sanitize_and_guard_vlm_output(
+            claim_raw or f"{src_id} {rel_raw.lower().replace('_', ' ')} {dst_id}",
+            mode="crop",
+            max_words=12,
+            max_chars=120,
+        )
+        claim_txt = (
+            claim_guard["sanitized_text"]
+            if claim_guard["accepted"]
+            else f"{src_id} {rel_raw.lower().replace('_', ' ')} {dst_id}"
+        )
+        accepted.append({"src": src_id, "relation": rel_raw, "dst": dst_id, "claim": claim_txt})
+
+    return {"parsed_ok": True, "accepted": accepted, "rejected": rejected}
+
+
+def verify_vlm_edge_geometry(
+    src_box: list[float] | None,
+    dst_box: list[float] | None,
+    *,
+    max_edge_gap: float = 0.14,
+    max_center_dist: float = 0.28,
+) -> tuple[bool, str, float]:
+    """Rule-based verification comparing box proximity/overlap in the cited frame."""
+    if not src_box or not dst_box or len(src_box) != 4 or len(dst_box) != 4:
+        return False, "missing_frame_boxes", 1.0
+
+    ax1, ay1, ax2, ay2 = [float(v) for v in src_box]
+    bx1, by1, bx2, by2 = [float(v) for v in dst_box]
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    area_a = max(1e-6, (ax2 - ax1) * (ay2 - ay1))
+    area_b = max(1e-6, (bx2 - bx1) * (by2 - by1))
+    iou = inter / (area_a + area_b - inter + 1e-6)
+
+    dx_gap = max(0.0, bx1 - ax2, ax1 - bx2)
+    dy_gap = max(0.0, by1 - ay2, ay1 - by2)
+    edge_gap = math.hypot(dx_gap, dy_gap)
+    center_dist = math.hypot(((ax1 + ax2) - (bx1 + bx2)) * 0.5, ((ay1 + ay2) - (by1 + by2)) * 0.5)
+    consistent = (iou > 0.0) or (edge_gap <= max_edge_gap) or (center_dist <= max_center_dist)
+    detail = f"edge_gap={edge_gap:.3f}, center_dist={center_dist:.3f}, iou={iou:.3f} (thresholds: gap<={max_edge_gap}, dist<={max_center_dist})"
+    return consistent, detail, round(edge_gap, 4)
+
+
+def _fmt_mm_ss(sec: float) -> str:
+    s = max(0, round(sec))
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
 def run_constrained_vlm_stage(
     *,
     vlm_enabled: bool,
@@ -369,12 +758,17 @@ def run_constrained_vlm_stage(
     prompts_path: Path | None = None,
     max_keyframes: int = 8,
     max_crops: int = 12,
+    max_relation_frames: int = 4,
     time_budget_s: float = 180.0,
+    run_id: str = "",
+    feed_id: str = "",
+    site_id: str = "",
+    clip_uri: str = "clip://local",
+    video_start_ts: datetime | None = None,
     progress_cb: Any = None,
 ) -> dict[str, Any]:
-    """Run constrained optional local VLM stage (<=3 keyframes, <=5 face-blurred entity crops)."""
+    """Run budgeted sequential VLM passes (entity crop, keyframe narrative, closed-vocab relations)."""
     from services.inference_worker.crop_relabeler import _blur_faces_in_crop
-    from services.inference_worker.domain_classifier import sample_evenly_spaced
 
     if not vlm_enabled:
         return {
@@ -384,6 +778,11 @@ def run_constrained_vlm_stage(
             "model_name": DEFAULT_VLM_MODEL_LABEL,
             "keyframes": [],
             "entities": {},
+            "proposed_relations": [],
+            "rejected_relations": [],
+            "proposed_edges": [],
+            "budget_exhausted": False,
+            "time_budget_s": float(time_budget_s),
             "total_latency_ms": 0.0,
         }
 
@@ -398,6 +797,11 @@ def run_constrained_vlm_stage(
             "error": str(exc),
             "keyframes": [],
             "entities": {},
+            "proposed_relations": [],
+            "rejected_relations": [],
+            "proposed_edges": [],
+            "budget_exhausted": False,
+            "time_budget_s": float(time_budget_s),
             "total_latency_ms": 0.0,
         }
 
@@ -411,148 +815,366 @@ def run_constrained_vlm_stage(
             "error": health.error,
             "keyframes": [],
             "entities": {},
+            "proposed_relations": [],
+            "rejected_relations": [],
+            "proposed_edges": [],
+            "budget_exhausted": False,
+            "time_budget_s": float(time_budget_s),
             "total_latency_ms": 0.0,
         }
 
     prompts = load_vlm_prompts(prompts_path)
     kf_spec = prompts.get("keyframe_scene_caption", {})
     crop_spec = prompts.get("entity_crop_brief", {})
+    rel_spec = prompts.get("relation_frame_json", {})
     model_label = health.model_name or DEFAULT_VLM_MODEL_LABEL
 
-    # 1. Sample <=3 evenly spaced keyframes across video, always face-blurred before HTTP send
-    keyframes_out: list[dict[str, Any]] = []
+    closed_actions = list(crop_spec.get("closed_actions") or DEFAULT_CLOSED_ACTIONS)
+    closed_relations = list(rel_spec.get("closed_relations") or DEFAULT_CLOSED_RELATIONS)
+
     person_boxes_by_frame: dict[int, list[list[float]]] = {}
+    boxes_by_frame_track: dict[int, list[dict[str, Any]]] = {}
     for trk in tracks:
-        if str(getattr(trk, "label", "")).lower() == "person":
-            for pt in getattr(trk, "trajectory", []) or []:
-                fidx = int(pt.get("frame_index", -1))
-                box = pt.get("bbox_norm")
-                if fidx >= 0 and isinstance(box, list):
+        tid = str(getattr(trk, "track_id", ""))
+        lbl = str(getattr(trk, "label", ""))
+        for pt in getattr(trk, "trajectory", []) or []:
+            fidx = int(pt.get("frame_index", -1))
+            box = pt.get("bbox_norm")
+            if fidx >= 0 and isinstance(box, list) and len(box) == 4:
+                boxes_by_frame_track.setdefault(fidx, []).append({"track_id": tid, "label": lbl, "bbox_norm": box})
+                if lbl.lower() == "person":
                     person_boxes_by_frame.setdefault(fidx, []).append(box)
+
     fallback_person_boxes = [
         trk.best_bbox_norm for trk in tracks if str(getattr(trk, "label", "")).lower() == "person" and trk.best_bbox_norm
     ]
+    all_pboxes = fallback_person_boxes
 
-    total_latency_ms = 0.0
-    if sampled_frames and kf_spec:
-        if progress_cb is not None:
-            progress_cb(90, f"Running optional VLM ({model_label}) on keyframes...")
-        kf_samples = sample_evenly_spaced(sampled_frames, max_items=max_keyframes)
-        t0_fidx = int(sampled_frames[0].frame_index)
-        for sf in kf_samples:
-            fidx = int(sf.frame_index)
-            t_sec = round(max(0.0, (fidx - t0_fidx) / max(fps_src, 1e-3)), 2)
-            pboxes = person_boxes_by_frame.get(fidx) or fallback_person_boxes
-            blurred_kf = blur_person_heads_in_frame(sf.image_bgr, pboxes)
-            try:
-                res = client.complete_image(
-                    blurred_kf,
-                    prompt_text=str(kf_spec["text"]),
-                    max_tokens=int(kf_spec["max_tokens"]),
-                    model_name=model_label,
-                )
-                guard = sanitize_and_guard_vlm_output(
-                    res["raw_text"],
-                    mode="keyframe",
-                    max_sentences=int(kf_spec.get("max_sentences", 2)),
-                    max_chars=int(kf_spec.get("max_chars", 240)),
-                )
-                total_latency_ms += float(res["latency_ms"])
-                keyframes_out.append(
-                    {
-                        "frame_index": fidx,
-                        "t_sec": t_sec,
-                        "prompt_id": str(kf_spec["id"]),
-                        "model_name": model_label,
-                        "badge_label": f"VLM-described ({model_label})",
-                        "status": "ok" if guard["accepted"] else "rejected",
-                        "raw_text": guard["raw_text"],
-                        "sanitized_text": guard["sanitized_text"],
-                        "reject_reason": guard["reject_reason"],
-                        "sanitized_terms": guard["sanitized_terms"],
-                        "latency_ms": res["latency_ms"],
-                    }
-                )
-            except LocalVlmError as exc:
-                keyframes_out.append(
-                    {
-                        "frame_index": fidx,
-                        "t_sec": t_sec,
-                        "prompt_id": str(kf_spec["id"]),
-                        "model_name": model_label,
-                        "badge_label": f"VLM-described ({model_label})",
-                        "status": "failed",
-                        "raw_text": "",
-                        "sanitized_text": "",
-                        "reject_reason": f"VLM failed for this item: {exc}",
-                        "sanitized_terms": [],
-                        "latency_ms": 0.0,
-                    }
-                )
-
-    # 2. Sample <=5 entity crops sorted by confidence & frame coverage, always face-blurred
-    entities_out: dict[str, dict[str, Any]] = {}
+    # Plan candidate sets upfront so progress reports exact "VLM step: i of n"
+    ranked_tracks: list[Any] = []
     if tracks and crop_spec:
-        if progress_cb is not None:
-            progress_cb(91, f"Running optional VLM ({model_label}) on entity crops...")
-        all_pboxes = [
-            trk.best_bbox_norm for trk in tracks if str(getattr(trk, "label", "")).lower() == "person" and trk.best_bbox_norm
+        def _track_priority(t: Any) -> float:
+            b = getattr(t, "best_bbox_norm", None) or [0.0, 0.0, 0.0, 0.0]
+            area = max(0.01, (float(b[2]) - float(b[0])) * (float(b[3]) - float(b[1])))
+            return float(getattr(t, "frame_count", 1)) * (1.0 + 4.0 * area)
+
+        candidates = [
+            t
+            for t in sorted(tracks, key=_track_priority, reverse=True)
+            if (rec_by_id.get(str(t.track_id)) is not None and rec_by_id[str(t.track_id)].best_image_bgr is not None and t.best_bbox_norm)
         ]
-        ranked_tracks = sorted(
-            tracks,
-            key=lambda t: (float(getattr(t, "avg_confidence", 0.0)) * min(30, int(getattr(t, "frame_count", 1)))),
-            reverse=True,
-        )[:max_crops]
-        for trk in ranked_tracks:
-            tid = str(trk.track_id)
-            rec = rec_by_id.get(tid)
-            if rec is None or rec.best_image_bgr is None or not trk.best_bbox_norm:
-                continue
-            crop = _blur_faces_in_crop(rec.best_image_bgr, trk.best_bbox_norm, all_pboxes)
-            if crop is None or crop.size == 0:
-                continue
-            try:
-                res = client.complete_image(
-                    crop,
-                    prompt_text=str(crop_spec["text"]),
-                    max_tokens=int(crop_spec["max_tokens"]),
-                    model_name=model_label,
-                )
-                guard = sanitize_and_guard_vlm_output(
-                    res["raw_text"],
-                    mode="crop",
-                    max_words=int(crop_spec.get("max_words", 8)),
-                    max_chars=int(crop_spec.get("max_chars", 80)),
-                )
-                total_latency_ms += float(res["latency_ms"])
-                entry = {
-                    "track_id": tid,
-                    "detector_label": str(trk.label),
-                    "prompt_id": str(crop_spec["id"]),
-                    "model_name": model_label,
-                    "badge_label": f"VLM-described ({model_label})",
-                    "status": "ok" if guard["accepted"] else "rejected",
-                    "raw_text": guard["raw_text"],
-                    "sanitized_text": guard["sanitized_text"],
-                    "reject_reason": guard["reject_reason"],
-                    "sanitized_terms": guard["sanitized_terms"],
+        ranked_tracks = candidates[: max(0, int(max_crops))]
+
+    kf_samples = select_keyframes_and_scene_changes(sampled_frames, max_keyframes=max(1, int(max_keyframes))) if (sampled_frames and kf_spec) else []
+
+    rel_candidates: list[tuple[Any, list[dict[str, Any]]]] = []
+    if rel_spec and sampled_frames:
+        multi_frames = [
+            sf
+            for sf in sampled_frames
+            if len(boxes_by_frame_track.get(int(sf.frame_index), [])) >= 2
+        ]
+        rel_samples = select_keyframes_and_scene_changes(multi_frames, max_keyframes=max(1, int(max_relation_frames))) if multi_frames else []
+        for sf in rel_samples:
+            f_ents = boxes_by_frame_track.get(int(sf.frame_index), [])[:8]
+            if len(f_ents) >= 2:
+                rel_candidates.append((sf, f_ents))
+
+    n_total = len(ranked_tracks) + len(kf_samples) + len(rel_candidates)
+    step_idx = 0
+    stage_t0 = time.perf_counter()
+    budget_exhausted = False
+    total_latency_ms = 0.0
+
+    def _emit_step(kind: str) -> None:
+        nonlocal step_idx
+        step_idx += 1
+        if progress_cb is not None and n_total > 0:
+            pct = 86 + min(7, int(7 * step_idx / max(1, n_total)))
+            progress_cb(pct, f"VLM step: {step_idx} of {n_total} ({kind})")
+
+    def _budget_remaining() -> bool:
+        return (time.perf_counter() - stage_t0) < float(time_budget_s)
+
+    # Pass (a): Sequential Entity Crop Pass (structured action, object, held_object, color)
+    entities_out: dict[str, dict[str, Any]] = {}
+    for trk in ranked_tracks:
+        tid = str(trk.track_id)
+        if not _budget_remaining():
+            budget_exhausted = True
+            entities_out[tid] = {
+                "track_id": tid,
+                "detector_label": str(trk.label),
+                "prompt_id": str(crop_spec["id"]),
+                "model_name": model_label,
+                "badge_label": f"VLM-described ({model_label})",
+                "status": "not_processed",
+                "raw_text": "",
+                "sanitized_text": "",
+                "object": "",
+                "action": "other",
+                "held_object": "",
+                "clothing_color": "",
+                "disagrees": False,
+                "reject_reason": "not processed (time budget exhausted)",
+                "sanitized_terms": [],
+                "latency_ms": 0.0,
+            }
+            continue
+
+        _emit_step(f"entity {tid}")
+        rec = rec_by_id[tid]
+        crop = _blur_faces_in_crop(rec.best_image_bgr, trk.best_bbox_norm, all_pboxes)
+        if crop is None or crop.size == 0:
+            continue
+        try:
+            res = client.complete_image(
+                crop,
+                prompt_text=str(crop_spec["text"]),
+                max_tokens=int(crop_spec["max_tokens"]),
+                model_name=model_label,
+            )
+            total_latency_ms += float(res["latency_ms"])
+            parsed = parse_entity_structured_response(res["raw_text"], closed_actions=closed_actions)
+            disagrees = check_entity_label_disagreement(str(trk.label), parsed["object"]) if parsed["accepted"] else False
+            entities_out[tid] = {
+                "track_id": tid,
+                "detector_label": str(trk.label),
+                "prompt_id": str(crop_spec["id"]),
+                "model_name": model_label,
+                "badge_label": f"VLM-described ({model_label})",
+                "status": "ok" if parsed["accepted"] else "rejected",
+                "raw_text": parsed["raw_text"],
+                "sanitized_text": parsed["sanitized_text"],
+                "object": parsed["object"],
+                "action": parsed["action"],
+                "held_object": parsed["held_object"],
+                "clothing_color": parsed["clothing_color"],
+                "disagrees": disagrees,
+                "reject_reason": parsed["reject_reason"],
+                "sanitized_terms": parsed["sanitized_terms"],
+                "latency_ms": res["latency_ms"],
+            }
+        except LocalVlmError as exc:
+            entities_out[tid] = {
+                "track_id": tid,
+                "detector_label": str(trk.label),
+                "prompt_id": str(crop_spec["id"]),
+                "model_name": model_label,
+                "badge_label": f"VLM-described ({model_label})",
+                "status": "failed",
+                "raw_text": "",
+                "sanitized_text": "",
+                "object": "",
+                "action": "other",
+                "held_object": "",
+                "clothing_color": "",
+                "disagrees": False,
+                "reject_reason": f"VLM failed for this item: {exc}",
+                "sanitized_terms": [],
+                "latency_ms": 0.0,
+            }
+
+    # Pass (b): Keyframe Narrative Pass (evenly spaced + scene changes)
+    keyframes_out: list[dict[str, Any]] = []
+    t0_fidx = int(sampled_frames[0].frame_index) if sampled_frames else 0
+    for sf in kf_samples:
+        fidx = int(sf.frame_index)
+        t_sec = round(max(0.0, (fidx - t0_fidx) / max(fps_src, 1e-3)), 2)
+        if not _budget_remaining():
+            budget_exhausted = True
+            keyframes_out.append({
+                "frame_index": fidx,
+                "t_sec": t_sec,
+                "prompt_id": str(kf_spec["id"]),
+                "model_name": model_label,
+                "badge_label": f"VLM-described ({model_label})",
+                "status": "not_processed",
+                "raw_text": "",
+                "sanitized_text": "",
+                "reject_reason": "not processed (time budget exhausted)",
+                "sanitized_terms": [],
+                "latency_ms": 0.0,
+            })
+            continue
+
+        _emit_step(f"keyframe {_fmt_mm_ss(t_sec)}")
+        pboxes = person_boxes_by_frame.get(fidx) or fallback_person_boxes
+        blurred_kf = blur_person_heads_in_frame(sf.image_bgr, pboxes)
+        try:
+            res = client.complete_image(
+                blurred_kf,
+                prompt_text=str(kf_spec["text"]),
+                max_tokens=int(kf_spec["max_tokens"]),
+                model_name=model_label,
+            )
+            guard = sanitize_and_guard_vlm_output(
+                res["raw_text"],
+                mode="keyframe",
+                max_sentences=int(kf_spec.get("max_sentences", 2)),
+                max_chars=int(kf_spec.get("max_chars", 240)),
+            )
+            total_latency_ms += float(res["latency_ms"])
+            keyframes_out.append({
+                "frame_index": fidx,
+                "t_sec": t_sec,
+                "prompt_id": str(kf_spec["id"]),
+                "model_name": model_label,
+                "badge_label": f"VLM-described ({model_label})",
+                "status": "ok" if guard["accepted"] else "rejected",
+                "raw_text": guard["raw_text"],
+                "sanitized_text": guard["sanitized_text"],
+                "reject_reason": guard["reject_reason"],
+                "sanitized_terms": guard["sanitized_terms"],
+                "latency_ms": res["latency_ms"],
+            })
+        except LocalVlmError as exc:
+            keyframes_out.append({
+                "frame_index": fidx,
+                "t_sec": t_sec,
+                "prompt_id": str(kf_spec["id"]),
+                "model_name": model_label,
+                "badge_label": f"VLM-described ({model_label})",
+                "status": "failed",
+                "raw_text": "",
+                "sanitized_text": "",
+                "reject_reason": f"VLM failed for this item: {exc}",
+                "sanitized_terms": [],
+                "latency_ms": 0.0,
+            })
+
+    # Pass (c): Relationship Proposal Pass on Labeled-Box Keyframes
+    node_id_by_track: dict[str, str] = {}
+    if nodes:
+        for nd in nodes:
+            if getattr(nd, "node_kind", "") == "Entity" and getattr(nd, "track_id", None):
+                node_id_by_track[str(nd.track_id)] = str(nd.node_id)
+
+    raw_relation_proposals: list[dict[str, Any]] = []
+    rejected_relations: list[dict[str, Any]] = []
+    for sf, f_ents in rel_candidates:
+        fidx = int(sf.frame_index)
+        t_sec = round(max(0.0, (fidx - t0_fidx) / max(fps_src, 1e-3)), 2)
+        if not _budget_remaining():
+            budget_exhausted = True
+            rejected_relations.append({
+                "frame_index": fidx,
+                "t_sec": t_sec,
+                "reason": "not processed (time budget exhausted)",
+            })
+            continue
+
+        _emit_step(f"relations {_fmt_mm_ss(t_sec)}")
+        labeled_img = _draw_labeled_boxes_for_relation(sf.image_bgr, f_ents)
+        allowed_ids = {str(e["track_id"]) for e in f_ents}
+        box_lookup = {str(e["track_id"]): e["bbox_norm"] for e in f_ents}
+        prompt_txt = str(rel_spec["text"]).replace("{allowed_ids}", ", ".join(sorted(allowed_ids)))
+        try:
+            res = client.complete_image(
+                labeled_img,
+                prompt_text=prompt_txt,
+                max_tokens=int(rel_spec["max_tokens"]),
+                model_name=model_label,
+            )
+            total_latency_ms += float(res["latency_ms"])
+            parsed_rels = parse_relation_json_response(
+                res["raw_text"],
+                allowed_ids=allowed_ids,
+                closed_relations=closed_relations,
+            )
+            for rej in parsed_rels["rejected"]:
+                rejected_relations.append({"frame_index": fidx, "t_sec": t_sec, **rej})
+            for acc in parsed_rels["accepted"]:
+                src_box = box_lookup.get(acc["src"])
+                dst_box = box_lookup.get(acc["dst"])
+                consistent, vdetail, gap_val = verify_vlm_edge_geometry(src_box, dst_box)
+                raw_relation_proposals.append({
+                    "frame_index": fidx,
+                    "t_sec": t_sec,
+                    "mm_ss": _fmt_mm_ss(t_sec),
+                    "src_track_id": acc["src"],
+                    "dst_track_id": acc["dst"],
+                    "relation": acc["relation"],
+                    "claim": acc["claim"],
+                    "geometry_consistent": consistent,
+                    "verification_detail": vdetail,
+                    "edge_gap": gap_val,
                     "latency_ms": res["latency_ms"],
-                }
-                entities_out[tid] = entry
-            except LocalVlmError as exc:
-                entities_out[tid] = {
-                    "track_id": tid,
-                    "detector_label": str(trk.label),
-                    "prompt_id": str(crop_spec["id"]),
-                    "model_name": model_label,
-                    "badge_label": f"VLM-described ({model_label})",
-                    "status": "failed",
-                    "raw_text": "",
-                    "sanitized_text": "",
-                    "reject_reason": f"VLM failed for this item: {exc}",
-                    "sanitized_terms": [],
-                    "latency_ms": 0.0,
-                }
+                })
+        except LocalVlmError as exc:
+            rejected_relations.append({
+                "frame_index": fidx,
+                "t_sec": t_sec,
+                "reason": f"VLM failed for this item: {exc}",
+            })
+
+    # Merge multi-frame proposals by (src, relation, dst), computing deterministic system basis + rule confidence
+    proposed_edges: list[GraphEdge] = []
+    proposed_summary: list[dict[str, Any]] = []
+    grouped_rels: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for prop in raw_relation_proposals:
+        grouped_rels.setdefault((prop["src_track_id"], prop["relation"], prop["dst_track_id"]), []).append(prop)
+
+    base_ts = video_start_ts or datetime.now(UTC)
+    prompt_rel_id = str(rel_spec.get("id", "relation_frame_json"))
+    for (src_tid, rel_name, dst_tid), hits in sorted(grouped_rels.items()):
+        hits.sort(key=lambda h: h["t_sec"])
+        any_consistent = any(bool(h["geometry_consistent"]) for h in hits)
+        first_hit = hits[0]
+        min_gap = min(float(h["edge_gap"]) for h in hits)
+        support_frames = len({h["frame_index"] for h in hits})
+        base_conf = 0.48 if any_consistent else 0.18
+        rule_conf = round(min(0.85, base_conf + min(0.32, 0.16 * max(0, support_frames - 1))), 3)
+        sys_basis = f"vlm:{model_label}:{prompt_rel_id}:frame@{first_hit['mm_ss']}"
+        if support_frames > 1:
+            sys_basis += f" (+{support_frames - 1} frame(s), consistent={any_consistent})"
+
+        src_nid = node_id_by_track.get(src_tid, src_tid)
+        dst_nid = node_id_by_track.get(dst_tid, dst_tid)
+        eid_hash = hashlib.sha1(f"{run_id}|vlm|{src_nid}|{rel_name}|{dst_nid}".encode()).hexdigest()[:12]
+        t_first = float(hits[0]["t_sec"])
+        t_last = float(hits[-1]["t_sec"])
+
+        edge = GraphEdge(
+            edge_id=f"edge-vlm-{eid_hash}",
+            run_id=run_id or None,
+            src_id=src_nid,
+            dst_id=dst_nid,
+            rel_type=rel_name,
+            relation=rel_name,
+            t_start=base_ts + timedelta(seconds=t_first),
+            t_end=base_ts + timedelta(seconds=t_last),
+            duration_sec=round(max(0.1, t_last - t_first), 2),
+            observation_count=len(hits),
+            time_ranges=[[round(t_first, 2), round(max(t_first + 0.2, t_last), 2)]],
+            min_distance=min_gap,
+            confidence=rule_conf,
+            observed_or_inferred="inferred",
+            basis_type="semantic",
+            basis=sys_basis,
+            source_system=f"vlm:{model_label}",
+            clip_uri=clip_uri or "clip://local",
+            frame_offset_ms=max(0, round(t_first * 1000)),
+            edge_source="vlm_proposed",
+            claim=str(first_hit["claim"]),
+            geometry_consistent=any_consistent,
+            geometry_verification_detail=str(first_hit["verification_detail"]),
+        )
+        proposed_edges.append(edge)
+        proposed_summary.append({
+            "edge_id": edge.edge_id,
+            "src_track_id": src_tid,
+            "dst_track_id": dst_tid,
+            "relation": rel_name,
+            "claim": edge.claim,
+            "basis": edge.basis,
+            "confidence": edge.confidence,
+            "geometry_consistent": any_consistent,
+            "verification_detail": edge.geometry_verification_detail,
+            "frame_index": first_hit["frame_index"],
+            "t_sec": t_first,
+            "supporting_frames": support_frames,
+        })
 
     # Attach non-authoritative UI display fields to Entity node properties (NEVER overwrites class/label/basis)
     if nodes and entities_out:
@@ -562,17 +1184,31 @@ def run_constrained_vlm_stage(
                 if e_vlm["status"] == "ok" and e_vlm["sanitized_text"]:
                     nd.properties["vlm_badge_label"] = e_vlm["badge_label"]
                     nd.properties["vlm_description"] = e_vlm["sanitized_text"]
+                    nd.properties["vlm_object"] = e_vlm.get("object", "")
+                    nd.properties["vlm_action"] = e_vlm.get("action", "other")
+                    nd.properties["vlm_held_object"] = e_vlm.get("held_object", "")
+                    nd.properties["vlm_clothing_color"] = e_vlm.get("clothing_color", "")
+                    nd.properties["vlm_disagrees"] = bool(e_vlm.get("disagrees", False))
                     nd.properties["vlm_latency_ms"] = e_vlm["latency_ms"]
-                elif e_vlm["status"] in {"failed", "rejected"}:
+                elif e_vlm["status"] in {"failed", "rejected", "not_processed"}:
                     nd.properties["vlm_badge_label"] = e_vlm["badge_label"]
                     nd.properties["vlm_status"] = e_vlm["status"]
 
     return {
         "enabled": True,
-        "status": "ready",
-        "status_label": health.status_label,
+        "status": "budget_exhausted" if budget_exhausted else "ready",
+        "status_label": (
+            f"VLM: ready ({model_label}) · partial (time budget {int(time_budget_s)}s)"
+            if budget_exhausted
+            else health.status_label
+        ),
         "model_name": model_label,
         "keyframes": keyframes_out,
         "entities": entities_out,
+        "proposed_relations": proposed_summary,
+        "rejected_relations": rejected_relations,
+        "proposed_edges": proposed_edges,
+        "budget_exhausted": budget_exhausted,
+        "time_budget_s": float(time_budget_s),
         "total_latency_ms": round(total_latency_ms, 1),
     }

@@ -58,6 +58,10 @@ class GraphEdge(BaseModel):
     source_system: str = Field(min_length=2)
     clip_uri: str = Field(min_length=3)
     frame_offset_ms: int = Field(default=0, ge=0)
+    edge_source: Literal["geometry", "domain_agent", "vlm_proposed"] = "geometry"
+    claim: str = ""
+    geometry_consistent: bool | None = None
+    geometry_verification_detail: str = ""
 
     @model_validator(mode="after")
     def validate_basis_and_identity_rules(self) -> GraphEdge:
@@ -171,6 +175,7 @@ class EntityFingerprint(BaseModel):
     embedding_f16_b64: str = ""
     embedding_dim: int = 0
     concept_scores: list[dict[str, Any]] = Field(default_factory=list)
+    vlm_attributes: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
 
 

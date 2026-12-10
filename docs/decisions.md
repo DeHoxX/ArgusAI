@@ -1293,3 +1293,25 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Standalone unit tests creating `ArgusSettings()` without explicit `vlm_enabled=False` will default to probing `127.0.0.1:8081` for `/health` (`<= 1.5s` fail-fast).
 - **Revisit trigger**: Switching VLM server runtime or adding multi-GPU scheduling.
 - **Source**: User v0.9.0 Hybrid VLM Spec (Item 1) & local `llama-server b13059` verbose GPU probe
+
+
+## D-079 — Hybrid Sequential VLM Semantic Passes (Entity, Keyframe, Closed-Vocab Relations) & Budget Guard (Partially Supersedes D-073)
+- **Date**: 2026-12-10
+- **Phase**: v0.9.0 VLM Semantic Engine — Hybrid (Item 2)
+- **Status**: accepted
+- **Context**: In v0.8.0 (`D-073`), VLM outputs were short free-text captions limited to `<= 3` keyframes and `<= 5` crops, and never generated graph edges. For v0.9.0 Item 2, the hybrid semantic layer runs three sequential budgeted passes over face-blurred images (`entity` structured JSON, `keyframe` scene narrative, and closed-vocabulary `relation_frame` JSON between tracked IDs) while still preserving deterministic labels, system-written `basis`, protected-trait/emotion sanitization, and a hard per-run time budget (`ARGUS_VLM_TIME_BUDGET_S`, default `180 s`).
+- **Decision**:
+  - **Prompt Registry (`platform/registry/vlm_prompts.yaml`, `catalog/schemas/vlm-prompts.schema.json`)**: Bumped registry schema to `2.0` (`keyframe_scene_caption`, `entity_crop_brief`, and `relation_frame_json`), adding schema validation for `target: "relation_frame"`, `closed_actions` (`standing`, `walking`, `sitting`, `carrying`, `holding`, `pushing`, `driving`, `stationary`, `other`), and closed `closed_relations` (`HOLDING`, `CARRYING`, `SITTING_ON`, `STANDING_NEAR`, `WALKING_WITH`, `FOLLOWING`, `LOADING`, `OPERATING`, `FACING`, `OTHER_NONE`).
+  - **Sequential Budgeted Passes & Guards (`platform/services/inference_worker/vlm_client.py`)**:
+    - Entity pass processes up to `vlm_entity_cap=12` tracks sorted by `frame_count * bbox_area`, extracts JSON `{object, action, held_object (<=3 words), clothing_color}`, detects disagreement with `detector_class`/`label`, and attaches VLM properties side-by-side (`vlm_action`, `vlm_held_object`, `vlm_clothing_color`, `vlm_disagrees`) without overwriting YOLOX/SigLIP labels.
+    - Keyframe pass selects up to `vlm_keyframe_cap=8` frames combining evenly spaced samples and L1 scene-change peaks (`select_keyframes_and_scene_changes()`).
+    - Relation pass annotates up to `4` multi-entity keyframes (`>= 2` tracked boxes with track IDs drawn), parses strict JSON via `parse_relation_json_response()` (rejecting unparseable JSON, unknown IDs, unknown relations, and self-edges), and verifies each edge against normalized box geometry (`verify_vlm_edge_geometry`: `edge_gap <= 0.14` or `center_dist <= 0.28` or `iou > 0`).
+    - Edge provenance & rule confidence: VLM edges are stored with `edge_source="vlm_proposed"`, system-written `basis="vlm:<model>:<prompt_id>:frame@<mm:ss>"`, VLM phrase in `claim`, rule-derived confidence (`0.48` if geometry-consistent else `0.18`, `+ 0.08` per additional consistent frame, capped at `0.85`), and distinct aggregation grouping by `(src_id, rel_type, dst_id, edge_source)` in `domain_agents.aggregate_pair_edges`.
+    - Hard time budget (`time_budget_s=180.0`): stops cleanly when exhausted and explicitly marks unvisited entities/keyframes `"not_processed"` while reporting `"VLM step: i of n"` progress.
+  - **Worker Integration (`platform/services/inference_worker/worker.py`)**: Executes `run_constrained_vlm_stage` prior to fingerprinting/clip-annotation and folds `proposed_edges` into `all_edges`.
+- **Alternatives considered**: Running VLM asynchronously in parallel threads or trusting raw free-form relation sentences; rejected to respect single-GPU VRAM/thermal limits (`GTX 1650`) and eliminate ungrounded or identity-inventing edges.
+- **Reasoning**: Closed vocabularies, strict JSON/ID checks, box-geometry verification, and system-generated `basis` keep the semantic layer inspectable and non-destructive.
+- **Code/files affected**: `catalog/schemas/vlm-prompts.schema.json`, `platform/registry/vlm_prompts.yaml`, `platform/libs/argus_common/schemas.py`, `platform/services/inference_worker/{vlm_client,domain_agents,worker}.py`, `docs/decisions.md`.
+- **Consequences and risks**: VLM-proposed edges must be filtered in UI by `edge_source` and default-hidden when `geometry_consistent=False` (implemented in Item 3). Legacy v0.8.0 unit assertions checking `len(keyframes) == 3` or `"VLM: server unreachable"` need updating to v0.9.0 caps/status strings.
+- **Revisit trigger**: Adding multi-GPU batching or changing the closed relation vocabulary.
+- **Source**: User v0.9.0 Hybrid VLM Spec (Item 2)

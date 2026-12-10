@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Argus Constrained Local VLM Prompt Registry",
+  "title": "Argus Hybrid Local VLM Prompt Registry",
   "type": "object",
   "required": ["schema_version", "prompts"],
   "additionalProperties": false,
@@ -27,13 +27,23 @@
         "additionalProperties": false,
         "properties": {
           "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,64}$"},
-          "target": {"type": "string", "enum": ["keyframe", "entity_crop"]},
-          "max_tokens": {"type": "integer", "minimum": 4, "maximum": 96},
-          "max_sentences": {"type": "integer", "minimum": 1, "maximum": 3},
-          "max_words": {"type": "integer", "minimum": 2, "maximum": 80},
-          "max_chars": {"type": "integer", "minimum": 16, "maximum": 400},
-          "text": {"type": "string", "minLength": 10, "maxLength": 400},
-          "notes": {"type": "string", "maxLength": 300}
+          "target": {"type": "string", "enum": ["keyframe", "entity_crop", "relation_frame"]},
+          "max_tokens": {"type": "integer", "minimum": 4, "maximum": 256},
+          "max_sentences": {"type": "integer", "minimum": 1, "maximum": 4},
+          "max_words": {"type": "integer", "minimum": 2, "maximum": 120},
+          "max_chars": {"type": "integer", "minimum": 16, "maximum": 800},
+          "text": {"type": "string", "minLength": 10, "maxLength": 800},
+          "closed_actions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 2, "maxLength": 32}
+          },
+          "closed_relations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,32}$"}
+          },
+          "notes": {"type": "string", "maxLength": 400}
         }
       }
     }
