@@ -92,6 +92,7 @@ def test_styles_css_tokens_meet_wcag_aa():
             ("--edge-strong", bg),
             ("--edge-moderate", bg),
             ("--edge-weak", bg),
+            ("--warn", bg),
             ("--border-strong", panel),
         ]
         for fg_key, surf in graphic_checks:

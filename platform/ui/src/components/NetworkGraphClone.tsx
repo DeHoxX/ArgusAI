@@ -74,10 +74,26 @@ export interface GraphEdge {
   source_system: string;
   clip_uri: string;
   frame_offset_ms: number;
+  edge_source?: "geometry" | "domain_agent" | "vlm_proposed" | string;
+  claim?: string;
+  geometry_consistent?: boolean | null;
+  geometry_verification_detail?: string;
   is_cross_run?: boolean;
   sensitivity?: string;
   badge_text?: string;
   evidence?: CrossRunEvidence;
+}
+
+type EdgeSourceKey = "geometry" | "domain_agent" | "vlm_proposed";
+
+function getEdgeSource(e: GraphEdge): EdgeSourceKey {
+  if (e.edge_source === "vlm_proposed" || e.basis_type === "semantic" || e.source_system?.startsWith("vlm:")) {
+    return "vlm_proposed";
+  }
+  if (e.edge_source === "domain_agent" || e.source_system?.startsWith("agent:")) {
+    return "domain_agent";
+  }
+  return "geometry";
 }
 
 export interface AggregatedGraphEdge extends GraphEdge {
@@ -300,6 +316,8 @@ export default function NetworkGraphClone({
   const [hiddenConceptTypes, setHiddenConceptTypes] = useState<Record<string, boolean>>({});
   const [hiddenRunIds, setHiddenRunIds] = useState<Record<string, boolean>>({});
   const [hiddenRelTypes, setHiddenRelTypes] = useState<Record<string, boolean>>({});
+  const [edgeSourceFilter, setEdgeSourceFilter] = useState<"all" | EdgeSourceKey>("all");
+  const [showVlmInconsistent, setShowVlmInconsistent] = useState(false);
   const [colorBy, setColorBy] = useState<ColorByMode>(mode === "context_map" ? "category" : "relationship");
   const initialStrength = defaultMinStrength ?? (mode === "context_map" ? 0.58 : edges.length > 100 ? 0.55 : 0.0);
   const [minStrength, setMinStrength] = useState(initialStrength);
@@ -347,10 +365,23 @@ export default function NetworkGraphClone({
       .sort((a, b) => b.count - a.count || a.rel_type.localeCompare(b.rel_type));
   }, [edges, isLightTheme]);
 
+  const presentEdgeSources = useMemo(() => {
+    const counts: Record<EdgeSourceKey, number> = { geometry: 0, domain_agent: 0, vlm_proposed: 0 };
+    let inconsistentVlm = 0;
+    for (const e of edges) {
+      const s = getEdgeSource(e);
+      counts[s] += 1;
+      if (s === "vlm_proposed" && e.geometry_consistent === false) inconsistentVlm += 1;
+    }
+    return { counts, hasVlm: counts.vlm_proposed > 0, inconsistentVlm };
+  }, [edges]);
+
   useEffect(() => {
     setHiddenRelTypes({});
     setHiddenConceptTypes({});
     setHiddenRunIds({});
+    setEdgeSourceFilter("all");
+    setShowVlmInconsistent(false);
     setSelectedNodeId(null);
     setSelectedEdge(null);
     setEgoMode(false);
@@ -412,6 +443,9 @@ export default function NetworkGraphClone({
     const baseEdges = edges.filter((e) => {
       if (!visibleNodesById.has(e.src_id) || !visibleNodesById.has(e.dst_id)) return false;
       if (!showSensitiveConcepts && e.sensitivity === "sensitive") return false;
+      const srcKind = getEdgeSource(e);
+      if (srcKind === "vlm_proposed" && e.geometry_consistent === false && !showVlmInconsistent) return false;
+      if (edgeSourceFilter !== "all" && srcKind !== edgeSourceFilter) return false;
       if (hiddenRelTypes[e.rel_type]) return false;
       // In Context Map mode, structural APPEARED_IN / SHARES_CONCEPT stay visible unless toggled, while cross-run edges honor minStrength slider
       if (mode === "context_map") {
@@ -426,7 +460,8 @@ export default function NetworkGraphClone({
     if (aggregateByPair) {
       const byPair = new Map<string, GraphEdge[]>();
       for (const e of baseEdges) {
-        const key = e.src_id < e.dst_id ? `${e.src_id}|${e.dst_id}` : `${e.dst_id}|${e.src_id}`;
+        const srcBucket = getEdgeSource(e) === "vlm_proposed" ? "vlm" : "sys";
+        const key = e.src_id < e.dst_id ? `${e.src_id}|${e.dst_id}|${srcBucket}` : `${e.dst_id}|${e.src_id}|${srcBucket}`;
         if (!byPair.has(key)) byPair.set(key, []);
         byPair.get(key)!.push(e);
       }
@@ -495,7 +530,7 @@ export default function NetworkGraphClone({
       maxDegree: maxDeg,
       adjacency: adj,
     };
-  }, [nodes, edges, activeCategories, hiddenRelTypes, hiddenConceptTypes, hiddenRunIds, showSensitiveConcepts, mode, minStrength, aggregateByPair, minConnections, egoMode, selectedNodeId, hopDepth]);
+  }, [nodes, edges, activeCategories, hiddenRelTypes, hiddenConceptTypes, hiddenRunIds, showSensitiveConcepts, showVlmInconsistent, edgeSourceFilter, mode, minStrength, aggregateByPair, minConnections, egoMode, selectedNodeId, hopDepth]);
 
   const selectedNode = useMemo(
     () => filteredNodes.find((n) => n.node_id === selectedNodeId) || nodes.find((n) => n.node_id === selectedNodeId) || null,
@@ -562,6 +597,7 @@ export default function NetworkGraphClone({
     if (!svgEl) return;
     const svg = d3.select(svgEl);
     svg.selectAll("*").remove();
+    svg.attr("data-layout-settled", "false");
 
     const width = svgEl.clientWidth || 860;
     const height = svgEl.clientHeight || 560;
@@ -660,7 +696,7 @@ export default function NetworkGraphClone({
       .attr("stroke", (d) =>
         pathResult?.edges.has(d.raw.edge_id)
           ? tcInit.gold
-          : d.raw.basis_type === "semantic"
+          : getEdgeSource(d.raw) === "vlm_proposed"
             ? tcInit.warn
             : colorBy === "relationship"
               ? relTypeColor(d.raw.rel_type, isLightTheme)
@@ -668,7 +704,7 @@ export default function NetworkGraphClone({
                 ? tcInit.gold
                 : edgeStrokeColor(d.raw.confidence, isLightTheme)
       )
-      .attr("stroke-dasharray", (d) => (d.raw.basis_type === "semantic" ? "5,4" : null))
+      .attr("stroke-dasharray", (d) => (getEdgeSource(d.raw) === "vlm_proposed" ? "6,4" : null))
       .attr("stroke-width", (d) => {
         if (selectedEdge?.edge_id === d.raw.edge_id || pathResult?.edges.has(d.raw.edge_id)) return 3.8;
         if (activeTimeSec != null && isEdgeActiveAtTime(d.raw)) return 3.0;
@@ -699,15 +735,25 @@ export default function NetworkGraphClone({
           ? d.raw.combinedRelations
           : [d.raw];
         const titleRels = Array.from(new Set(rels.map((r) => r.relation))).join(" + ");
+        const isVlm = getEdgeSource(d.raw) === "vlm_proposed";
+        const hoverLines = isVlm
+          ? [
+              `VLM-proposed (${d.raw.geometry_consistent === false ? "geometry-inconsistent" : "geometry-consistent"})`,
+              d.raw.claim ? `Model claim: ${d.raw.claim}` : `Relation: ${d.raw.relation}`,
+              `Basis: ${d.raw.basis}`,
+              `Rule confidence: ${(d.raw.confidence * 100).toFixed(0)}%`,
+              "Click line to inspect clip & verification",
+            ]
+          : [
+              `Why: ${d.raw.basis}`,
+              rels.length > 1 ? `${rels.length} combined relation types · max conf ${(d.raw.confidence * 100).toFixed(0)}%` : `Confidence: ${(d.raw.confidence * 100).toFixed(0)}%`,
+              "Click line to inspect clip evidence",
+            ];
         setHoverInfo({
           x: event.clientX + 12,
           y: event.clientY + 12,
           title: `${titleRels} (${strengthTier(d.raw.confidence)})`,
-          lines: [
-            `Why: ${d.raw.basis}`,
-            rels.length > 1 ? `${rels.length} combined relation types · max conf ${(d.raw.confidence * 100).toFixed(0)}%` : `Confidence: ${(d.raw.confidence * 100).toFixed(0)}%`,
-            "Click line to inspect clip evidence",
-          ],
+          lines: hoverLines,
         });
       })
       .on("mouseleave", () => setHoverInfo(null))
@@ -808,17 +854,26 @@ export default function NetworkGraphClone({
         const detCls = typeof props.detector_class === "string" ? props.detector_class : "";
         const prov = typeof props.label_provenance === "string" ? props.label_provenance : `detector: ${d.source_agent}`;
         const clsStr = String(props.class || categoryMeta[classifyNode(d)].label);
+        const vlmAct = typeof props.vlm_action === "string" ? props.vlm_action : "";
+        const vlmHeld = typeof props.vlm_held_object === "string" ? props.vlm_held_object : "";
+        const vlmDis = Boolean(props.vlm_disagrees);
+        const entLines = [
+          `Class: ${clsStr}${detCls && detCls !== clsStr ? ` (detector: ${detCls})` : ""}${mot ? ` (${mot})` : ""}`,
+          `Provenance: ${prov}`,
+        ];
+        if (vlmAct || vlmHeld) {
+          entLines.push(`VLM-described: ${vlmAct || "seen"}${vlmHeld ? `, held: ${vlmHeld}` : ""}${vlmDis ? " [disagrees]" : ""}`);
+        }
+        entLines.push(
+          fs && ls ? `Seen: ${fs}–${ls} (${dur})` : `Connections: ${d.degree ?? 0}`,
+          `Connections: ${d.degree ?? 0} | Avg conf: ${Math.round(d.confidence * 100)}%`,
+          "Click for details · Double-click to focus network",
+        );
         setHoverInfo({
           x: event.clientX + 12,
           y: event.clientY + 12,
           title: shortNodeLabel(d),
-          lines: [
-            `Class: ${clsStr}${detCls && detCls !== clsStr ? ` (detector: ${detCls})` : ""}${mot ? ` (${mot})` : ""}`,
-            `Provenance: ${prov}`,
-            fs && ls ? `Seen: ${fs}–${ls} (${dur})` : `Connections: ${d.degree ?? 0}`,
-            `Connections: ${d.degree ?? 0} | Avg conf: ${Math.round(d.confidence * 100)}%`,
-            "Click for details · Double-click to focus network",
-          ],
+          lines: entLines,
         });
       })
       .on("mouseleave", () => setHoverInfo(null))
@@ -875,8 +930,10 @@ export default function NetworkGraphClone({
       .style("pointer-events", "none");
 
     const isSmallGraph = simNodes.length <= 12;
+    let settledEmitted = false;
     const simulation = d3
       .forceSimulation<SimNode>(simNodes)
+      .alphaDecay(0.035)
       .force(
         "link",
         d3
@@ -890,6 +947,10 @@ export default function NetworkGraphClone({
       .force("collide", d3.forceCollide<SimNode>((d) => nodeRadius(d) + (isSmallGraph ? 22 : 9)));
 
     simulation.on("tick", () => {
+      if (!settledEmitted && simulation.alpha() < 0.06) {
+        settledEmitted = true;
+        svg.attr("data-layout-settled", "true");
+      }
       const linkPath = (d: SimLink) => {
         const s = d.source as SimNode;
         const t = d.target as SimNode;
@@ -971,6 +1032,11 @@ export default function NetworkGraphClone({
       }
     });
 
+    simulation.on("end", () => {
+      settledEmitted = true;
+      svg.attr("data-layout-settled", "true");
+    });
+
     svg.on("click", () => {
       setSelectedEdge(null);
       if (pathFindingFrom) setPathFindingFrom(null);
@@ -992,7 +1058,7 @@ export default function NetworkGraphClone({
       .attr("stroke", (d) => {
         if (!d || !d.raw) return tc.mutedEdge;
         if (pathResult?.edges.has(d.raw.edge_id)) return tc.gold;
-        if (d.raw.basis_type === "semantic") return tc.warn;
+        if (getEdgeSource(d.raw) === "vlm_proposed") return tc.warn;
         if (colorBy === "relationship") return relTypeColor(d.raw.rel_type, isLightTheme);
         return edgeStrokeColor(d.raw.confidence, isLightTheme);
       });
@@ -1199,7 +1265,50 @@ export default function NetworkGraphClone({
                 <span className="ng-leg-item" data-testid="legend-shape-entity" title="Tracked Entity">● Entity</span>
               </>
             )}
+            {presentEdgeSources.hasVlm && (
+              <span className="ng-leg-item" data-testid="legend-vlm-edge" title="VLM-proposed edge (dashed amber)">
+                <span style={{ width: 16, borderTop: "2px dashed var(--warn)", display: "inline-block" }} /> VLM-proposed
+              </span>
+            )}
           </div>
+
+          {mode === "run" && edges.length > 0 && (
+            <div className="ng-seg" data-testid="edge-source-filter-pills" role="group" aria-label="Filter by edge source">
+              {(
+                [
+                  ["all", `All (${edges.length})`],
+                  ["geometry", `Geometry (${presentEdgeSources.counts.geometry})`],
+                  ...(presentEdgeSources.counts.domain_agent > 0 ? [["domain_agent", `Agents (${presentEdgeSources.counts.domain_agent})`]] : []),
+                  ["vlm_proposed", `VLM-proposed (${presentEdgeSources.counts.vlm_proposed})`],
+                ] as ["all" | EdgeSourceKey, string][]
+              ).map(([srcKey, lbl]) => (
+                <button
+                  key={srcKey}
+                  type="button"
+                  data-testid={`edge-source-${srcKey}`}
+                  className={edgeSourceFilter === srcKey ? "active" : ""}
+                  onClick={() => setEdgeSourceFilter(srcKey)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {presentEdgeSources.hasVlm && (
+            <label
+              data-testid="toggle-vlm-inconsistent"
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)", cursor: "pointer" }}
+              title="Edges proposed by SmolVLM2-500M that failed box proximity check"
+            >
+              <input
+                type="checkbox"
+                checked={showVlmInconsistent}
+                onChange={(e) => setShowVlmInconsistent(e.target.checked)}
+              />
+              <span>Show VLM-inconsistent ({presentEdgeSources.inconsistentVlm})</span>
+            </label>
+          )}
 
           {mode === "context_map" && onToggleSensitiveConcepts && (
             <label
@@ -1405,6 +1514,11 @@ export default function NetworkGraphClone({
           const motionState = typeof props.motion_state === "string" ? props.motion_state : "";
           const frameCount = typeof props.frame_count === "number" ? props.frame_count : null;
           const vlmDesc = typeof props.vlm_description === "string" ? props.vlm_description : "";
+          const vlmObject = typeof props.vlm_object === "string" ? props.vlm_object : "";
+          const vlmAction = typeof props.vlm_action === "string" ? props.vlm_action : "";
+          const vlmHeld = typeof props.vlm_held_object === "string" ? props.vlm_held_object : "";
+          const vlmColor = typeof props.vlm_clothing_color === "string" ? props.vlm_clothing_color : "";
+          const vlmDisagrees = Boolean(props.vlm_disagrees);
           const vlmBadge = typeof props.vlm_badge_label === "string" ? props.vlm_badge_label : "VLM-described (SmolVLM2-500M)";
           const vlmLatencyMs = typeof props.vlm_latency_ms === "number" ? props.vlm_latency_ms : null;
           const vlmStatus = typeof props.vlm_status === "string" ? props.vlm_status : "";
@@ -1456,21 +1570,38 @@ export default function NetworkGraphClone({
               </div>
             )}
 
-            {(vlmDesc || (vlmStatus && vlmStatus !== "skipped")) && (
+            {(vlmDesc || vlmAction || vlmHeld || vlmColor || (vlmStatus && vlmStatus !== "skipped")) && (
               <div
                 data-testid="flashcard-vlm-box"
                 className="vlm-section"
-                title={vlmLatencyMs != null ? `VLM inference latency: ${vlmLatencyMs} ms` : "Optional local VLM"}
+                title={vlmLatencyMs != null ? `VLM inference latency: ${vlmLatencyMs} ms` : "Local VLM"}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                  <span className="vlm-badge">{vlmBadge}</span>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <span className="vlm-badge">{vlmBadge}</span>
+                    {vlmDisagrees && (
+                      <span className="badge unverified" data-testid="flashcard-vlm-disagrees">disagrees</span>
+                    )}
+                  </div>
                   {vlmLatencyMs != null && (
                     <span style={{ fontSize: 11, color: "var(--muted)" }}>{Math.round(vlmLatencyMs)} ms</span>
                   )}
                 </div>
                 <div style={{ fontSize: 12.5 }}>
-                  {vlmDesc ? vlmDesc : `VLM failed for this item (${vlmStatus || "unavailable"})`}
+                  {vlmStatus === "not_processed"
+                    ? "not processed (time budget reached)"
+                    : vlmDesc
+                    ? vlmDesc
+                    : `VLM failed for this item (${vlmStatus || "unavailable"})`}
                 </div>
+                {(vlmObject || vlmAction || vlmHeld || vlmColor) && (
+                  <div style={{ fontSize: 11, color: "var(--muted)", display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {vlmObject && <span>Object: <code>{vlmObject}</code></span>}
+                    {vlmAction && <span>Action: <code>{vlmAction}</code></span>}
+                    {vlmHeld && <span>Held: <code>{vlmHeld}</code></span>}
+                    {vlmColor && <span>Color: <code>{vlmColor}</code></span>}
+                  </div>
+                )}
                 <div style={{ fontSize: 11, color: "var(--muted)" }}>
                   Detector/SigLIP label: <code>{shortNodeLabel(selectedNode)}</code> (system facts unchanged)
                 </div>
@@ -1555,7 +1686,7 @@ export default function NetworkGraphClone({
                   </div>
                 );
               }
-              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score", "trajectory", "members", "motion", "appearance", "relations", "concept_scores", "run_concepts", "class_counts", "clip_uri"]);
+              const skipKeys = new Set(["run_id", "first_seen_sec", "last_seen_sec", "duration_sec", "frame_count", "motion_state", "avg_confidence", "max_confidence", "thumbnail_uri", "detector_model", "detector_class", "label_provenance", "relabel_score", "trajectory", "members", "motion", "appearance", "relations", "concept_scores", "run_concepts", "class_counts", "clip_uri", "vlm_badge_label", "vlm_description", "vlm_object", "vlm_action", "vlm_held_object", "vlm_clothing_color", "vlm_disagrees", "vlm_latency_ms", "vlm_status"]);
               const domAttrs = Object.entries(props).filter(([k, v]) => !skipKeys.has(k) && v !== null && v !== undefined && v !== "");
               if (domAttrs.length === 0) return null;
               return (
@@ -1632,6 +1763,16 @@ export default function NetworkGraphClone({
                     </div>
                     <div style={{ fontSize: 11, color: "var(--muted)", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                       <span className="badge" style={{ padding: "1px 6px", fontSize: 10 }}>{edge.rel_type}</span>
+                      {getEdgeSource(edge) === "vlm_proposed" && (
+                        <>
+                          <span className="badge" style={{ padding: "1px 6px", fontSize: 10, borderColor: "var(--warn)", color: "var(--warn)" }}>
+                            VLM-proposed
+                          </span>
+                          <span className={`badge ${edge.geometry_consistent === false ? "unverified" : ""}`} style={{ padding: "1px 6px", fontSize: 10 }}>
+                            {edge.geometry_consistent === false ? "geometry-inconsistent" : "geometry-consistent"}
+                          </span>
+                        </>
+                      )}
                       {edge.is_cross_run && (
                         <span className="badge" style={{ padding: "1px 6px", fontSize: 10, borderColor: "var(--gold)", color: "var(--gold)" }}>
                           Cross-Video
@@ -1692,6 +1833,19 @@ export default function NetworkGraphClone({
                 </strong>
                 <button className="ghost" style={{ padding: "2px 7px" }} onClick={() => setSelectedEdge(null)}>×</button>
               </div>
+              {getEdgeSource(selectedEdge) === "vlm_proposed" && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                  <span className="badge" data-testid="edge-vlm-badge" style={{ borderColor: "var(--warn)", color: "var(--warn)" }}>
+                    VLM-proposed (SmolVLM2-500M)
+                  </span>
+                  <span
+                    className={`badge ${selectedEdge.geometry_consistent === false ? "unverified" : ""}`}
+                    data-testid="edge-consistency-badge"
+                  >
+                    {selectedEdge.geometry_consistent === false ? "geometry-inconsistent" : "geometry-consistent"}
+                  </span>
+                </div>
+              )}
               {selectedEdge.badge_text && (
                 <div style={{ marginBottom: 6 }}>
                   <span className="badge unverified">{selectedEdge.badge_text}</span>
@@ -1707,6 +1861,9 @@ export default function NetworkGraphClone({
                       <div>
                         <strong>{cr.rel_type}</strong> ({strengthTier(cr.confidence)} · {(cr.confidence * 100).toFixed(0)}%) · {((cr.frame_offset_ms || 0) / 1000).toFixed(1)}s
                       </div>
+                      {cr.claim && (
+                        <div style={{ marginTop: 2 }}>Model claim: <span>{cr.claim}</span></div>
+                      )}
                       <div style={{ color: "var(--muted)", marginTop: 2 }}>
                         Why: <code>{cr.basis}</code>
                       </div>
@@ -1723,9 +1880,19 @@ export default function NetworkGraphClone({
                       </span>
                     )}
                   </div>
+                  {getEdgeSource(selectedEdge) === "vlm_proposed" && (
+                    <div style={{ fontSize: 12, marginBottom: 4 }} data-testid="edge-model-claim">
+                      Model claim: <span>{selectedEdge.claim || selectedEdge.relation}</span>
+                    </div>
+                  )}
                   <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
                     Why: <code>{selectedEdge.basis}</code>
                   </div>
+                  {selectedEdge.geometry_verification_detail && (
+                    <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>
+                      Rule check: <code>{selectedEdge.geometry_verification_detail}</code> · Confidence from rule consistency + multi-frame agreement (not model accuracy).
+                    </div>
+                  )}
                 </>
               )}
 

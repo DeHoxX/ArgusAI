@@ -1315,3 +1315,24 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: VLM-proposed edges must be filtered in UI by `edge_source` and default-hidden when `geometry_consistent=False` (implemented in Item 3). Legacy v0.8.0 unit assertions checking `len(keyframes) == 3` or `"VLM: server unreachable"` need updating to v0.9.0 caps/status strings.
 - **Revisit trigger**: Adding multi-GPU batching or changing the closed relation vocabulary.
 - **Source**: User v0.9.0 Hybrid VLM Spec (Item 2)
+
+
+## D-080 — VLM-Proposed Dashed Edges, Model Claim Separation, Verification Toggles & Scene Narrative Block
+- **Date**: 2026-12-10
+- **Phase**: v0.9.0 VLM Semantic Engine — Hybrid (Item 3)
+- **Status**: accepted
+- **Context**: With VLM passes producing structured entity attributes and closed-vocabulary relation proposals, the UI and graph must surface VLM edges, claims, disagreements, and narrative captions transparently without ever letting model output alter geometry edges, `summary_text`, or authoritative entity labels.
+- **Decision**:
+  - **VLM Edge Rendering & Distinct Pair Aggregation (`platform/ui/src/components/NetworkGraphClone.tsx`)**: Rendered `edge_source="vlm_proposed"` edges as dashed amber strokes (`var(--warn)` via `tc.warn`, `stroke-dasharray="6,4"`, WCAG AA verified in `test_theme_wcag.py`), and separated `"vlm"` vs `"sys"` buckets in `aggregateByPair` so VLM edges never replace or merge with deterministic geometry edges.
+  - **Verification Filter & Edge Source Chips**: Added `Show VLM-inconsistent` checkbox (default `false`, hiding `geometry_consistent === false` VLM proposals by default) and `All` / `Geometry` / `Agents` / `VLM-proposed` filter chips (`edge-source-filter-pills`).
+  - **Inspector & Flash Card Provenance**:
+    - Edge inspector & connection list show `VLM-proposed (SmolVLM2-500M)` badge, `geometry-consistent` / `geometry-inconsistent` badge, separate `Model claim:` (`edge.claim`), system-written `basis` (`vlm:<model>:<prompt_id>:frame@<mm:ss>`), rule check distances, and an explicit note that confidence comes from rule verification and multi-frame agreement (not accuracy).
+    - Entity inspector (`entity-flash-card`) and hover tooltips display `Object`, `Action`, `Held`, `Clothing` color side-by-side next to the system `detector/SigLIP` label with a `disagrees` badge (`flashcard-vlm-disagrees`) when VLM and detector/SigLIP disagree.
+  - **Scene Narrative Separation (`platform/ui/src/App.tsx`)**: Renamed the Results VLM section to `"VLM Scene Narrative"` with a permanent `"model-written, may contain errors"` disclaimer badge placed below the deterministic `timeline-summary-card`, plus budget exhaustion and proposed/inconsistent counts.
+  - **Deterministic Layout Settled Signal**: Exposed `data-layout-settled="false|true"` on `<svg>` (transitions on D3 `alpha < 0.06` or `simulation.on("end")`) so automated UI tests can issue real mouse clicks without timing sleeps.
+- **Alternatives considered**: Merging VLM claims directly into existing edge `basis` or showing `geometry-inconsistent` edges by default; rejected to keep system geometry verifiable and prevent graph clutter.
+- **Reasoning**: Clear visual separation (`dashed amber`, `model claim` vs system `basis`, `model-written, may contain errors`) lets users benefit from semantic VLM context without mistaking model proposals for deterministic measurements.
+- **Code/files affected**: `platform/ui/src/components/NetworkGraphClone.tsx`, `platform/ui/src/App.tsx`, `platform/services/gateway/app.py`, `tests/unit/test_theme_wcag.py`, `docs/decisions.md`.
+- **Consequences and risks**: Built bundle size checked at `NetworkGraphClone-pBtk9h88.js` (`115.62 kB`), `index-BY29Qofw.js` (`178.56 kB`); requires E2E Playwright verification in Item 6.
+- **Revisit trigger**: Introducing additional edge providers or confidence calibration changes.
+- **Source**: User v0.9.0 Hybrid VLM Spec (Item 3)

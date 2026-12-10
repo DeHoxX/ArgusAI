@@ -123,8 +123,28 @@ interface VlmEntityItem {
   status: string;
   raw_text: string;
   sanitized_text: string;
+  object?: string;
+  action?: string;
+  held_object?: string;
+  clothing_color?: string;
+  disagrees?: boolean;
   reject_reason: string;
   latency_ms: number;
+}
+
+interface VlmProposedRelationSummary {
+  edge_id: string;
+  src_track_id: string;
+  dst_track_id: string;
+  relation: string;
+  claim: string;
+  basis: string;
+  confidence: number;
+  geometry_consistent: boolean;
+  verification_detail: string;
+  frame_index: number;
+  t_sec: number;
+  supporting_frames: number;
 }
 
 interface VlmReportPayload {
@@ -135,6 +155,10 @@ interface VlmReportPayload {
   error?: string;
   keyframes?: VlmKeyframeItem[];
   entities?: Record<string, VlmEntityItem>;
+  proposed_relations?: VlmProposedRelationSummary[];
+  rejected_relations?: { frame_index: number; relation?: string; reason: string; raw_text?: string }[];
+  budget_exhausted?: boolean;
+  time_budget_s?: number;
   total_latency_ms?: number;
 }
 
@@ -696,7 +720,7 @@ export default function App() {
               </button>
             </div>
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
-              Start the optional local llama.cpp server manually in another terminal, then click Check VLM Server:
+              Start Argus with managed VLM (<code>uv run python scripts/serve.py --with-vlm</code>) or start llama-server separately, then click Check VLM Server:
             </div>
             <code style={{ fontSize: 12, wordBreak: "break-all" }}>
               {vlmStatus.start_command || "uv run python scripts/start_vlm_server.py --port 8081"}
@@ -1062,9 +1086,12 @@ export default function App() {
                         {runResults.run.vlm_report?.enabled && (
                           <div className="card" data-testid="results-vlm-panel">
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                <strong>Optional Scene Captions &amp; Entity Descriptions</strong>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                <strong>VLM Scene Narrative</strong>
                                 <span className="vlm-badge">VLM-described ({runResults.run.vlm_report.model_name || "SmolVLM2-500M"})</span>
+                                <span className="badge unverified" data-testid="vlm-narrative-disclaimer">
+                                  model-written, may contain errors
+                                </span>
                               </div>
                               <span
                                 className="badge"
@@ -1077,17 +1104,23 @@ export default function App() {
                               </span>
                             </div>
                             <p className="help-hint" style={{ marginTop: 0 }}>
-                              Local VLM text is strictly separate from detector labels, tracker IDs, summary facts, and graph edge basis.
+                              Data-built timeline summary above uses detector/tracker facts only. VLM outputs below add optional semantic context and proposed entity relations without modifying deterministic labels or geometry edges.
                             </p>
 
+                            {runResults.run.vlm_report.budget_exhausted && (
+                              <div style={{ fontSize: 12, color: "var(--unverified-fg)", marginBottom: 8 }} data-testid="vlm-budget-notice">
+                                VLM time budget ({Math.round(runResults.run.vlm_report.time_budget_s ?? 180)}s) reached; remaining items marked not processed.
+                              </div>
+                            )}
+
                             {runResults.run.vlm_report.error && (
-                              <div style={{ fontSize: 12, color: "var(--unverified-fg)", marginBottom: 8 }}>
+                              <div style={{ fontSize: 12, color: "var(--unverified-fg)", marginBottom: 8 }} data-testid="vlm-run-error">
                                 {runResults.run.vlm_report.status_label}: {runResults.run.vlm_report.error}
                               </div>
                             )}
 
                             {(runResults.run.vlm_report.keyframes?.length || 0) > 0 && (
-                              <div style={{ display: "grid", gap: 6, marginBottom: 10 }}>
+                              <div style={{ display: "grid", gap: 6, marginBottom: 10 }} data-testid="results-vlm-keyframes">
                                 {runResults.run.vlm_report.keyframes!.map((kf) => (
                                   <div
                                     key={`kf-${kf.frame_index}`}
@@ -1102,7 +1135,11 @@ export default function App() {
                                       <span style={{ fontSize: 11, color: "var(--muted)" }}>{Math.round(kf.latency_ms)} ms</span>
                                     </div>
                                     <div style={{ fontSize: 12.5 }}>
-                                      {kf.sanitized_text ? kf.sanitized_text : `VLM failed for this item (${kf.reject_reason || kf.status})`}
+                                      {kf.status === "not_processed"
+                                        ? "not processed (time budget reached)"
+                                        : kf.sanitized_text
+                                        ? kf.sanitized_text
+                                        : `VLM failed for this item (${kf.reject_reason || kf.status})`}
                                     </div>
                                   </div>
                                 ))}
@@ -1110,7 +1147,7 @@ export default function App() {
                             )}
 
                             {Object.keys(runResults.run.vlm_report.entities || {}).length > 0 && (
-                              <div style={{ display: "grid", gap: 6 }}>
+                              <div style={{ display: "grid", gap: 6, marginBottom: 10 }}>
                                 {Object.values(runResults.run.vlm_report.entities || {}).map((ent) => (
                                   <div
                                     key={`vlm-ent-${ent.track_id}`}
@@ -1122,14 +1159,36 @@ export default function App() {
                                       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                                         <span className="badge">System: {ent.detector_label || ent.track_id}</span>
                                         <span className="vlm-badge">{ent.badge_label}</span>
+                                        {ent.disagrees && (
+                                          <span className="badge unverified" data-testid="results-vlm-disagrees">disagrees</span>
+                                        )}
                                       </div>
                                       <span style={{ fontSize: 11, color: "var(--muted)" }}>{Math.round(ent.latency_ms)} ms</span>
                                     </div>
                                     <div style={{ fontSize: 12.5 }}>
-                                      {ent.sanitized_text ? ent.sanitized_text : `VLM failed for this item (${ent.reject_reason || ent.status})`}
+                                      {ent.status === "not_processed"
+                                        ? "not processed (time budget reached)"
+                                        : ent.sanitized_text
+                                        ? ent.sanitized_text
+                                        : `VLM failed for this item (${ent.reject_reason || ent.status})`}
                                     </div>
+                                    {ent.status === "ok" && (ent.action || ent.held_object || ent.clothing_color) && (
+                                      <div style={{ fontSize: 11, color: "var(--muted)", display: "flex", gap: 10, flexWrap: "wrap" }}>
+                                        {ent.action && <span>Action: <code>{ent.action}</code></span>}
+                                        {ent.held_object && <span>Held: <code>{ent.held_object}</code></span>}
+                                        {ent.clothing_color && <span>Clothing: <code>{ent.clothing_color}</code></span>}
+                                      </div>
+                                    )}
                                   </div>
                                 ))}
+                              </div>
+                            )}
+
+                            {(runResults.run.vlm_report.proposed_relations?.length || 0) > 0 && (
+                              <div style={{ fontSize: 11.5, color: "var(--muted)" }} data-testid="results-vlm-relations-summary">
+                                VLM proposed {runResults.run.vlm_report.proposed_relations!.length} relation(s) (
+                                {runResults.run.vlm_report.proposed_relations!.filter((r) => r.geometry_consistent).length} geometry-consistent,{" "}
+                                {runResults.run.vlm_report.proposed_relations!.filter((r) => !r.geometry_consistent).length} geometry-inconsistent — hidden in graph by default).
                               </div>
                             )}
                           </div>

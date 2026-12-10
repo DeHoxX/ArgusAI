@@ -177,7 +177,7 @@ def build_runtime(
 
 
 def _get_vlm_settings(rt: ArgusRuntime) -> tuple[bool, str]:
-    """Read persisted local VLM enabled state and validated loopback URL (default OFF)."""
+    """Read persisted local VLM enabled state and validated loopback URL (default ON)."""
     enabled_raw = rt.store.get_app_setting("vlm_enabled")
     enabled = (enabled_raw.lower() == "true") if enabled_raw is not None else bool(rt.settings.vlm_enabled)
     url_raw = rt.store.get_app_setting("vlm_url") or rt.settings.vlm_url
