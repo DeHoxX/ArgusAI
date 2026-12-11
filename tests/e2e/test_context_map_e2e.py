@@ -105,12 +105,57 @@ def test_context_map_real_ui_four_clips_restart_and_delete(tmp_path: Path) -> No
             page.locator("[data-testid='cm-name-input']").fill("E2E Four Clips Map")
             page.locator("[data-testid='build-context-map-btn']").click()
 
-            # Wait for rendered Context Map graph nodes (Video + Concept + Entity)
-            page.wait_for_selector("[data-testid='graph-node'][data-node-kind='Video']", timeout=20_000)
+            # Wait for rendered structured Context Map (Videos + Class-Groups + Concepts; Entities collapsed by default)
+            page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=20_000)
             video_count = page.locator("[data-testid='graph-node'][data-node-kind='Video']").count()
             assert video_count == 4
-            assert page.locator("[data-testid='graph-node'][data-node-kind='Entity']").count() >= 4
+            assert page.locator("[data-testid='graph-node'][data-node-kind='Group']").count() >= 2
+            assert page.locator("[data-testid='graph-node'][data-node-kind='Entity']").count() == 0
             assert page.locator("[data-testid='graph-node'][data-node-kind='Concept']").count() >= 1
+            assert page.locator("path.ng-link-vis").count() <= 40
+            assert page.locator("path.ng-link-vis[data-rel-type='APPEARED_IN']").count() == 0
+
+            # Legend panel is visible, lists all 4 run swatches, and toggles cleanly
+            page.locator("[data-testid='cm-legend-panel']").wait_for(state="visible", timeout=5_000)
+            assert page.locator("[data-testid='legend-run-colors']").inner_text() != ""
+            page.locator("[data-testid='cm-legend-toggle']").click()
+            assert page.locator("[data-testid='cm-legend-panel']").count() == 0
+            page.locator("[data-testid='cm-legend-toggle']").click()
+            page.locator("[data-testid='cm-legend-panel']").wait_for(state="visible", timeout=5_000)
+
+            # Both layouts (Clustered and Side by side) settle cleanly
+            page.locator("[data-testid='cm-layout-sidebyside']").click()
+            page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=15_000)
+            assert page.locator("[data-testid='graph-node'][data-node-kind='Video']").count() == 4
+            page.locator("[data-testid='cm-layout-clustered']").click()
+            page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=15_000)
+
+            # Expand and collapse a Class-Group node with real mouse clicks + verify selection dimming (~15%)
+            first_group_shape = page.locator("[data-testid='graph-node'][data-node-kind='Group'] .ng-node-shape").first
+            first_group_shape.scroll_into_view_if_needed()
+            box_g = first_group_shape.bounding_box()
+            assert box_g is not None and box_g["width"] > 0
+            page.mouse.click(box_g["x"] + box_g["width"] / 2.0, box_g["y"] + box_g["height"] / 2.0)
+            page.wait_for_selector("[data-testid='group-members-inspector']", timeout=8_000)
+            assert page.locator("[data-testid='graph-node'][data-node-kind='Entity']").count() >= 1
+            dimmed_nodes = page.evaluate(
+                "() => Array.from(document.querySelectorAll(\"[data-testid='graph-node']\")).filter(el => parseFloat(getComputedStyle(el).opacity) <= 0.2).length"
+            )
+            assert dimmed_nodes >= 1, "Expected unconnected nodes dimmed to ~15% when a node is selected"
+
+            # Click expanded group hub again to collapse
+            first_group_id = page.locator("[data-testid='graph-node'][data-node-kind='Group']").first.get_attribute("data-node-id")
+            hub_shape = page.locator(f"[data-testid='graph-node'][data-node-id='{first_group_id}'] .ng-node-shape")
+            hub_shape.scroll_into_view_if_needed()
+            box_h = hub_shape.bounding_box()
+            assert box_h is not None
+            page.mouse.click(box_h["x"] + box_h["width"] / 2.0, box_h["y"] + box_h["height"] / 2.0)
+            page.wait_for_function("() => document.querySelectorAll(\"[data-testid='graph-node'][data-node-kind='Entity']\").length === 0", timeout=8_000)
+
+            # Expand all entities toggle reveals individual entity nodes cleanly
+            page.locator("[data-testid='cm-expand-all-toggle']").click()
+            page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=15_000)
+            assert page.locator("[data-testid='graph-node'][data-node-kind='Entity']").count() >= 4
 
             # Toggle sensitive concepts defaults OFF
             sens_cb = page.locator("[data-testid='toggle-sensitive-concepts'] input")

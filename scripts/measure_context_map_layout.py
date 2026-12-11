@@ -22,6 +22,7 @@ sys.path[:0] = [str(REPO_ROOT), str(REPO_ROOT / "platform" / "libs"), str(REPO_R
 import httpx
 import uvicorn
 from argus_common.config import ArgusSettings
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 from services.gateway.app import build_runtime, create_app
 
@@ -148,6 +149,11 @@ def _free_port() -> int:
 
 def _ensure_runs_and_maps(base_url: str) -> dict[str, str]:
     with httpx.Client(timeout=180.0) as client:
+        existing_maps = client.get(f"{base_url}/api/v1/context-maps").json()
+        map_by_name = {str(m["name"]): str(m["context_map_id"]) for m in existing_maps}
+        if all(label in map_by_name for label, _ in SCENARIOS.values()):
+            return {k: map_by_name[label] for k, (label, _) in SCENARIOS.items()}
+
         existing_runs = client.get(f"{base_url}/api/v1/runs").json()
         run_by_name = {str(r["source_name"]): str(r["run_id"]) for r in existing_runs}
 
@@ -207,7 +213,7 @@ def _ensure_runs_and_maps(base_url: str) -> dict[str, str]:
         return map_ids
 
 
-def measure_phase(phase: str) -> dict[str, Any]:
+def measure_phase(phase: str, save_screenshots: bool = False) -> dict[str, Any]:
     DB_DIR.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     settings = ArgusSettings(local_data_dir=str(DB_DIR), vlm_enabled=False)
@@ -230,14 +236,15 @@ def measure_phase(phase: str) -> dict[str, Any]:
         map_ids = _ensure_runs_and_maps(base_url)
         with sync_playwright() as p:
             browser = None
+            last_err = ""
             for ch in ("msedge", "chrome", None):
                 try:
                     browser = p.chromium.launch(channel=ch) if ch else p.chromium.launch()
                     break
-                except Exception:
-                    continue
+                except (PlaywrightError, OSError) as exc:
+                    last_err = str(exc)
             if browser is None:
-                raise RuntimeError("No Chromium browser available")
+                raise RuntimeError(f"No Chromium browser available: {last_err}")
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             console_errors: list[str] = []
             page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
@@ -245,22 +252,51 @@ def measure_phase(phase: str) -> dict[str, Any]:
             page.locator("[data-testid='tab-context-map']").click()
             page.wait_for_selector("[data-testid='context-map-builder']", timeout=10_000)
 
+            def ensure_theme(target_theme: str) -> None:
+                cur = page.evaluate("() => document.documentElement.getAttribute('data-theme') || 'dark'")
+                if cur != target_theme:
+                    page.get_by_test_id("theme-toggle-btn").click()
+                    time.sleep(0.25)
+
             page.locator("[data-testid='cm-saved-select']").wait_for(state="visible", timeout=10_000)
+            docs_dir = REPO_ROOT / "docs"
             for key, cm_id in map_ids.items():
                 page.locator("[data-testid='cm-saved-select']").select_option(cm_id)
                 time.sleep(0.4)
                 page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=20_000)
-                time.sleep(0.4)
+                time.sleep(0.35)
+                if phase == "after":
+                    ensure_theme("dark")
                 raw_m = page.evaluate(DOM_MEASURE_JS)
                 results[key] = raw_m
 
                 if phase == "after":
+                    if save_screenshots and key in {"2runs", "3runs"}:
+                        ng = page.locator("[data-testid='network-graph-clone']")
+                        ng.scroll_into_view_if_needed()
+                        ensure_theme("dark")
+                        ng.screenshot(path=str(docs_dir / f"argus-v091-contextmap-{key}-clustered-dark.png"))
+                        ensure_theme("light")
+                        results[f"{key}_clustered_light"] = page.evaluate(DOM_MEASURE_JS)
+                        ng.screenshot(path=str(docs_dir / f"argus-v091-contextmap-{key}-clustered-light.png"))
+                        ensure_theme("dark")
+
                     sb_btn = page.locator("[data-testid='cm-layout-sidebyside']")
                     if sb_btn.count() > 0:
                         sb_btn.click()
                         page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=20_000)
                         time.sleep(0.35)
+                        ensure_theme("dark")
                         results[f"{key}_sidebyside"] = page.evaluate(DOM_MEASURE_JS)
+                        if save_screenshots and key in {"2runs", "3runs"}:
+                            ng = page.locator("[data-testid='network-graph-clone']")
+                            ng.scroll_into_view_if_needed()
+                            ensure_theme("dark")
+                            ng.screenshot(path=str(docs_dir / f"argus-v091-contextmap-{key}-sidebyside-dark.png"))
+                            ensure_theme("light")
+                            results[f"{key}_sidebyside_light"] = page.evaluate(DOM_MEASURE_JS)
+                            ng.screenshot(path=str(docs_dir / f"argus-v091-contextmap-{key}-sidebyside-light.png"))
+                            ensure_theme("dark")
                         page.locator("[data-testid='cm-layout-clustered']").click()
                         page.wait_for_selector("svg.ng-canvas-svg[data-layout-settled='true']", timeout=20_000)
                         time.sleep(0.25)
@@ -282,8 +318,9 @@ def measure_phase(phase: str) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--phase", choices=["before", "after"], required=True)
+    parser.add_argument("--screenshots", action="store_true")
     args = parser.parse_args()
-    out = measure_phase(args.phase)
+    out = measure_phase(args.phase, save_screenshots=bool(args.screenshots))
     print(json.dumps({args.phase: out}, indent=2))
 
 

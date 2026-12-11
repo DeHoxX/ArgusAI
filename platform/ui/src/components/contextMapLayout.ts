@@ -51,7 +51,8 @@ export function formatShortEntityLabel(n: GraphNode): string {
 
 export function formatShortVideoLabel(n: GraphNode): string {
   const raw = (n.label || n.node_id || "").trim();
-  const base = raw.replace(/\.(mp4|webm|avi|mkv|mov)$/i, "");
+  const noExt = raw.replace(/\.(mp4|webm|avi|mkv|mov)$/i, "");
+  const base = noExt.replace(/_[0-9a-f]{8}$/i, "");
   if (base.length <= 20) return base;
   return `${base.slice(0, 17)}...`;
 }
@@ -231,7 +232,7 @@ export interface BuildDisplayGraphParams {
 }
 
 function edgeSrcKind(e: GraphEdge): "geometry" | "domain_agent" | "vlm_proposed" {
-  if (e.edge_source === "vlm_proposed" || e.basis_type === "semantic" || e.source_system?.startsWith("vlm:")) {
+  if (e.edge_source === "vlm_proposed" || e.source_system?.startsWith("vlm:")) {
     return "vlm_proposed";
   }
   if (e.edge_source === "domain_agent" || e.source_system?.startsWith("agent:")) {
@@ -717,9 +718,9 @@ export function computeStructuredContextMapLayout(params: {
     const vPos = videoAnchorByRun.get(rid) || { x: stageW * 0.5, y: stageH * 0.5 };
     const dirX = vPos.x < stageW * 0.5 ? 1 : -1;
     lcList.forEach((c, idx) => {
-      const offsetY = (idx - (lcList.length - 1) / 2) * 74;
+      const offsetY = (idx - (lcList.length - 1) / 2) * 82;
       localConceptAnchorById.set(c.node_id, {
-        x: vPos.x + dirX * 140,
+        x: vPos.x + dirX * 185,
         y: vPos.y + offsetY,
       });
     });

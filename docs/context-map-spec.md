@@ -1,6 +1,6 @@
-# Project Argus v0.9.0 — Cross-Video Context Map Specification
+# Project Argus v0.9.1 — Cross-Video Context Map Specification
 
-**Release**: `0.9.0`  
+**Release**: `0.9.1`  
 **Status**: Implemented & Verified Locally (CPU ONNX + Optional/Default Hybrid `SmolVLM2-500M` via Loopback `llama-server`, Zero Docker, Zero Cloud)
 
 ---
@@ -78,3 +78,30 @@ Evaluated strictly on `evals/context_map_pairs.yaml` honoring `evals/real_clips_
 - **Frozen `held_out` Split (`6` pairs, untouched by threshold choices)**: Indicative Precision `0.667` (`2/3`), Recall `0.667` (`2/3`) (`2 TP, 1 FP, 2 TN, 1 FN`).
 - **Sensitive Probe Audit (`person_holding_weapon_like_object`)**: `0 / 98` entities flagged across all `14` public clips (`0` false positives; *no real weapon footage is available to measure recall*).
 - **10-Second Build Scale Benchmark (`benchmark_context_map_scale`)**: Up to **`240` entities** (`8` runs × `30` entities) built in **`9.97 s`** (`5.92 MB` traced Python allocation).
+
+---
+
+## 6. Structured UI Layout & Before/After Readability Metrics (`v0.9.1`, `D-084`)
+
+Starting in `v0.9.1`, `mode="context_map"` in [`NetworkGraphClone.tsx`](../platform/ui/src/components/NetworkGraphClone.tsx) uses a dedicated structured layout pipeline ([`contextMapLayout.ts`](../platform/ui/src/components/contextMapLayout.ts)) without altering backend similarity scores, weights, or the single-run epsteinexposed.com graph clone (`mode="run"`):
+
+- **Fixed Video Anchors & Bridge Concepts**: Video nodes (`■`) are pinned deterministically (`Clustered`: left/right for 2 runs, ellipse for `3+`; `Side by side`: alternating outer video columns flanking central concepts). `2+`-run shared concepts (`◆`) sit in the central bridge zone sized by member count; single-run concepts sit near their owning video dimmed (`0.5`).
+- **Collapsible Class-Groups**: Entities default collapsed per `(run_id, class)` into `Group` circles (`●` with centered class glyphs `P`, `C`, `T`, etc., e.g. `"Car x16"`, `"Person x7"`). Clicking or double-clicking a group expands/collapses its entity ring; `"Expand all entities"` expands/collapses all groups.
+- **Aggregated Edges & `<= 40` Budget**: `APPEARED_IN` edges are omitted from permanent links (membership shown via soft dashed hulls per run and dynamic hover/selected tethers `cm-appeared-in-tether`). Collapsed entity `SHARES_CONCEPT` edges aggregate into `Video <-> Concept` edges weighted by entity count; collapsed cross-run entity similarities aggregate onto clickable `Group <-> Group` links preserving dual H.264 clip evidence & component tables. Default `minStrength` auto-calibrates (`>= 58%`) to keep drawn edges `<= 40`.
+- **Short Labels, Collision Avoidance & WCAG Run Palettes**: Entity labels strip clip filename suffixes (`"Car-3"`), appear by default only on Videos, Concepts, Class-Groups, hovered, or selected nodes (entity labels appear on hover/selection or zoom `>= 1.65`), scale font sizes cleanly with zoom, and run rectangle occlusion avoidance (`resolveVisibleLabels`). Each run receives one WCAG-AA-verified color-blind-safe accent (`RUN_PALETTE_DARK` / `RUN_PALETTE_LIGHT`) across Video square, hull, Group circle, and Entities, paired with neutral Concept diamonds (`#cbd5e1` dark / `#475569` light) and a collapsible Legend card (`cm-legend-panel`).
+
+Measured via Playwright DOM bounding-box probe ([`scripts/measure_context_map_layout.py`](../scripts/measure_context_map_layout.py)) on the exact same SQLite dataset (`evals/real_clips/`, `1440×900` viewport, `0` console errors):
+
+| Scenario | Layout / Theme | Node Overlaps (`before -> after`) | Visible Label Overlaps (`before -> after`) | Edges Drawn (`before -> after`) | Nodes Outside Viewport (`before -> after`) |
+|---|---|---:|---:|---:|---:|
+| **2 runs** (`highway-traffic.webm` + `tareno-media.mp4`, `167` raw edges) | Clustered Dark | `4 -> 0` | `34 -> 0` | `138 -> 14` | `0 -> 0` |
+| | Clustered Light | `— -> 0` | `— -> 0` | `— -> 14` | `— -> 0` |
+| | Side by side Dark | `— -> 0` | `— -> 0` | `— -> 14` | `— -> 0` |
+| | Side by side Light | `— -> 0` | `— -> 0` | `— -> 14` | `— -> 0` |
+| **3 runs** (`+ car-detection.mp4`, `200` raw edges) | Clustered Dark | `4 -> 0` | `35 -> 0` | `177 -> 18` | `0 -> 0` |
+| | Clustered Light | `— -> 0` | `— -> 0` | `— -> 18` | `— -> 0` |
+| | Side by side Dark | `— -> 0` | `— -> 0` | `— -> 18` | `— -> 0` |
+| | Side by side Light | `— -> 0` | `— -> 0` | `— -> 18` | `— -> 0` |
+| **4 runs** (`car-detection`, `highway-traffic`, `8MP-4K-Dahua`, `store-aisle`, `166` raw edges) | Clustered Dark | `4 -> 0` | `24 -> 0` | `127 -> 19` | `0 -> 0` |
+| | Side by side Dark | `— -> 0` | `— -> 0` | `— -> 19` | `— -> 0` |
+

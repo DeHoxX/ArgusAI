@@ -2,6 +2,13 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.9.1] - 2026-12-11 (Context Map Readability Redesign — UI/Layout Only)
+
+### Added & Changed
+- **Structured Deterministic Context Map Layout & Class-Groups (`D-084`)**: Scoped exclusively to `mode="context_map"` in [`contextMapLayout.ts`](platform/ui/src/components/contextMapLayout.ts) and [`NetworkGraphClone.tsx`](platform/ui/src/components/NetworkGraphClone.tsx) leaving the single-run reference clone untouched. Fixed Video anchors (`Clustered` and `Side by side` toggle), bridge zone for `2+`-run concepts vs dimmed single-run concepts, collapsed clickable/expandable `(run, class)` group hubs with centered class glyphs (`C`, `P`, `T`, etc.), `"Expand all entities"` toggle, soft per-run membership hulls, deterministic seeded `d3-force` + `forceCollide` (`radius + label half-width`), auto `fitToView`, and smooth non-restarting selection highlighting (`0.15` dimming).
+- **Edge Aggregation (`<= 40` Default Cap) & Short Collision-Free Labels (`D-084`)**: Replaced permanent `APPEARED_IN` clutter with soft hulls + hover/selected `cm-appeared-in-tether` lines; aggregated collapsed `SHARES_CONCEPT` edges onto `Video <-> Concept` (thickness proportional to linked entity count) and cross-run similarity edges onto clickable `Group <-> Group` links retaining dual H.264 video evidence; added auto `Min strength` calibration keeping default drawn edges `<= 40`; shortened labels (`"Car-3"`) and added greedy screen-space label collision avoidance (`resolveVisibleLabels`) + zoom-scaled font sizing.
+- **Color-Blind-Safe Per-Run Palettes, Collapsible Legend & Objective Verification (`D-084`, `D-085`)**: Added WCAG-AA-verified Okabe-Ito-inspired run palettes (`test_theme_wcag.py`), neutral Concept diamonds, collapsible Legend (`cm-legend-panel`), [`scripts/measure_context_map_layout.py`](scripts/measure_context_map_layout.py) reducing `2runs`/`3runs`/`4runs` DOM node overlaps `4 -> 0`, visible label overlaps `24–35 -> 0`, and drawn edges `127–177 -> 14–19` across 8 saved screenshots (`docs/argus-v091-contextmap-*.png`), plus unit tests ([`test_context_map_layout.py`](tests/unit/test_context_map_layout.py)) and updated E2E coverage ([`test_context_map_e2e.py`](tests/e2e/test_context_map_e2e.py)).
+
 ## [0.9.0] - 2026-12-10 (Hybrid Semantic VLM Layer — SmolVLM2-500M via `llama-server`)
 
 ### Added & Changed

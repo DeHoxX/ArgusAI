@@ -1410,3 +1410,21 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Source**: User v0.9.1 Context Map Readability Spec (Items 1–5)
 
 
+## D-085 — Objective Before/After Layout Verification, Unit/E2E Gates & `v0.9.1` Release Packaging
+- **Date**: 2026-12-11
+- **Phase**: v0.9.1 Context Map Readability Redesign (Item 6)
+- **Status**: accepted
+- **Context**: Objective DOM verification (`scripts/measure_context_map_layout.py` across `2runs`, `3runs`, and `4runs` real-clip maps), TypeScript logic verification (`tests/unit/test_context_map_layout.py`), expanded WCAG AA palette checks (`tests/unit/test_theme_wcag.py`), updated Playwright E2E coverage (`tests/e2e/test_context_map_e2e.py`), and `v0.9.1` release artifacts (`pyproject.toml`, `platform/ui/package.json`, `sbom-0.9.1.cdx.json`, `releases/v0.9.1-manifest.json`) are needed with final E2E/unit verification run AFTER all version and metadata edits.
+- **Decision**:
+  - **UI-Level Unit & WCAG Coverage**: Added [`tests/unit/test_context_map_layout.py`](tests/unit/test_context_map_layout.py) bundling `contextMapLayout.ts` via `esbuild` under Node to assert exact `SHARES_CONCEPT` count conservation (`18 -> 18` collapsed and partially expanded), `APPEARED_IN` omission, `<= 40` default edge capping (`computeDefaultMinStrength` & `enforceDefaultCap`), short labels, and deterministic coordinates; extended [`tests/unit/test_theme_wcag.py`](tests/unit/test_theme_wcag.py) to enforce `>= 3.0:1` UI contrast for `RUN_PALETTE_DARK`/`RUN_PALETTE_LIGHT` and `>= 4.5:1` text contrast for inner group glyphs and Concept neutral accents.
+  - **Before/After Screenshots & Metrics (`docs/argus-v091-contextmap-*.png`, `docs/context-map-spec.md`)**: Recorded `node_overlaps: 4 -> 0`, `visible_label_overlaps: 34/35/24 -> 0`, `edges_drawn: 138/177/127 -> 14/18/19`, and `nodes_outside_viewport: 0` across `2runs`, `3runs`, and `4runs` (`Clustered` and `Side by side`, Dark and Light themes) with zero console errors.
+  - **Real-Mouse E2E & Release Metadata Sync**: Updated `tests/e2e/test_context_map_e2e.py` to verify collapsed `Group` nodes, `<= 40` edges, `0` `APPEARED_IN` edges, collapsible legend, `Clustered | Side by side` switching, real `page.mouse.click` group expand/collapse with `~15%` neighbor dimming, `"Expand all entities"`, dual-video cross-run evidence, and Dark/Light themes; bumped versions `0.9.0 -> 0.9.1`, regenerated `docs/sbom-0.9.1.cdx.json` + `docs/license-audit.md`, updated `README.md` / `CHANGELOG.md` / `docs/context-map-spec.md`, and prepared `releases/v0.9.1-manifest.json`.
+- **Alternatives considered**: Running DOM layout assertions against synthetic mock graphs only; rejected so metrics reflect the real multi-clip hairball reported by the user (`highway-traffic.webm` + `tareno-media.mp4`).
+- **Reasoning**: Provides reproducible quantitative before/after proof and ensures release gates run strictly after final metadata edits.
+- **Code/files affected**: `pyproject.toml`, `uv.lock`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `platform/ui/dist/*`, `scripts/{audit_licenses_and_sbom,release_manifest,measure_context_map_layout}.py`, `tests/unit/{test_context_map_layout,test_theme_wcag,test_release_and_hygiene}.py`, `tests/e2e/test_context_map_e2e.py`, `docs/{context-map-spec,license-audit,decisions}.md`, `docs/sbom-0.9.1.cdx.json`, `docs/argus-v091-contextmap-*.png`, `README.md`, `CHANGELOG.md`, `releases/v0.9.1-manifest.json`.
+- **Consequences and risks**: Any future change to `contextMapLayout.ts` palette hex values or edge caps is immediately gated by `pytest`.
+- **Revisit trigger**: Next Context Map feature or UI release.
+- **Source**: User v0.9.1 Context Map Readability Spec (Item 6)
+
+
+

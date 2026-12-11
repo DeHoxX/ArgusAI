@@ -105,7 +105,7 @@ export interface GraphEdge {
 type EdgeSourceKey = "geometry" | "domain_agent" | "vlm_proposed";
 
 function getEdgeSource(e: GraphEdge): EdgeSourceKey {
-  if (e.edge_source === "vlm_proposed" || e.basis_type === "semantic" || e.source_system?.startsWith("vlm:")) {
+  if (e.edge_source === "vlm_proposed" || e.source_system?.startsWith("vlm:")) {
     return "vlm_proposed";
   }
   if (e.edge_source === "domain_agent" || e.source_system?.startsWith("agent:")) {
