@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 STYLES_CSS = ROOT / "platform" / "ui" / "src" / "styles.css"
 GRAPH_TSX = ROOT / "platform" / "ui" / "src" / "components" / "NetworkGraphClone.tsx"
+CM_LAYOUT_TS = ROOT / "platform" / "ui" / "src" / "components" / "contextMapLayout.ts"
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -139,3 +140,35 @@ def test_graph_light_and_dark_palettes_meet_wcag_ui_contrast():
         for hx in hexes:
             ratio = _contrast(hx, dark_bg)
             assert ratio >= 3.0, f"{block_name} color {hx} vs dark bg {dark_bg} contrast {ratio:.2f} < 3.0"
+
+
+def test_context_map_run_and_concept_palettes_meet_wcag_aa():
+    css = STYLES_CSS.read_text(encoding="utf-8")
+    dark_bg = _parse_css_block(css, ":root")["--bg"]
+    light_bg = _parse_css_block(css, '[data-theme="light"]')["--bg"]
+    cm_src = CM_LAYOUT_TS.read_text(encoding="utf-8")
+
+    # Light run palette against light canvas bg (>= 3.0:1) AND white inner glyph text (>= 4.5:1)
+    m_light = re.search(r"RUN_PALETTE_LIGHT\s*=\s*\[(.*?)\];", cm_src, flags=re.DOTALL)
+    assert m_light, "Missing RUN_PALETTE_LIGHT in contextMapLayout.ts"
+    light_hexes = re.findall(r"#[0-9a-fA-F]{6}", m_light.group(1))
+    assert len(light_hexes) >= 6
+    for hx in light_hexes:
+        assert _contrast(hx, light_bg) >= 3.0, f"Light run {hx} on {light_bg} failed 3.0:1"
+        assert _contrast("#ffffff", hx) >= 4.5, f"White glyph #ffffff on light run {hx} failed 4.5:1"
+
+    # Dark run palette against dark canvas bg (>= 3.0:1) AND dark inner glyph text (>= 4.5:1)
+    m_dark = re.search(r"RUN_PALETTE_DARK\s*=\s*\[(.*?)\];", cm_src, flags=re.DOTALL)
+    assert m_dark, "Missing RUN_PALETTE_DARK in contextMapLayout.ts"
+    dark_hexes = re.findall(r"#[0-9a-fA-F]{6}", m_dark.group(1))
+    assert len(dark_hexes) >= 6
+    for hx in dark_hexes:
+        assert _contrast(hx, dark_bg) >= 3.0, f"Dark run {hx} on {dark_bg} failed 3.0:1"
+        assert _contrast("#0a0908", hx) >= 4.5, f"Dark glyph #0a0908 on dark run {hx} failed 4.5:1"
+
+    # Concept neutral accents in both themes
+    m_cd = re.search(r'CONCEPT_ACCENT_DARK\s*=\s*"(#[0-9a-fA-F]{6})"', cm_src)
+    m_cl = re.search(r'CONCEPT_ACCENT_LIGHT\s*=\s*"(#[0-9a-fA-F]{6})"', cm_src)
+    assert m_cd and m_cl
+    assert _contrast(m_cd.group(1), dark_bg) >= 4.5
+    assert _contrast(m_cl.group(1), light_bg) >= 4.5
