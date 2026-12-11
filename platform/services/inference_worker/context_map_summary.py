@@ -265,10 +265,14 @@ def build_context_map_summary(
         else:
             domain_display = domain_label
 
-        run_ents = entities_by_run.get(rid, [])
+        run_ents = sorted(entities_by_run.get(rid, []), key=lambda item: (item["canonical_class"], item["node_id"]))
         grouped: dict[tuple[str, str], dict[str, Any]] = {}
         for info in run_ents:
-            key = (info["canonical_class"], info["display_class"])
+            key = (
+                ("__unidentified__", "Object (unidentified)")
+                if info["is_unidentified"]
+                else (info["canonical_class"], info["display_class"])
+            )
             bucket = grouped.setdefault(
                 key,
                 {
@@ -279,6 +283,7 @@ def build_context_map_summary(
                     "unidentified_count": 0,
                 },
             )
+            bucket["canonical_class"] = min(bucket["canonical_class"], info["canonical_class"])
             bucket["count"] += 1
             if info["is_relabelled"]:
                 bucket["relabelled_count"] += 1
@@ -294,7 +299,7 @@ def build_context_map_summary(
             cnt = int(bucket["count"])
             target_gid = f"cm:group:{rid}:{bucket['canonical_class']}"
             if bucket["unidentified_count"] > 0 or dcls == "Object (unidentified)":
-                lbl = f"Object (unidentified) x{cnt}" if cnt > 1 else "Object (unidentified)"
+                lbl = f"Object (unidentified) x{cnt}"
             elif bucket["relabelled_count"] > 0:
                 lbl = f"{dcls} x{cnt} (relabelled)"
             else:
@@ -540,7 +545,7 @@ def build_context_map_summary(
     if len(video_entries) >= 2:
         runs_by_display_class: dict[str, set[str]] = {}
         class_group_info: dict[tuple[str, str], str] = {}
-        for info in entity_info_by_id.values():
+        for info in sorted(entity_info_by_id.values(), key=lambda x: (x["canonical_class"], x["node_id"])):
             dcls = info["display_class"]
             rid = info["run_id"]
             runs_by_display_class.setdefault(dcls, set()).add(rid)
