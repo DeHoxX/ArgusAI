@@ -172,3 +172,18 @@ def test_context_map_run_and_concept_palettes_meet_wcag_aa():
     assert m_cd and m_cl
     assert _contrast(m_cd.group(1), dark_bg) >= 4.5
     assert _contrast(m_cl.group(1), light_bg) >= 4.5
+
+
+def test_context_map_summary_card_tokens_meet_wcag_aa():
+    """Verify Summary Card text/heading/chip foreground tokens on --panel & --panel-elev in both themes."""
+    css = STYLES_CSS.read_text(encoding="utf-8")
+    assert ".cm-summary-card" in css
+    assert ".cm-summary-chip" in css
+    for theme_name, block in [("dark", _parse_css_block(css, ":root")), ("light", _parse_css_block(css, '[data-theme="light"]'))]:
+        panel = block["--panel"]
+        panel_elev = block["--panel-elev"]
+        assert _contrast(block["--text"], panel) >= 4.5, f"{theme_name} --text on --panel"
+        assert _contrast(block["--text"], panel_elev) >= 4.5, f"{theme_name} --text on --panel-elev"
+        assert _contrast(block["--muted"], panel_elev) >= 4.5, f"{theme_name} --muted on --panel-elev"
+        assert _contrast(block["--gold"], panel_elev) >= 4.5, f"{theme_name} --gold on --panel-elev"
+        assert _contrast(block["--danger"], panel) >= 4.5, f"{theme_name} --danger on --panel"

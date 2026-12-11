@@ -1443,3 +1443,18 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Summary `"Based on"` edge count excludes structural `APPEARED_IN` / `GROUP_MEMBER` edges and respects `min_strength` on both `SHARES_CONCEPT` and cross-run similarity edges so raising the slider dynamically updates both `Shared concepts` and `Strongest cross-video links`.
 - **Revisit trigger**: Adding exportable Markdown/JSON summary reports or multi-language localization in a future release.
 - **Source**: User v0.9.2 Context Map Summary Spec (Item 1)
+
+## D-087 — Collapsible Data-Built Context Map Summary UI Card & Theme Tokens (`v0.9.2` Item 2)
+- **Date**: 2026-12-11
+- **Phase**: v0.9.2 Context Map Summary (Item 2)
+- **Status**: accepted
+- **Context**: The Context Map tab needed a collapsible `"Summary"` card mirroring active graph filters without covering the collapsible Legend, filter drawers, or D3 SVG canvas, showing `"Built from map data, no model"`, `"Confidence is similarity, not accuracy"`, the `"Based on: ..."` metadata line, clickable concept/class-group focus chips, copy-to-clipboard, honest empty/error/outdated states, and WCAG AA compliance across both Obsidian Dark and Parchment Light themes.
+- **Decision**:
+  - **`ContextMapSummaryCard` Component (`platform/ui/src/components/ContextMapSummaryCard.tsx`, `NetworkGraphClone.tsx`, `App.tsx`)**: Created a dedicated collapsible summary card mounted inside `NetworkGraphClone` solely when `mode === "context_map" && contextMapId` between the filter/legend bars and `.ng-workspace` (normal document flow, zero overlay over controls/legend/canvas). Persists collapse state under `localStorage["argus.cm.summaryOpen"]` (`try/catch`, default expanded), issues a debounced `120ms` abort-safe fetch to `GET /api/v1/context-maps/{id}/summary` synchronized to `minStrength`, `showSensitiveConcepts`, `includeVlmSignal`, `concept_filter`, and `run_filter`, and routes concept (`◆`) and class-group (`●`) chips directly to `setSelectedNodeId(chip.node_id)` so clicking a chip selects/highlights the node cleanly inside the existing D3 graph.
+  - **CSS Tokens & WCAG Verification (`platform/ui/src/styles.css`, `tests/unit/test_theme_wcag.py`)**: Styled `.cm-summary-*` purely with existing `--panel`, `--panel-elev`, `--border`, `--border-strong`, `--text`, `--muted`, `--gold`, `--gold-soft`, `--unverified-*`, and `--danger` tokens with `overflow-wrap: anywhere` and `overflow-x: hidden` (no horizontal overflow), and added explicit Dark/Light WCAG AA contrast checks in `test_theme_wcag.py`.
+- **Alternatives considered**: Floating an overlay drawer above the SVG canvas; rejected because overlays risk occluding the collapsible Legend (`[data-testid="cm-legend-panel"]`) or `.ng-zoom-stack` controls.
+- **Reasoning**: Placing the card in flow above `.ng-workspace` with bounded `max-height: 280px` scrolling keeps graph physics and legend interactions completely unobstructed while exposing full filter reactivity and node-focusing chips.
+- **Code/files affected**: `platform/ui/src/components/ContextMapSummaryCard.tsx`, `platform/ui/src/components/NetworkGraphClone.tsx`, `platform/ui/src/App.tsx`, `platform/ui/src/styles.css`, `tests/unit/test_theme_wcag.py`, `docs/decisions.md`.
+- **Consequences and risks**: When `defaultMinStrength` auto-raises cleanly (`<= 40` edges rule), the debounced fetch automatically syncs the card's initial `"Based on"` edge count to the exact threshold shown on the slider.
+- **Revisit trigger**: Side-panel split layout option if users request tall multi-paragraph summaries alongside full-height canvases.
+- **Source**: User v0.9.2 Context Map Summary Spec (Item 2)

@@ -16,6 +16,7 @@ import {
   type ContextMapLayoutMode,
   type StructuredSimNode,
 } from "./contextMapLayout";
+import ContextMapSummaryCard from "./ContextMapSummaryCard";
 
 export interface GraphNode {
   node_id: string;
@@ -128,6 +129,7 @@ interface NetworkGraphCloneProps {
   onJumpToVideoTime?: (offsetMs: number) => void;
   mode?: "run" | "context_map";
   contextMapId?: string;
+  mapStatus?: string;
   defaultMinStrength?: number;
   showSensitiveConcepts?: boolean;
   onToggleSensitiveConcepts?: (show: boolean) => void;
@@ -314,6 +316,8 @@ export default function NetworkGraphClone({
   activeTimeSec = null,
   onJumpToVideoTime,
   mode = "run",
+  contextMapId,
+  mapStatus,
   defaultMinStrength,
   showSensitiveConcepts = false,
   onToggleSensitiveConcepts,
@@ -466,6 +470,24 @@ export default function NetworkGraphClone({
     }
     return Array.from(map.entries()).map(([run_id, label]) => ({ run_id, label }));
   }, [nodes]);
+
+  const conceptFilterParam = useMemo(() => {
+    const anyHidden = presentConceptTypes.some((ct) => hiddenConceptTypes[ct.concept_type]);
+    if (!anyHidden) return "";
+    const active = presentConceptTypes
+      .filter((ct) => !hiddenConceptTypes[ct.concept_type])
+      .map((ct) => ct.concept_type);
+    return active.length > 0 ? active.join(",") : "__none__";
+  }, [presentConceptTypes, hiddenConceptTypes]);
+
+  const runFilterParam = useMemo(() => {
+    const anyHidden = presentRuns.some((rp) => hiddenRunIds[rp.run_id]);
+    if (!anyHidden) return "";
+    const active = presentRuns
+      .filter((rp) => !hiddenRunIds[rp.run_id])
+      .map((rp) => rp.run_id);
+    return active.length > 0 ? active.join(",") : "__none__";
+  }, [presentRuns, hiddenRunIds]);
 
   // '/' keyboard shortcut focuses search input cleanly
   useEffect(() => {
@@ -2337,6 +2359,32 @@ export default function NetworkGraphClone({
             </label>
           </div>
         </div>
+      )}
+
+      {/* Collapsible Data-Built Context Map Summary Card (non-overlapping above graph workspace) */}
+      {mode === "context_map" && contextMapId && (
+        <ContextMapSummaryCard
+          contextMapId={contextMapId}
+          mapStatus={mapStatus}
+          minStrength={minStrength}
+          includePossible={showSensitiveConcepts}
+          includeVlm={includeVlmSignal}
+          conceptFilter={conceptFilterParam}
+          runFilter={runFilterParam}
+          onFocusNode={(nodeId) => {
+            setPathResult(null);
+            setSelectedEdge(null);
+            setActiveCategories((prev) => ({
+              ...prev,
+              concept: true,
+              person: true,
+              vehicle: true,
+              object: true,
+              video: true,
+            }));
+            setSelectedNodeId(nodeId);
+          }}
+        />
       )}
 
       {/* Workspace: Left Node Drawer + Main D3 Canvas */}

@@ -1468,6 +1468,7 @@ export default function App() {
                 <NetworkGraphClone
                   mode="context_map"
                   contextMapId={activeContextMap.context_map_id}
+                  mapStatus={activeContextMap.status}
                   nodes={activeContextMap.nodes}
                   edges={activeContextMap.edges}
                   communities={activeContextMap.communities}
