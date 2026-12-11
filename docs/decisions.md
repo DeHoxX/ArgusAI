@@ -1473,3 +1473,18 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 - **Consequences and risks**: Real-clip summaries surface upstream detector/relabel imperfections verbatim (e.g. `Cell Phone x3` in `car-detection.mp4`, noisy `Vehicle` concept link on `tareno-media.mp4`); this is intentional honesty per no-fabrication rules.
 - **Revisit trigger**: Upstream `concepts.py` refinement to gate `class_match` concepts on post-relabel `refined_label` rather than pre-relabel `entity_class`.
 - **Source**: User v0.9.2 Context Map Summary Spec (Item 3)
+
+## D-089 — Version `0.9.2` Bump, Documentation Sync, Full Quality/E2E Gates & Signed Release Manifest (`v0.9.2` Item 4)
+- **Date**: 2026-12-11
+- **Phase**: v0.9.2 Context Map Summary (Item 4)
+- **Status**: accepted
+- **Context**: Finalized `v0.9.2` release packaging after all code and UI changes: consistent version bump across Python/UI/Gateway/SBOM/manifest tooling, documentation and skill updates, superseded `docs/sbom-0.9.1.cdx.json` removal, and re-running all unit, static (`ruff`, `vulture`), UI build, license/SBOM, skill validation, full Playwright E2E, and Ed25519 signing/verification gates strictly AFTER the final version/metadata edits.
+- **Decision**:
+  - **Version & Docs Synchronization**: Bumped version `0.9.1 -> 0.9.2` across `pyproject.toml`, `uv.lock`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, and `tests/unit/test_release_and_hygiene.py`; updated `README.md`, `CHANGELOG.md`, `docs/context-map-spec.md`, and `.agents/skills/argus-video-intelligence/SKILL.md`; replaced `docs/sbom-0.9.1.cdx.json` with regenerated `docs/sbom-0.9.2.cdx.json` + `docs/license-audit.md`; signed and verified `releases/v0.9.2-manifest.json`.
+  - **Post-Metadata Full Verification Gates & Diff Boundary Audit**: Rebuilt UI (`platform/ui`), executed full `pytest` unit + Playwright E2E suites, `ruff check .`, `vulture platform scripts --min-confidence 80`, `audit_licenses_and_sbom.py --check`, `validate_skill.py`, and confirmed via `git diff c066b5a..HEAD --stat` (commit `c066b5a` being `v0.9.1`) that backend/data similarity engine, weights, fingerprints, concepts, per-run graph, v0.9.1 layout, and VLM passes remain completely untouched.
+- **Alternatives considered**: Signing the release manifest before updating documentation; rejected because manifest SHA-256 verification must bind the final release metadata and rebuilt UI assets.
+- **Reasoning**: Guarantees cryptographic integrity and clean post-edit test provenance on the release commit.
+- **Code/files affected**: `pyproject.toml`, `uv.lock`, `platform/ui/package.json`, `platform/services/gateway/app.py`, `scripts/{audit_licenses_and_sbom,release_manifest}.py`, `tests/unit/test_release_and_hygiene.py`, `README.md`, `CHANGELOG.md`, `docs/{context-map-spec,license-audit,decisions}.md`, `docs/sbom-0.9.2.cdx.json`, `.agents/skills/argus-video-intelligence/SKILL.md`, `releases/v0.9.2-manifest.json`.
+- **Consequences and risks**: Release `v0.9.2` is complete and pushed on `main`; existing v0.9.1 manifest (`releases/v0.9.1-manifest.json`) remains archived cleanly in `releases/`.
+- **Revisit trigger**: Next minor/patch release (`v0.9.3` or `v0.10.0`).
+- **Source**: User v0.9.2 Context Map Summary Spec (Item 4)

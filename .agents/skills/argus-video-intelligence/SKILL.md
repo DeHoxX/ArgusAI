@@ -6,7 +6,7 @@ license: Apache-2.0
 compatibility: Local Python 3.11+ (uv), Node.js 20+, CPU/Vulkan llama-server
 metadata:
   author: Project Argus Maintainers
-  version: "0.9.0"
+  version: "0.9.2"
 ---
 
 # Project Argus Control-Plane Skill
@@ -30,7 +30,7 @@ Project Argus analyzes local video feeds locally (no Docker, no cloud/API keys, 
 | Crop Relabeler (`SigLIP INT8`) | **Real (`Apache-2.0`)** | Conservative SigLIP Base INT8 crop verification (`max 24` crops/run, pre-cached text embeddings, face-blurred crops, `unidentified object` fallback) preserving raw `detector_class` provenance (`D-060`). |
 | Relationships & Summary | **Deterministic Geometry** | `NEAR`, `STAYS_NEAR`, `MOVES_TOWARD`, `MOVES_AWAY`, `OVERLAPS`, `CROSSES_PATH`, `ENTERS_FRAME`, `LEAVES_FRAME`, pair-aggregated by default (`One edge/pair`), plus timeline summary built strictly from track data. |
 | Domain Specialization | **Real (16 Domains, 85 Agents)** | Level 1/2 `SigLIP Base INT8` + detector + optical-flow classifier selecting domain + general agents (`71 real`, `13 needs_custom_model`, `1 planned`) with requirement gating & override audit (`16 needs_vlm` specs archived in `docs/planned-agents.md`). |
-| Context Map & Concepts | **Real (Cross-Run Similarity + 23 Concepts)** | Compact float16 fingerprints (`~2 KB/entity`), declarative concept probes (`platform/registry/concepts.yaml`), and 7-component similarity engine (`platform/registry/context_map_weights.yaml` including toggleable `vlm_activity`). Strict anti-identity invariant; sensitive probes (`person_holding_weapon_like_object`) are zero-shot SigLIP+geometry only (always `"possible, unverified"`, hidden by default). |
+| Context Map & Concepts | **Real (Cross-Run Similarity, Summary & 23 Concepts)** | Compact float16 fingerprints (`~2 KB/entity`), declarative concept probes (`platform/registry/concepts.yaml`), structured `Clustered \| Side by side` layout (`<= 40` default edges), filter-reactive zero-model `Summary` card with clickable Concept/Group focus chips (`GET /api/v1/context-maps/{id}/summary`), and 7-component similarity engine (`platform/registry/context_map_weights.yaml` including toggleable `vlm_activity`). Strict anti-identity invariant; sensitive probes (`person_holding_weapon_like_object`) are zero-shot SigLIP+geometry only (always `"possible, unverified"`, hidden by default). |
 | Hybrid Local VLM (`SmolVLM2-500M`) | **Hybrid Semantic Engine (Loopback Only)** | `ggml-org/SmolVLM2-500M-Video-Instruct-GGUF` (Apache-2.0) served locally via `llama-server` (`ARGUS_VLM_ENABLED=true` default, `--with-vlm` managed lifecycle, `180s` time budget). Runs sequential entity (`<=12` crops), keyframe narrative (`<=8`), and closed-vocabulary relation (`<=4`) passes over face-blurred images; VLM edges render dashed amber with rule-verified consistency & system `basis` without altering detector labels or `summary_text` (`D-078..D-083`). |
 | Local Access & Auth | **No-Login Loopback Default** | Binds `127.0.0.1:8000` with zero login barrier (`ARGUS_AUTH_ENABLED=false`); non-loopback bind refuses startup unless `ARGUS_AUTH_ENABLED=true` (`D-061`). |
 

@@ -2,6 +2,13 @@
 
 All notable changes to Project Argus are documented in this file (SemVer `MAJOR.MINOR.PATCH`).
 
+## [0.9.2] - 2026-12-11 (Context Map Summary)
+
+### Added & Changed
+- **Deterministic Data-Built Context Map Summary (`D-086`)**: Added pure template builder [`context_map_summary.py`](platform/services/inference_worker/context_map_summary.py) and `GET /api/v1/context-maps/{id}/summary` (`ContextMapSummaryResponse` in [`schemas.py`](platform/libs/argus_common/schemas.py) and [`gateway/app.py`](platform/services/gateway/app.py)) with zero VLM/LLM text generation. Summarizes filtered maps across `Overview`, `Shared concepts`, `Strongest cross-video links` (verbatim system `basis`), `Only in one video`, and `Notes` while cleaning upload hex suffixes, preserving `(relabelled)` and `Object (unidentified)` provenance, enforcing anti-identity phrasing, and handling `0` shared concepts, `<2` runs (`HTTP 400`), `5+`-run capping (`+N more`), `outdated` maps, and `0` entities. Leaves v0.7.0–v0.9.1 similarity scoring, weights, fingerprints, concepts, and layout completely unchanged.
+- **Collapsible Context Map Summary UI Card & WCAG Tokens (`D-087`)**: Added [`ContextMapSummaryCard.tsx`](platform/ui/src/components/ContextMapSummaryCard.tsx) mounted in-flow above the Context Map graph workspace (persisted in `localStorage`, default expanded, zero overlap with legend/controls/canvas), debounced reactivity to `Min strength`, `Show possible/unverified concepts`, `Include VLM-derived signal`, and concept/run filters with `"Based on: <N> edges ..."` reporting, clickable Concept & Class-Group focus chips, clipboard copy, honest `"Built from map data, no model"` & `"Confidence is similarity, not accuracy"` notices, and Dark/Light WCAG AA token verification ([`test_theme_wcag.py`](tests/unit/test_theme_wcag.py)).
+- **Unit, Real-Clip Playwright E2E & Release Verification (`D-088`, `D-089`)**: Added [`test_context_map_summary.py`](tests/unit/test_context_map_summary.py) and [`test_context_map_summary_e2e.py`](tests/e2e/test_context_map_summary_e2e.py) (real `page.mouse.click`, filter updates, chip focus, Dark/Light screenshots [`docs/argus-v092-contextmap-summary-*.png`](docs/context-map-spec.md), server restart persistence, and `0` console errors), updated [`docs/context-map-spec.md`](docs/context-map-spec.md), regenerated `docs/sbom-0.9.2.cdx.json`, and signed `releases/v0.9.2-manifest.json`.
+
 ## [0.9.1] - 2026-12-11 (Context Map Readability Redesign — UI/Layout Only)
 
 ### Added & Changed

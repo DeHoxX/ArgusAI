@@ -1,6 +1,6 @@
-# Project Argus v0.9.1 — Cross-Video Context Map Specification
+# Project Argus v0.9.2 — Cross-Video Context Map Specification
 
-**Release**: `0.9.1`  
+**Release**: `0.9.2`  
 **Status**: Implemented & Verified Locally (CPU ONNX + Optional/Default Hybrid `SmolVLM2-500M` via Loopback `llama-server`, Zero Docker, Zero Cloud)
 
 ---
@@ -104,4 +104,14 @@ Measured via Playwright DOM bounding-box probe ([`scripts/measure_context_map_la
 | | Side by side Light | `— -> 0` | `— -> 0` | `— -> 18` | `— -> 0` |
 | **4 runs** (`car-detection`, `highway-traffic`, `8MP-4K-Dahua`, `store-aisle`, `166` raw edges) | Clustered Dark | `4 -> 0` | `24 -> 0` | `127 -> 19` | `0 -> 0` |
 | | Side by side Dark | `— -> 0` | `— -> 0` | `— -> 19` | `— -> 0` |
+
+---
+
+## 7. Deterministic Context Map Summary (`v0.9.2`, `D-086..D-089`)
+
+Starting in `v0.9.2`, the Context Map view includes a pure template summary generated without any VLM or LLM:
+
+- **Endpoint & Builder**: `GET /api/v1/context-maps/{id}/summary` validates against `ContextMapSummaryResponse` ([`schemas.py`](../platform/libs/argus_common/schemas.py)) and delegates to `build_context_map_summary(map_record, edges, nodes, filters)` ([`context_map_summary.py`](../platform/services/inference_worker/context_map_summary.py)). Single-run maps return HTTP `400`.
+- **Filter Parity & Based-On Audit**: Evaluates the active `min_strength`, `include_possible`, `include_vlm` (mirroring `vlm_activity` weight renormalization), `concept_filter`, and `run_filter` state over non-structural similarity/concept edges (`APPEARED_IN` excluded), reporting `"Based on: <N> edges at min strength X%, possible/unverified: ON|OFF, VLM signal: ON|OFF"`.
+- **Sections & Provenance**: Produces deterministic sorted sections (`Overview`, `Shared concepts`, top-3 `Strongest cross-video links` with verbatim `basis`, `Only in one video`, `Notes`), omits empty sections (except reporting `"No shared concepts above the current threshold."` when 0 shared concepts pass), strips upload hex suffixes, preserves `(relabelled)` / `Object (unidentified)` provenance badges, caps `5+`-run lists with `"+N more"`, enforces anti-identity wording (`_assert_no_banned_phrases()`), and renders inside the collapsible [`ContextMapSummaryCard.tsx`](../platform/ui/src/components/ContextMapSummaryCard.tsx) with clickable Concept/Group focus chips and clipboard copy.
 
