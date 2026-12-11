@@ -21,6 +21,7 @@ from argus_common.observability import render_prometheus_metrics
 from argus_common.schemas import (
     AnalysisRunRecord,
     AuditLogRecord,
+    ContextMapSummaryResponse,
     FeedConfig,
     SiteConfig,
     ZonePolygon,
@@ -1155,6 +1156,39 @@ def create_app(runtime: ArgusRuntime | None = None) -> FastAPI:
             concept_types=ct_set,
             run_filter=run_set,
         )
+
+    @app.get("/api/v1/context-maps/{context_map_id}/summary", response_model=ContextMapSummaryResponse)
+    def get_context_map_summary(
+        context_map_id: str,
+        _caller: AuthCaller,
+        min_strength: float = Query(default=0.0, ge=0.0, le=1.0),
+        include_possible: bool = Query(default=True),
+        include_vlm: bool = Query(default=True),
+        concept_filter: str = Query(default=""),
+        run_filter: str = Query(default=""),
+    ) -> ContextMapSummaryResponse:
+        """Return a deterministic, model-free summary of the filtered Context Map."""
+        from services.inference_worker.context_map_summary import build_context_map_summary
+
+        cm = rt.store.get_context_map(context_map_id)
+        if cm is None:
+            raise HTTPException(status_code=404, detail="Context Map not found")
+        try:
+            payload = build_context_map_summary(
+                cm,
+                cm.edges,
+                cm.nodes,
+                {
+                    "min_strength": min_strength,
+                    "include_possible": include_possible,
+                    "include_vlm": include_vlm,
+                    "concept_filter": concept_filter,
+                    "run_filter": run_filter,
+                },
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return ContextMapSummaryResponse.model_validate(payload)
 
     @app.get("/api/v1/context-maps/{context_map_id}/edges/{edge_id}/evidence")
     def get_context_map_edge_evidence(

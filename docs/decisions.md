@@ -1428,3 +1428,18 @@ This is the append-only decision record for Project Argus. Planning-phase decisi
 
 
 
+
+## D-086 — Deterministic Template Summary Builder & Filtered Endpoint for Context Map (`v0.9.2` Item 1)
+- **Date**: 2026-12-11
+- **Phase**: v0.9.2 Context Map Summary (Item 1)
+- **Status**: accepted
+- **Context**: Users viewing multi-run Context Maps need a readable, data-grounded summary of what entities, concepts, cross-video similarities, and single-video differences appear under active graph filters (`min_strength`, `include_possible`, `include_vlm`, `concept_filter`, `run_filter`), matching the deterministic zero-model pattern of single-run `summary_text` (`D-064`) while preserving every v0.7.0–v0.9.1 anti-identity, provenance, and confidence rule.
+- **Decision**:
+  - **Standalone Pure Builder (`platform/services/inference_worker/context_map_summary.py`)**: Implemented `build_context_map_summary(map_record, edges, nodes, filters)` using fixed templates and deterministic sorting (`(-confidence, -video_count, -entity_count, name, id)`) across 5 ordered sections (`Overview`, `Shared concepts`, `Strongest cross-video links`, `Only in one video`, `Notes`), omitting empty sections (except showing `"No shared concepts above the current threshold."` when `0` shared concepts pass). Stripped directory prefixes and upload hex suffixes (`_[0-9a-f]{6,12}`) via `clean_video_name()`, preserved `"crop relabel:"` -> `(relabelled)` and `"Object (unidentified)"` provenance markers, copied cross-run `basis` strings verbatim, capped `5+`-run lists with `"+N more"`, refused `<2` runs (`ValueError -> HTTP 400`), stripped VLM weight contribution identically to `filter_context_map_graph` when `include_vlm=False`, dropped sensitive/unverified concepts everywhere when `include_possible=False`, and enforced `_assert_no_banned_phrases()` against `("same person", "same vehicle", "match of individuals", "identity")`.
+  - **New Read-Only REST Endpoint & Strict Schema (`argus_common/schemas.py`, `gateway/app.py`)**: Added `ContextMapSummaryResponse` + nested schemas and `GET /api/v1/context-maps/{context_map_id}/summary` without modifying `context_map.py`, weights, concepts, similarity math, or any existing endpoint/response fields.
+- **Alternatives considered**: Injecting summary text into `GET /api/v1/context-maps/{id}/graph` or summarizing via `SmolVLM2-500M`; rejected to keep existing graph API contracts untouched, prevent any VLM hallucination or latency, and maintain 100% determinism under filter changes.
+- **Reasoning**: Separating the summary into a pure function and a dedicated validated endpoint keeps the existing similarity pipeline completely unchanged (`0` regressions) and guarantees that identical maps and filter parameters always yield identical summary text and `"Based on: <N> edges ..."` lines.
+- **Code/files affected**: `platform/services/inference_worker/context_map_summary.py`, `platform/libs/argus_common/schemas.py`, `platform/services/gateway/app.py`, `docs/decisions.md`.
+- **Consequences and risks**: Summary `"Based on"` edge count excludes structural `APPEARED_IN` / `GROUP_MEMBER` edges and respects `min_strength` on both `SHARES_CONCEPT` and cross-run similarity edges so raising the slider dynamically updates both `Shared concepts` and `Strongest cross-video links`.
+- **Revisit trigger**: Adding exportable Markdown/JSON summary reports or multi-language localization in a future release.
+- **Source**: User v0.9.2 Context Map Summary Spec (Item 1)

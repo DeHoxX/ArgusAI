@@ -217,3 +217,66 @@ class ContextMapRecord(BaseModel):
     edges: list[dict[str, Any]] = Field(default_factory=list)
     stats: dict[str, Any] = Field(default_factory=dict)
 
+
+class ContextMapSummaryChip(BaseModel):
+    """Clickable chip linking a summary term to a Context Map concept or class-group node."""
+
+    kind: Literal["concept", "group"]
+    node_id: str
+    label: str
+    run_id: str | None = None
+    count: int | None = None
+    confidence_pct: int | None = None
+    relabelled: bool = False
+    unidentified: bool = False
+    sensitive: bool = False
+
+
+class ContextMapSummaryItem(BaseModel):
+    """Single structured line item inside a Context Map summary section."""
+
+    text: str
+    node_id: str | None = None
+    run_id: str | None = None
+    edge_id: str | None = None
+    rel_type: str | None = None
+    confidence_pct: int | None = None
+    basis: str | None = None
+    chips: list[ContextMapSummaryChip] = Field(default_factory=list)
+
+
+class ContextMapSummarySection(BaseModel):
+    """Ordered section of a deterministic Context Map summary."""
+
+    key: str
+    heading: str
+    items: list[ContextMapSummaryItem] = Field(default_factory=list)
+
+
+class ContextMapSummaryBasedOn(BaseModel):
+    """Filter state snapshot used to build the Context Map summary."""
+
+    edge_count: int
+    total_edge_count: int
+    min_strength: float
+    min_strength_pct: int
+    include_possible: bool
+    include_vlm: bool
+    concept_filter: list[str] = Field(default_factory=list)
+    run_filter: list[str] = Field(default_factory=list)
+    line: str
+
+
+class ContextMapSummaryResponse(BaseModel):
+    """Schema for GET /api/v1/context-maps/{id}/summary."""
+
+    context_map_id: str
+    name: str
+    status: str
+    invalidated_reason: str = ""
+    built_notice: str
+    similarity_notice: str
+    text: str
+    sections: list[ContextMapSummarySection] = Field(default_factory=list)
+    based_on: ContextMapSummaryBasedOn
+
